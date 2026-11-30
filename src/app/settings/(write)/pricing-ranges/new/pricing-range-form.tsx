@@ -37,6 +37,7 @@ import type {
 
 const DIMENSION_DECIMAL_PATTERN = /^\d{1,7}(?:\.\d{1,4})?$/;
 const PRICING_DECIMAL_PATTERN = /^-?\d{1,4}(?:\.\d{1,20})?$/;
+const FIXED_COST_DECIMAL_PATTERN = /^-?\d{1,18}(?:\.\d{1,20})?$/;
 const CODE_PATTERN = /^[A-Za-z0-9_-]+$/;
 
 type PricingRangeRuleFormValue = {
@@ -1028,9 +1029,12 @@ export function PricingRangeForm({
                           rules={{
                             required: "Required.",
                             pattern: {
-                              value: PRICING_DECIMAL_PATTERN,
-                              message:
-                                "Use up to 4 integer and 20 decimal digits.",
+                              value: coefficient === "costoC"
+                                ? FIXED_COST_DECIMAL_PATTERN
+                                : PRICING_DECIMAL_PATTERN,
+                              message: coefficient === "costoC"
+                                ? "Use up to 18 integer and 20 decimal digits."
+                                : "Use up to 4 integer and 20 decimal digits.",
                             },
                           }}
                           render={({ field, fieldState }) => (
