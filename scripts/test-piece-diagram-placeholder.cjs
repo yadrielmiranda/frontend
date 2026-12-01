@@ -227,6 +227,67 @@ for (const variant of ['editor', 'report']) {
     assert.match(html, /<svg\b/);
     assert.doesNotMatch(html, /data-diagram-state="unavailable"/);
   });
+  test(`${variant}: Serie 875 keeps the existing flat glass and catalog designs`, () => {
+    const props = {
+      diagramFamily: 'GARAGE_DOOR', brandName: 'Eco Novo Systems', frameColorHex: '#876543',
+      piece: { width: 192, height: 84 }, garageMaxSectionHeightIn: 24,
+      variant, showDimensions: variant === 'editor',
+    };
+    for (const designSnapshot of [null, garageSnapshot]) {
+      const piece = { ...props.piece, designSnapshot };
+      const original = render(PieceDiagram, { ...props, piece });
+      const series875 = render(PieceDiagram, { ...props, systemName: 'Serie 875', piece });
+      assert.equal(series875, original);
+      assert.match(series875, /data-diagram-renderer="GARAGE_DOOR_DYNAMIC"/);
+      assert.match(series875, designSnapshot ? /data-material="slat"/ : /data-garage-mode="GF"/);
+    }
+  });
+  test(`${variant}: Serie 870 leaves visible frame between the panes of its glass-only door`, () => {
+    const props = {
+      diagramFamily: 'GARAGE_DOOR', brandName: 'Eco Novo Systems', systemName: 'Serie 870',
+      piece: { width: 192, height: 84 }, garageMaxSectionHeightIn: 24,
+      frameColorHex: '#876543', glassTintHex: '#123456', variant, showDimensions: variant === 'editor',
+    };
+    const html = render(PieceDiagram, props);
+    assert.match(html, /data-diagram-renderer="GARAGE_DOOR_870"/);
+    assert.match(html, /data-view="EXTERIOR"/);
+    assert.match(html, /data-frame-color="#876543"/);
+    assert.equal(html.includes('data-dimensions="VISIBLE"'), props.showDimensions);
+    assert.equal((html.match(/data-part="section-frame"/g) ?? []).length, 4);
+    assert.equal((html.match(/data-part="section-glass"/g) ?? []).length, 8);
+    assert.doesNotMatch(html, /data-material="slat"|data-slat-color=/);
+    const glass = [...html.matchAll(/<rect\b[^>]*data-glass-effect="TINT"[^>]*>/g)].map(([tag]) =>
+      Object.fromEntries(['x', 'y', 'width', 'height'].map(attribute =>
+        [attribute, Number(tag.match(new RegExp('\\s' + attribute + '="([^"]+)"'))[1])])));
+    assert.equal(glass.length, 8);
+    const rows = [...new Set(glass.map(pane => pane.y))].sort((a, b) => a - b);
+    assert.equal(rows.length, 4);
+    for (const [index, y] of rows.entries()) {
+      const [left, right] = glass.filter(pane => pane.y === y).sort((a, b) => a.x - b.x);
+      assert.ok(left.x > 0 && right.x + right.width < props.piece.width, 'Both end stiles surround the glass');
+      assert.ok(left.x + left.width < right.x, 'The center stile separates the two lites');
+      assert.equal(left.width, right.width);
+      const nextEdge = rows[index + 1] ?? props.piece.height;
+      assert.ok(left.height > 0 && left.y > 0 && left.y + left.height < nextEdge, 'The top and bottom rails surround each lite');
+    }
+    assert.equal(render(PieceDiagram, { ...props, piece: { ...props.piece, designSnapshot: garageSnapshot } }), html,
+      'A saved decorative design cannot turn the glass-only model into a slatted door');
+  });
+  test(`${variant}: Serie 870 follows section height and the 122-inch single-lite frame limit`, () => {
+    const props = { diagramFamily: 'GARAGE_DOOR', systemName: 'Serie 870', brandName: 'Eco Novo Systems', variant };
+    for (const [width, height, rows, columns] of [[122, 96, 4, 1], [122.125, 120, 5, 2], [194, 144, 6, 2]]) {
+      const html = render(PieceDiagram, { ...props, piece: { width, height }, garageMaxSectionHeightIn: 24 });
+      assert.equal((html.match(/data-part="section-frame"/g) ?? []).length, rows);
+      assert.equal((html.match(/data-part="section-glass"/g) ?? []).length, rows * columns);
+    }
+    const size = { width: 122, height: 96 };
+    const shorterSections = render(PieceDiagram, { ...props, piece: size, garageMaxSectionHeightIn: 18 });
+    assert.equal((shorterSections.match(/data-part="section-frame"/g) ?? []).length, 6);
+    const similarName = render(PieceDiagram, { ...props, systemName: 'Serie 8700', piece: size });
+    assert.match(similarName, /data-diagram-renderer="GARAGE_DOOR_DYNAMIC"/);
+    const otherBrand = render(PieceDiagram, { ...props, brandName: 'Other manufacturer', piece: size });
+    assert.match(otherBrand, /data-diagram-renderer="GARAGE_DOOR_DYNAMIC"/);
+  });
   test(`${variant}: garage snapshot renders arbitrary stored geometry and its own color`, () => {
     const html = render(PieceDiagram, {
       diagramFamily: 'GARAGE_DOOR', systemName: 'Custom garage series', frameColorHex: '#000000',

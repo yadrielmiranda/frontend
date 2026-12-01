@@ -3,6 +3,7 @@ import React from "react";
 import type { DiagramFamily, DiagramSpec, DimensionMode } from "@/lib/types";
 import { validateGarageDesignTemplate } from "@/lib/garage-design-templates";
 import { GarageDoorDiagram } from "./piece-diagram/renderers/garage-door/garage-door-diagram";
+import { Series870GarageDoorDiagram } from "./piece-diagram/renderers/garage-door/series-870-garage-door-diagram";
 import { PivotDoorDiagram } from "./piece-diagram/renderers/pivot-door/pivot-door-diagram";
 
 import {
@@ -357,11 +358,19 @@ export function PieceDiagram({
   const garageTemplate = validateGarageDesignTemplate(selectedGarageDesign?.design?.template);
   const garageWidth = positiveDimensionNumber(normalizedPiece?.width);
   const garageHeight = positiveDimensionNumber(normalizedPiece?.height);
+  const framedGarage = /^(?:series?\s+)?870$/i.test(systemName?.trim() ?? "") &&
+    (!brandName?.trim() || /^eco novo systems$/i.test(brandName.trim()));
   if (
     diagramFamily === "GARAGE_DOOR" &&
     garageWidth !== null && garageHeight !== null &&
-    (!selectedGarageDesign?.design || garageTemplate)
+    (framedGarage || !selectedGarageDesign?.design || garageTemplate)
   ) {
+    const appearance = {
+      locale, width: garageWidth, height: garageHeight,
+      maxSectionHeightIn: positiveDimensionNumber(garageMaxSectionHeightIn) ?? 24,
+      frameColorHex: safeFrameColor(frameColorHex), glassTintHex,
+      hasCoating, hasPrivacy, showDimensions, className: rendererClasses,
+    };
     return (
       <DiagramShell
         width={garageWidth}
@@ -371,26 +380,19 @@ export function PieceDiagram({
         dataAttributes={{
           "data-dimension-mode": dimensionMode,
           "data-diagram-family": "GARAGE_DOOR",
-          "data-diagram-renderer": "GARAGE_DOOR_DYNAMIC",
-          "data-garage-mode": garageTemplate ? "DESIGN" : "GF",
+          "data-diagram-renderer": framedGarage ? "GARAGE_DOOR_870" : "GARAGE_DOOR_DYNAMIC",
+          "data-garage-mode": !framedGarage && garageTemplate ? "DESIGN" : "GF",
         }}
       >
-        <GarageDoorDiagram
-          locale={locale}
-          width={garageWidth}
-          height={garageHeight}
-          highBottom={highBottom}
-          template={garageTemplate}
-          designName={selectedGarageDesign?.design?.name}
-          designColorHex={selectedGarageDesign?.color?.hexCode}
-          maxSectionHeightIn={positiveDimensionNumber(garageMaxSectionHeightIn) ?? 24}
-          frameColorHex={safeFrameColor(frameColorHex)}
-          glassTintHex={glassTintHex}
-          hasCoating={hasCoating}
-          hasPrivacy={hasPrivacy}
-          showDimensions={showDimensions}
-          className={rendererClasses}
-        />
+        {framedGarage ? <Series870GarageDoorDiagram {...appearance} /> : (
+          <GarageDoorDiagram
+            {...appearance}
+            highBottom={highBottom}
+            template={garageTemplate}
+            designName={selectedGarageDesign?.design?.name}
+            designColorHex={selectedGarageDesign?.color?.hexCode}
+          />
+        )}
       </DiagramShell>
     );
   }
