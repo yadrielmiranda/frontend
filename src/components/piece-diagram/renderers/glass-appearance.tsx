@@ -7,6 +7,25 @@ export type GlassOverlayRect = Readonly<{
   height: number;
 }>;
 
+export function CatalogGlassGradient({ id }: { id: string }) {
+  return (
+    <linearGradient id={id} x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop stopColor="#CED7DA" />
+      <stop offset=".43" stopColor="#E0E5E6" />
+      <stop offset="1" stopColor="#E7EBEB" />
+    </linearGradient>
+  );
+}
+
+export function CatalogGlassPanes({ id, rects }: { id: string; rects: readonly GlassOverlayRect[] }) {
+  return (
+    <g data-layer="CATALOG_GLASS_BASE" pointerEvents="none">
+      <defs><CatalogGlassGradient id={id} /></defs>
+      {rects.map((rect, index) => <rect key={index} {...rect} fill={`url(#${id})`} />)}
+    </g>
+  );
+}
+
 function normalizedTint(value?: string | null): string | null {
   const tint = value?.trim();
 

@@ -3,6 +3,7 @@ import React from "react";
 
 import type { DiagramFamily, DimensionMode } from "@/lib/types";
 
+import { CatalogGlassPanes, GlassAppearanceLayer } from "./renderers/glass-appearance";
 import { DimensionText } from "./renderers/dimension-text";
 
 type DiagramValue = string | number | null | undefined;
@@ -62,35 +63,6 @@ interface ResolvedDimensions {
   height: number;
   displayWidth: number;
   displayHeight: number | null;
-}
-
-const DEFAULT_GLASS_FILL = "#F7FBFF";
-
-function resolveGlassFill(hexCode?: string | null): string {
-  const value = hexCode?.trim();
-
-  return value && /^#[0-9A-Fa-f]{6}$/.test(value)
-    ? value.toUpperCase()
-    : DEFAULT_GLASS_FILL;
-}
-
-function mixHexColors(
-  baseHex: string,
-  overlayHex: string,
-  overlayWeight: number,
-): string {
-  const weight = Math.min(Math.max(overlayWeight, 0), 1);
-
-  const mixChannel = (start: number) => {
-    const base = Number.parseInt(baseHex.slice(start, start + 2), 16);
-    const overlay = Number.parseInt(overlayHex.slice(start, start + 2), 16);
-
-    return Math.round(base * (1 - weight) + overlay * weight)
-      .toString(16)
-      .padStart(2, "0");
-  };
-
-  return `#${mixChannel(1)}${mixChannel(3)}${mixChannel(5)}`.toUpperCase();
 }
 
 function resolveFrameFill(hexCode?: string | null): string {
@@ -1082,51 +1054,13 @@ export function PieceDiagram({
 }: PieceDiagramProps) {
   const reactId = React.useId();
 
-  const glassGradientId = `piece-glass-${reactId.replace(
+  const glassPatternId = `piece-glass-${reactId.replace(
     /[^a-zA-Z0-9_-]/g,
     "",
   )}`;
 
-  const glassTone = resolveGlassFill(glassTintHex);
-  const isClearTone = glassTone.toUpperCase() === "#F7FBFF";
-
-  // Clear necesita una ligera base azul para distinguirse del fondo blanco.
-  const visibleGlassTone = isClearTone
-    ? mixHexColors(glassTone, "#9FC3D8", 0.22)
-    : glassTone;
-
-  const privacyGlassTone = hasPrivacy
-    ? mixHexColors(visibleGlassTone, "#1F2937", 0.18)
-    : visibleGlassTone;
-
-  // Low-E enfría ligeramente el cristal, sin crear una franja.
-  const renderedGlassTone = hasCoating
-    ? mixHexColors(privacyGlassTone, "#BFEAFF", hasPrivacy ? 0.06 : 0.1)
-    : privacyGlassTone;
-
-  const highlightWeight = hasPrivacy
-    ? hasCoating
-      ? 0.16
-      : 0.1
-    : hasCoating
-      ? 0.3
-      : isClearTone
-        ? 0.26
-        : 0.16;
-
-  const glassHighlightTone = mixHexColors(
-    renderedGlassTone,
-    hasCoating ? "#E6FAFF" : "#FFFFFF",
-    highlightWeight,
-  );
-
-  const glassShadowTone = mixHexColors(
-    renderedGlassTone,
-    "#5F7685",
-    hasPrivacy ? 0.1 : 0.07,
-  );
-
-  const glassPaint = `url(#${glassGradientId})`;
+  const glassPaint = `url(#${glassPatternId})`;
+  const unitPane = [{ x: 0, y: 0, width: 1, height: 1 }];
   const glassOpacity = 1;
   const resolvedDiagramFamily = diagramFamily ?? "GENERIC";
   const frameFill = resolveFrameFill(frameColorHex);
@@ -1217,19 +1151,11 @@ export function PieceDiagram({
         }
       >
         <defs>
-          <radialGradient
-            id={glassGradientId}
-            cx="30%"
-            cy="24%"
-            r="90%"
-            fx="25%"
-            fy="18%"
-          >
-            <stop offset="0%" stopColor={glassHighlightTone} />
-            <stop offset="32%" stopColor={renderedGlassTone} />
-            <stop offset="72%" stopColor={renderedGlassTone} />
-            <stop offset="100%" stopColor={glassShadowTone} />
-          </radialGradient>
+          <pattern id={glassPatternId} width={1} height={1} patternUnits="objectBoundingBox" patternContentUnits="objectBoundingBox">
+            <CatalogGlassPanes id={`${glassPatternId}-base`} rects={unitPane} />
+            <GlassAppearanceLayer rects={unitPane} glassTintHex={glassTintHex}
+              hasPrivacy={hasPrivacy} hasCoating={hasCoating} />
+          </pattern>
         </defs>
         {showDimensions ? (
           <>

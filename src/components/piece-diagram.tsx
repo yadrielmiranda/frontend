@@ -118,6 +118,7 @@ const MULTI_HEIGHT_FIXED_SHAPES = new Set<FixedWindowShape>([
   "EYEBROW",
   "HALF_EYEBROW_LEFT",
   "HALF_EYEBROW_RIGHT",
+  "PENTAGON_SYMMETRIC",
   "TRAPEZOID_LEFT",
   "TRAPEZOID_RIGHT",
 ]);
@@ -165,6 +166,14 @@ function resolveFixedDimensions(
 ): ResolvedFixedDimensions | null {
   const width = firstPositiveDimension(piece?.width);
   if (width === null) return null;
+
+  if (shape === "PENTAGON_SYMMETRIC") {
+    const height = positiveDimensionNumber(piece?.height);
+    const secondaryHeight = positiveDimensionNumber(piece?.legHeight);
+    return height !== null && secondaryHeight !== null && secondaryHeight < height
+      ? { width, height, secondaryHeight }
+      : null;
+  }
 
   if (MULTI_HEIGHT_FIXED_SHAPES.has(shape)) {
     const primaryIsRight =
@@ -692,6 +701,7 @@ export function PieceDiagram({
     const dimensions = fixedDimensions!;
     const commonFixedProps = {
       locale,
+      seriesCode: systemName?.trim().replace(/^series?\s+/i, ""),
       width: dimensions.width,
       height: dimensions.height,
       panelCount: resolvedSpec.shape === "PICTURE_WINDOW" && dimensionMode === "WINDOW_WALL"
@@ -798,7 +808,7 @@ export function PieceDiagram({
   return (
     <DiagramShell
       width={width}
-      height={height}
+      height={Math.max(height, fixedDimensions?.secondaryHeight ?? 0)}
       variant={variant}
       className={className}
       dataAttributes={{

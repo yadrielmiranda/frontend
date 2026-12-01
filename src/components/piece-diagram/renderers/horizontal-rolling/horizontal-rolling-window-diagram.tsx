@@ -17,7 +17,8 @@ import {
   VERTICAL_DIMENSION_RESERVE_PX,
   VerticalDimensionText,
 } from "../dimension-text";
-import { GlassAppearanceLayer } from "../glass-appearance";
+import { CatalogFrameFilter } from "../catalog-frame-filter";
+import { CatalogGlassPanes, GlassAppearanceLayer } from "../glass-appearance";
 import {
   MuntinLayer,
   type MuntinGlassPanel,
@@ -405,36 +406,6 @@ function safeId(value: string): string {
   return normalized || "hrw-c148";
 }
 
-function frameTintPath(
-  productX: number,
-  productY: number,
-  productWidth: number,
-  productHeight: number,
-  profile: AssetIndicatorProfile,
-): string {
-  const parts = [
-    `M ${productX} ${productY}`,
-    `H ${productX + productWidth}`,
-    `V ${productY + productHeight}`,
-    `H ${productX}`,
-    "Z",
-  ];
-  for (const glass of profile.panels.map((panel) => panel.dlo)) {
-    const x = productX + (glass.x / profile.width) * productWidth;
-    const y = productY + (glass.y / profile.height) * productHeight;
-    const width = (glass.width / profile.width) * productWidth;
-    const height = (glass.height / profile.height) * productHeight;
-    parts.push(
-      `M ${x} ${y}`,
-      `H ${x + width}`,
-      `V ${y + height}`,
-      `H ${x}`,
-      "Z",
-    );
-  }
-  return parts.join(" ");
-}
-
 export function HorizontalRollingWindowDiagram(
   props: HorizontalRollingWindowDiagramProps,
 ): React.ReactElement {
@@ -491,13 +462,6 @@ export function HorizontalRollingWindowDiagram(
     ASSET_FILENAMES[layout.assetKey],
   );
   const indicatorProfile = ASSET_INDICATOR_PROFILES[layout.assetKey];
-  const resolvedFrameTintPath = frameTintPath(
-    productX,
-    productY,
-    productWidth,
-    productHeight,
-    indicatorProfile,
-  );
   const mapRect = (rect: MovementIndicatorRect): MovementIndicatorRect => ({
     x: productX + (rect.x / indicatorProfile.width) * productWidth,
     y: productY + (rect.y / indicatorProfile.height) * productHeight,
@@ -596,10 +560,12 @@ export function HorizontalRollingWindowDiagram(
   const productLayers = (
     <g
       data-part="c148-product-layers"
-      data-screen-composition-order="C148_BASE__GLASS_APPEARANCE__FRAME_TINT__MUNTIN__INDICATORS__PROCEDURAL_SCREEN"
+      data-screen-composition-order="C148_BASE__CATALOG_GLASS_BASE__GLASS_APPEARANCE__MUNTIN__INDICATORS__PROCEDURAL_SCREEN"
     >
+      <defs><CatalogFrameFilter id={`${namespace}-frame`} frameColorHex={normalizedFrameColor} /></defs>
       <image
         href={assetHref}
+        filter={`url(#${namespace}-frame)`}
         x={productX}
         y={productY}
         width={productWidth}
@@ -608,24 +574,13 @@ export function HorizontalRollingWindowDiagram(
         data-part="c148-screen-off-master-with-visible-glass"
         data-standalone-public-glass="VISIBLE"
       />
+      <CatalogGlassPanes id={`${namespace}-glass`} rects={glassAppearanceRects} />
       <GlassAppearanceLayer
         rects={glassAppearanceRects}
         glassTintHex={glassTintHex}
         hasCoating={hasCoating}
         hasPrivacy={hasPrivacy}
       />
-      {normalizedFrameColor !== DEFAULT_FRAME_COLOR ? (
-        <path
-          d={resolvedFrameTintPath}
-          fill={normalizedFrameColor}
-          fillRule="evenodd"
-          clipRule="evenodd"
-          style={{ mixBlendMode: "multiply" }}
-          data-part="c148-linked-window-frame-tint"
-          data-frame-color={normalizedFrameColor}
-          data-frame-color-target="WINDOW_FRAME"
-        />
-      ) : null}
       <MuntinLayer
         muntin={muntin}
         glassPanels={muntinGlassPanels}

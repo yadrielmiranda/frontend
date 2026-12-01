@@ -3,7 +3,7 @@
 import React, { useId, useState } from "react";
 
 import { DIMENSION_COLOR, expandedViewBox } from "../dimension-style";
-import { doorFinish, DoorFrameGradient } from "../door-finish";
+import { doorFinish } from "../door-finish";
 import { PivotDimensionText as DimensionText, PivotVerticalDimensionText as VerticalDimensionText, PIVOT_DIMENSION_RESERVE_PX as VERTICAL_DIMENSION_RESERVE_PX, PivotSegmentLabels } from "./pivot-dimension-text";
 import { matchMuntinPanels, type ResolvedMuntin } from "../muntin-layer";
 import { pivotDoorLayout, pivotSideliteLayout } from "./pivot-door-layout";
@@ -76,7 +76,6 @@ export function PivotDoorDiagram({ locale = "en", width, height, configuration =
   const rightActive = activeWords.includes("RIGHT") && activeWords.includes("ACTIVE") && !activeWords.includes("LEFT");
   const color = frameColor(frameColorHex);
   const finish = doorFinish(color);
-  const url = (suffix: string) => `url(#${id}-${suffix})`;
   const r = 7 * Math.min(sx, sy);
   const fw = frame.width; const fh = frame.height;
   const ox = opening.x + doorOffset; const oy = opening.y + transomUnits; const or = ox + opening.width; const ob = oy + opening.height;
@@ -97,20 +96,17 @@ export function PivotDoorDiagram({ locale = "en", width, height, configuration =
     <desc id={`${id}-description`}>{locale === "es"
       ? `Vista exterior de una Pivot Door de ${format(width)} × ${format(height)}. Abre hacia afuera con el pivote oculto a la ${rightActive ? "derecha" : "izquierda"} y el tirador metálico a la ${rightActive ? "izquierda" : "derecha"}. ${isTransom ? `Sobre la puerta de ${format(doorHeight!)} hay un panel fijo de ${format(transomHeight)}. ` : ""}${sidelite ? `Un panel fijo de ${format(sidelite.sideliteWidth)} está a la ${sidelite.side === "left" ? "izquierda" : "derecha"} de la puerta de ${format(doorWidth!)}. ` : ""}Las medidas corresponden al marco con la puerta cerrada.`
       : `Exterior view of a ${format(width)} × ${format(height)} pivot door opening outward toward the observer about a hidden inboard pivot on the ${rightActive ? "right" : "left"}, with a long metal pull handle on the ${rightActive ? "left" : "right"}. ${isTransom ? `A fixed ${format(transomHeight)} transom sits above the ${format(doorHeight!)} door. ` : ""}${sidelite ? `A fixed ${format(sidelite.sideliteWidth)} sidelite sits to the ${sidelite.side} of the ${format(doorWidth!)} door. ` : ""}The frame dimensions describe the closed opening.`}</desc>
-    <defs>
-      <DoorFrameGradient id={`${id}-frame-finish`} finish={finish} />
-    </defs>
     {/* Mirror the product only; closed-frame dimensions remain readable. */}
     <g data-part="pivot-door-artwork" transform={rightActive && !isTransom && !isSidelite ? `translate(${fw} 0) scale(-1 1)` : undefined}>
     <g data-layer="FRAME" data-material="frame">
-      <path d={framePath} fill={url("frame-finish")} fillRule="evenodd" stroke={finish("#526269", -0.56)} strokeWidth={2.1 * p} data-part="pivot-door-frame" data-width={fw} data-height={fh} />
+      <path d={framePath} fill={color} fillRule="evenodd" stroke={finish("#526269", -0.56)} strokeWidth={2.1 * p} data-part="pivot-door-frame" data-width={fw} data-height={fh} />
       <path d={`M${3*sx} ${fh-6*sy}V${4*sy}H${fw-4*sx}`} fill="none" stroke="#FFFFFF" strokeOpacity="0.75" strokeWidth={1.5*p} />
       <path d={`M${29*sx} ${3*sy}V${fh-3*sy}M${or} ${3*sy}V${fh-3*sy}`} fill="none" stroke={finish("#B3BFBE", -0.22)} strokeWidth={p} />
       <path d={`M${ox} ${ob}V${oy}H${or}V${ob}Z`} fill="none" stroke={finish("#1F333D", -0.72)} strokeWidth={2.2*p} />
       <path d={`M${ox+4*sx} ${ob-3*sy}V${oy+3*sy}M${or-3*sx} ${oy+3*sy}V${ob-3*sy}`} fill="none" stroke={finish("#7D9199", -0.4)} strokeWidth={p} />
       <path d={`M${4*sx} ${fh-3*sy}H${fw-4*sx}`} fill="none" stroke="#FFFFFF" strokeOpacity="0.65" strokeWidth={1.3*p} />
-      {isTransom ? <rect x={ox} y={transomUnits} width={opening.width} height={opening.y} fill={url("frame-finish")} stroke={finish("#B3BFBE", -0.22)} strokeWidth={p} data-part="pivot-transom-divider" /> : null}
-      {sidelite ? <rect {...sidelite.divider} fill={url("frame-finish")} stroke={finish("#B3BFBE", -0.22)} strokeWidth={p} data-part="pivot-sidelite-divider" /> : null}
+      {isTransom ? <rect x={ox} y={transomUnits} width={opening.width} height={opening.y} fill={color} stroke={finish("#B3BFBE", -0.22)} strokeWidth={p} data-part="pivot-transom-divider" /> : null}
+      {sidelite ? <rect {...sidelite.divider} fill={color} stroke={finish("#B3BFBE", -0.22)} strokeWidth={p} data-part="pivot-sidelite-divider" /> : null}
     </g>
     {isTransom ? <g data-layer="TRANSOM" data-part="pivot-transom" data-height={transomUnits}>
       <PivotFixedPane rect={transomGlass} id={`${id}-transom`} color={color} profileScale={p} unitsPerInch={layout.unitsPerInch} panelIndex={1} panelLabel="Top" glassTintHex={glassTintHex} hasCoating={hasCoating} hasPrivacy={hasPrivacy} muntin={matchedPanelMuntin("O")} />

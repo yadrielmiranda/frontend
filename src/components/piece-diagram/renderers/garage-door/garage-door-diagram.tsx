@@ -7,7 +7,7 @@ import {
 } from "@/lib/garage-design-templates";
 import { DIMENSION_COLOR, expandedViewBox } from "../dimension-style";
 import { DimensionText, VerticalDimensionText, VERTICAL_DIMENSION_RESERVE_PX } from "../dimension-text";
-import { GlassAppearanceLayer, type GlassOverlayRect } from "../glass-appearance";
+import { CatalogGlassGradient, GlassAppearanceLayer, type GlassOverlayRect } from "../glass-appearance";
 import { HIGH_BOTTOM_RAIL_IN } from "../high-bottom";
 import { garageSectionLayout } from "./garage-door-layout";
 
@@ -126,11 +126,6 @@ export function GarageDoorDiagram({
     data-width={width} data-height={height} data-section-count={rows.length} data-view="EXTERIOR">
     <title id={`${id}-title`}>{label}</title>
     <defs>
-      <linearGradient id={`${id}-frame`} x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stopColor={shade(frameColor, 0.18)} />
-        <stop offset="0.48" stopColor={frameColor} />
-        <stop offset="1" stopColor={shade(frameColor, -0.35)} />
-      </linearGradient>
       <linearGradient id={`${id}-slat-face`} x1="0" y1="0" x2="1" y2="0">
         <stop offset="0" stopColor={shade(slatColor, -0.34)} />
         <stop offset="0.09" stopColor={shade(slatColor, 0.14)} />
@@ -152,38 +147,24 @@ export function GarageDoorDiagram({
         <stop offset="0.88" stopColor="#000000" stopOpacity={0.035} />
         <stop offset="1" stopColor="#000000" stopOpacity={0.14} />
       </linearGradient>
-      <linearGradient id={`${id}-glass`} x1="0" y1="0" x2="0.9" y2="1">
-        <stop offset="0" stopColor="#E8F0F3" />
-        <stop offset="0.43" stopColor="#CFDDE3" />
-        <stop offset="1" stopColor="#B8CBD3" />
-      </linearGradient>
-      <linearGradient id={`${id}-reflection`} x1="0" y1="0" x2="1" y2="0.6">
-        <stop offset="0" stopColor="#FFFFFF" stopOpacity={0.02} />
-        <stop offset="0.25" stopColor="#FFFFFF" stopOpacity={hasPrivacy ? 0.08 : 0.38} />
-        <stop offset="0.53" stopColor="#FFFFFF" stopOpacity={0.01} />
-        <stop offset="0.83" stopColor="#FFFFFF" stopOpacity={hasPrivacy ? 0.04 : 0.17} />
-        <stop offset="1" stopColor="#FFFFFF" stopOpacity={0.02} />
-      </linearGradient>
+      <CatalogGlassGradient id={`${id}-glass`} />
       <linearGradient id={`${id}-edge-shadow`} x1="0" y1="0" x2="0" y2="1">
         <stop offset="0" stopColor="#000000" stopOpacity={0.35} />
         <stop offset="1" stopColor="#000000" stopOpacity={0} />
       </linearGradient>
     </defs>
     <path d={`M0 ${doorHeight} V0 H${doorWidth} V${doorHeight} H${doorWidth - frame} V${frame} H${frame} V${doorHeight} Z`}
-      fill={url("frame")} stroke={shade(frameColor, -0.45)} strokeWidth={1.1} data-layer="FRAME_FINISH" />
+      fill={frameColor} stroke={shade(frameColor, -0.45)} strokeWidth={1.1} data-layer="FRAME_FINISH" />
     <rect {...body} fill="#263139" />
     <g data-layer="SECTION_PANELS">
       {cells.map(cell => <g key={`${cell.row}-${cell.column}`} data-row={cell.row} data-column={cell.column} data-material={cell.material}>
         <rect x={cell.x} y={cell.y} width={cell.width} height={cell.height} fill={url(cell.material === "slat" ? "slats" : "glass")} data-panel-face="true" />
-        <rect x={cell.x} y={cell.y} width={cell.width} height={cell.height} fill={url("section-shade")} />
+        {cell.material === "slat" && <rect x={cell.x} y={cell.y} width={cell.width} height={cell.height} fill={url("section-shade")} />}
       </g>)}
       {railHeight > 0 && <rect x={body.x} y={doorHeight - railHeight} width={body.width} height={railHeight}
-        fill={url("frame")} data-part="high-bottom-rail" />}
+        fill={frameColor} data-part="high-bottom-rail" />}
     </g>
     <GlassAppearanceLayer rects={glassRects} glassTintHex={glassTintHex} hasCoating={hasCoating} hasPrivacy={hasPrivacy} />
-    <g data-layer="GLASS_REFLECTIONS" pointerEvents="none">
-      {glassRects.map((rect, index) => <rect key={index} {...rect} fill={url("reflection")} />)}
-    </g>
     <g data-layer="PANEL_JOINTS" pointerEvents="none">
       {cells.filter(cell => cell.column > 1).map(cell => <g key={`${cell.row}-${cell.column}`}>
         <path d={`M${cell.x} ${cell.y} v${cell.height}`} stroke="#172026" strokeOpacity={0.55} strokeWidth={joint} />

@@ -15,11 +15,12 @@ import {
   VerticalDimensionText,
 } from "../dimension-text";
 import {
+  CatalogGlassGradient,
   GlassAppearanceLayer,
   type GlassOverlayRect,
 } from "../glass-appearance";
 import { MuntinLayer, type MuntinGlassPanel, type ResolvedMuntin } from "../muntin-layer";
-import { doorFinish, DoorFrameGradient, DoorGlassGradient, DoorLeafGradient } from "../door-finish";
+import { doorFinish } from "../door-finish";
 
 export type WindowWallDimension = number | string;
 export type WindowWallAttachment = "NONE" | "LEFT" | "RIGHT";
@@ -396,7 +397,6 @@ export function WindowWallDiagram({
   const frameColor = normalizeFrameColor(frameColorHex);
   const namespace = safeId(`${idNamespace ?? "ae-window-wall"}-${reactId}`);
   const finish = doorFinish(frameColor);
-  const paint = (part: string) => `url(#${namespace}-${part})`;
   const productScale = Math.min(
     PRODUCT_REGION.width / resolvedWidth,
     PRODUCT_REGION.height / resolvedHeight,
@@ -560,20 +560,18 @@ export function WindowWallDiagram({
     >
       <title>{locale === "es" ? `Window Wall, ${resolvedPanelCount} paneles iguales` : `Window Wall ${resolvedPanelCount} equal panels`}</title>
       <defs>
-        <DoorFrameGradient id={`${namespace}-jamb`} finish={finish} />
-        <DoorLeafGradient id={`${namespace}-finish`} finish={finish} />
-        <DoorGlassGradient id={`${namespace}-glass`} />
+        <CatalogGlassGradient id={`${namespace}-glass`} />
       </defs>
 
       <g data-layer="WINDOW_WALL_STRUCTURE" data-artwork="vector">
         {/* The exposed faces share the selected finish; the returns and seams
             below describe the individual overlapping modules. */}
-        <rect {...frame} fill={paint("jamb")} stroke={finish("#A7B0AF", -0.27)} strokeWidth={gasketStrokeWidth * 0.55}
+        <rect {...frame} fill={frameColor} stroke={finish("#A7B0AF", -0.27)} strokeWidth={gasketStrokeWidth * 0.55}
           data-part="window-wall-frame" />
         <path d={`M${frame.x} ${frame.y}H${frame.x + frame.width}V${frame.y + frame.height}H${frame.x}Z
           ${attachmentLeftPadding ? `M${frame.x - attachmentLeftPadding} ${frame.y + glassInsetTop / 2}H${frame.x}V${frame.y + frame.height - glassInsetBottom / 2}H${frame.x - attachmentLeftPadding}Z` : ""}
           ${attachmentRightPadding ? `M${frame.x + frame.width} ${frame.y + glassInsetTop / 2}H${frame.x + frame.width + attachmentRightPadding}V${frame.y + frame.height - glassInsetBottom / 2}H${frame.x + frame.width}Z` : ""}`}
-          fill={paint("finish")} data-part="window-wall-profile-face" />
+          fill={frameColor} data-part="window-wall-profile-face" />
         <path d={`M${frame.x} ${frame.y}H${frame.x + frame.width} M${frame.x} ${frame.y}V${frame.y + frame.height}`}
           fill="none" stroke="white" strokeOpacity=".7" strokeWidth={gasketStrokeWidth * 0.6} />
         <path d={`M${frame.x} ${frame.y + frame.height}H${frame.x + frame.width}V${frame.y}`}
@@ -590,7 +588,7 @@ export function WindowWallDiagram({
         {panels.map((panel) => {
           const profile = innerProfileRect(panel, glazingBead, jointWidth);
           return <g key={`profile-${panel.index}`}>
-            <rect {...profile} fill={paint("jamb")}
+            <rect {...profile} fill={frameColor}
               stroke={finish("#A7B0AF", -0.27)} strokeWidth={gasketStrokeWidth * 0.75}
               data-part="window-wall-inner-profile" data-panel-index={panel.index + 1} />
             <path d={`M${profile.x + gasketStrokeWidth} ${profile.y + profile.height - gasketStrokeWidth}
@@ -612,7 +610,7 @@ export function WindowWallDiagram({
               data-panel-index={panel.index + 1} data-profile-y={centerY - horizontalJointHeight / 2}
               data-profile-height={horizontalJointHeight}>
               <rect x={profile.x} y={top} width={profile.width} height={faceHeight}
-                fill={paint("finish")} data-part="window-wall-transom" data-panel-index={panel.index + 1} />
+                fill={frameColor} data-part="window-wall-transom" data-panel-index={panel.index + 1} />
               <path d={`M${profile.x} ${top}H${profile.x + profile.width}
                 M${profile.x} ${bottom}H${profile.x + profile.width}`}
                 fill="none" stroke={finish("#A7B0AF", -0.27)} strokeWidth={gasketStrokeWidth * 0.75} />
@@ -623,7 +621,7 @@ export function WindowWallDiagram({
         </g>
 
         {visibleCells.map((glass, index) => <GlazingStop key={`glazing-${index}`} glass={glass}
-          seal={gasketStrokeWidth} finish={finish} glassPaint={paint("glass")} />)}
+          seal={gasketStrokeWidth} finish={finish} glassPaint={`url(#${namespace}-glass)`} />)}
 
         <g data-layer="WINDOW_WALL_INTERNAL_JOINTS" fill="none">
           {panels.slice(1).map((panel) => {

@@ -1,7 +1,8 @@
 import React, { useId } from "react";
 import { DIMENSION_COLOR, expandedViewBox } from "../dimension-style";
 import { PivotDimensionText as DimensionText, PivotVerticalDimensionText as VerticalDimensionText, PIVOT_DIMENSION_RESERVE_PX as VERTICAL_DIMENSION_RESERVE_PX } from "./pivot-dimension-text";
-import { GlassAppearanceLayer, type GlassOverlayRect } from "../glass-appearance";
+import { CatalogGlassGradient, GlassAppearanceLayer, type GlassOverlayRect } from "../glass-appearance";
+import { doorFinish } from "../door-finish";
 import { MuntinLayer, type ResolvedMuntin } from "../muntin-layer";
 import { pivotFixedLayout } from "./pivot-door-layout";
 
@@ -29,14 +30,12 @@ export function PivotFixedPane({ rect, id, color, profileScale, unitsPerInch, pa
   const markerScale = Math.min(profileScale, rect.width / 65, rect.height / 65);
   return <g data-part="pivot-fixed-pane" data-panel-code="O">
     <defs>
-      <linearGradient id={`${id}-glass-fill`} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#E5E5E7" /><stop offset="0.4" stopColor="#E1E1E3" /><stop offset="1" stopColor="#DDDFE0" /></linearGradient>
-      <linearGradient id={`${id}-reflection`} x1="0" y1="0.18" x2="1" y2="0.38"><stop offset="0" stopColor="#FFFFFF" stopOpacity="0.02" /><stop offset="0.2" stopColor="#FFFFFF" stopOpacity={hasPrivacy ? 0.05 : 0.21} /><stop offset="0.42" stopColor="#FFFFFF" stopOpacity="0.025" /><stop offset="0.73" stopColor="#FFFFFF" stopOpacity={hasPrivacy ? 0.025 : 0.1} /><stop offset="1" stopColor="#FFFFFF" stopOpacity="0.015" /></linearGradient>
+      <CatalogGlassGradient id={`${id}-glass-fill`} />
       <clipPath id={`${id}-glass-clip`}><rect {...rect} /></clipPath>
     </defs>
     <g data-layer="GLASS" data-material="glass"><rect {...rect} fill={url("glass-fill")} data-part="pivot-fixed-glass" data-panel-code="O" /></g>
     <g clipPath={url("glass-clip")}>
       <GlassAppearanceLayer rects={[rect]} glassTintHex={glassTintHex} hasCoating={hasCoating} hasPrivacy={hasPrivacy} />
-      <g data-layer="GLASS_REFLECTIONS" pointerEvents="none"><rect {...rect} fill={url("reflection")} /></g>
       <MuntinLayer muntin={safeMuntin(muntin)} glassPanels={[{ panelIndex, panelCode: "O", panelLabel, rect }]} frameColorHex={color} unitsPerInch={unitsPerInch} idNamespace={`${id}-fixed`} />
     </g>
     <rect {...rect} fill="none" stroke="#7C888C" strokeWidth={1.4 * profileScale} data-part="glass-gasket" />
@@ -56,10 +55,7 @@ export function PivotFixedDoorDiagram({ locale = "en", width, height, frameColor
   const { frame, glass, profileScale: p, sx, sy, unitsPerInch } = layout;
   const rawColor = frameColorHex?.trim();
   const color = rawColor && /^#[\da-f]{6}$/i.test(rawColor) ? rawColor.toUpperCase() : "#FFFFFF";
-  const finish = (reference: string, amount: number) => color === "#FFFFFF" ? reference : `#${[1, 3, 5].map(start => {
-    const channel = parseInt(color.slice(start, start + 2), 16);
-    return Math.round(channel + ((amount < 0 ? 0 : 255) - channel) * Math.abs(amount)).toString(16).padStart(2, "0");
-  }).join("").toUpperCase()}`;
+  const finish = doorFinish(color);
   const fw = frame.width; const fh = frame.height; const r = 7 * Math.min(sx, sy);
   const gx = glass.x; const gy = glass.y; const gr = gx + glass.width; const gb = gy + glass.height;
   const framePath = `M${r} 0H${fw-r}Q${fw} 0 ${fw} ${r}V${fh-r}Q${fw} ${fh} ${fw-r} ${fh}H${r}Q0 ${fh} 0 ${fh-r}V${r}Q0 0 ${r} 0Z M${gx} ${gy}V${gb}H${gr}V${gy}Z`;
@@ -71,10 +67,9 @@ export function PivotFixedDoorDiagram({ locale = "en", width, height, frameColor
     data-diagram-family="PIVOT_DOOR" data-authentic-evolution-family="PIVOT_DOOR" data-configuration="O" data-view="EXTERIOR" data-width={width} data-height={height} data-frame-color={color} data-units-per-inch={unitsPerInch}>
     <title id={`${id}-title`}>{locale === "es" ? "Pivot Door — Configuración fija O" : "Pivot Door — Fixed Configuration O"}</title>
     <desc id={`${id}-description`}>{locale === "es" ? `Vista exterior de un panel de vidrio fijo de ${format(width)} × ${format(height)}. Las medidas corresponden al marco completo.` : `Exterior view of a fixed ${format(width)} × ${format(height)} glass panel. Dimensions describe the whole frame.`}</desc>
-    <defs><linearGradient id={`${id}-frame-finish`} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor={finish("#F5F7F6", 0.16)} /><stop offset="0.46" stopColor={finish("#EEF1EF", 0)} /><stop offset="1" stopColor={finish("#E0E5E3", -0.16)} /></linearGradient></defs>
     <g data-part="pivot-fixed-artwork">
       <g data-layer="FRAME" data-material="frame">
-        <path d={framePath} fill={`url(#${id}-frame-finish)`} fillRule="evenodd" stroke={finish("#526269", -0.56)} strokeWidth={2.1 * p} data-part="pivot-door-frame" data-width={fw} data-height={fh} />
+        <path d={framePath} fill={color} fillRule="evenodd" stroke={finish("#526269", -0.56)} strokeWidth={2.1 * p} data-part="pivot-door-frame" data-width={fw} data-height={fh} />
         <path d={`M${3*sx} ${fh-6*sy}V${4*sy}H${fw-4*sx}`} fill="none" stroke="#FFFFFF" strokeOpacity="0.75" strokeWidth={1.5*p} />
         <path d={`M${gx} ${3*sy}V${fh-3*sy}M${gr} ${3*sy}V${fh-3*sy}`} fill="none" stroke={finish("#B3BFBE", -0.22)} strokeWidth={p} />
         <path d={`M${4*sx} ${fh-3*sy}H${fw-4*sx}`} fill="none" stroke="#FFFFFF" strokeOpacity="0.65" strokeWidth={1.3*p} />

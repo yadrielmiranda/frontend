@@ -297,7 +297,7 @@ function XStructure({
         />
       </g>
       <FrenchDoorDesignArtwork artworkKey={frenchDoorDesignKey} panes={[indicatorGlass]} frameColor={frameColor}
-        finishId={`${clipId}-single-finish`} idNamespace={clipId} />
+        idNamespace={clipId} />
       <MuntinLayer
         muntin={frenchDoorArtwork(frenchDoorDesignKey)?.leafCount === 1 ? null : muntin}
         glassPanels={frenchDoorMuntinPanels([{ kind: "X", glass: indicatorGlass }])}
@@ -425,7 +425,7 @@ function XXStructure({
         hasPrivacy={hasPrivacy}
       />
       <FrenchDoorDesignArtwork artworkKey={frenchDoorDesignKey} panes={[leftGlass, rightGlass]} frameColor={frameColor}
-        finishId={`${safeId(movementIndicatorId ?? "xx")}-double-finish`} idNamespace={safeId(movementIndicatorId ?? "xx")} />
+        idNamespace={safeId(movementIndicatorId ?? "xx")} />
       <MuntinLayer
         muntin={frenchDoorArtwork(frenchDoorDesignKey)?.leafCount === 2 ? null : muntin}
         glassPanels={frenchDoorMuntinPanels([

@@ -91,7 +91,7 @@ export function MuntinLayer({ muntin, glassPanels, frameColorHex, unitsPerInch, 
   const color = /^#[0-9a-f]{6}$/i.test(frameColorHex) ? frameColorHex : "#FFFFFF";
   const namespace = `${idNamespace}-muntin`;
   const stops = muntin.profile === "ogee"
-    ? [[0, -0.32], [0.13, -0.1], [0.3, 0.35], [0.48, 0.15], [0.7, -0.04], [0.9, -0.2], [1, -0.32]]
+    ? [[0, -0.32], [0.08, -0.1], [0.16, 0.18], [0.24, 0], [0.78, 0], [0.92, -0.2], [1, -0.32]]
     : [[0, -0.2], [0.1, 0], [0.9, 0], [1, -0.2]];
 
   return <g data-part="muntin-layer" data-muntin-profile={muntin.profile} pointerEvents="none">

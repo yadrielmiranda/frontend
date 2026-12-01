@@ -43,7 +43,7 @@ export function Series600SideliteArtwork({ width, height, geometry, frameColor, 
   return <g data-layer="FRENCH_DOOR_STRUCTURE" data-artwork="vector">
     <FrenchDoorFrameSurface idNamespace={finishId} frameColor={frameColor} width={width} height={height}
       profileScale={p} joined={geometry.joined} part="sidelite-frame" includeHardware={false} />
-    <rect x={leftSeam} width={rightSeam - leftSeam} height={height} fill={paint("finish")} data-part="sidelite-profile" />
+    <rect x={leftSeam} width={rightSeam - leftSeam} height={height} fill={frameColor} data-part="sidelite-profile" />
 
     {/* Fixed head and sill rails butt into the full-height side stiles. */}
     <path d={`M${leftSeam} 0V${height} M${rightSeam} 0V${height}`}
@@ -53,14 +53,6 @@ export function Series600SideliteArtwork({ width, height, geometry, frameColor, 
     <path d={`M0 ${height-0.06*p}H${width} M${leftSeam} ${head}H${rightSeam}`}
       fill="none" stroke={finish("#899593", -0.38)} strokeWidth={0.12 * p} />
 
-    {/* Beveled stops follow the opening. Light stays on the same side when the panel moves. */}
-    <path d={`M${leftSeam} ${head}H${rightSeam}L${right} ${y}H${x}Z`}
-      fill={finish("#899593", -0.38)} fillOpacity=".18" />
-    <path d={`M${rightSeam} ${head}V${sill}L${right} ${bottom}V${y}Z`}
-      fill={finish("#809192", -0.34)} fillOpacity=".24" />
-    <path d={`M${leftSeam} ${head}L${x} ${y}V${bottom}L${leftSeam} ${sill}Z
-      M${leftSeam} ${sill}L${x} ${bottom}H${right}L${rightSeam} ${sill}Z`}
-      fill="white" fillOpacity=".16" />
     <rect x={x-seal} y={y-seal} width={glass.width+2*seal} height={glass.height+2*seal}
       fill={finish("#617071", -0.52)} />
     <path d={`M${x-seal/2} ${bottom}V${y-seal/2}H${right}`}

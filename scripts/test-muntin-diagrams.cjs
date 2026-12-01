@@ -462,18 +462,52 @@ test('SH/FIX Full View ignores leftover Top/Center/Bottom panels in preview and 
 
 const rendererTestContext = { test, load, render, panel, resolved, bars, panels,
   clipFor, assertClippedBars, attrs, tags, PieceDiagram, PieceReportCard, reportPiece, saved };
+test('Fixed and French report diagrams use the same catalog frame and clear glass', () => {
+  function glassGradient(html, paint) {
+    assert.match(paint, /^url\(#.+\)$/);
+    const id = paint.slice(5, -1);
+    const match = [...html.matchAll(/<linearGradient\b([^>]*)>([\s\S]*?)<\/linearGradient>/g)]
+      .find(entry => attrs(entry[1]).id === id);
+    assert.ok(match, `Missing glass gradient ${id}`);
+    const gradient = attrs(match[1]);
+    return { direction: [gradient.x1, gradient.y1, gradient.x2, gradient.y2], stops: tags(match[2], 'stop') };
+  }
+  for (const frameColorHex of ['#FFFFFF', '#45403E']) {
+    const options = { frameColorHex, glassTintHex: '#F7FBFF', variant: 'report', showDimensions: false };
+    const fixed = render(PieceDiagram, { ...options, diagramFamily: 'FIXED_SHAPE', systemName: 'Serie 350',
+      configuration: 'Half Eyebrow (Left)', piece: { width: 72, heightLeft: 12, heightRight: 21 } });
+    const door = render(PieceDiagram, { ...options, diagramFamily: 'FRENCH_DOOR', systemName: 'Serie 600',
+      configuration: 'OX', piece: { width: 70, height: 80, doorWidth: 36 }, activeOptionName: 'Left Active',
+      preparationOptionName: '2 Flush-Bolts + Active Handle + Deadbolt Prep.' });
+    assert.equal(tags(fixed, 'use').find(part => part['data-part'] === 'fixed-frame-face')?.stroke, frameColorHex);
+    const doorRects = tags(door, 'rect');
+    for (const part of ['single-frame', 'single-leaf', 'sidelite-profile']) {
+      assert.equal(doorRects.find(rect => rect['data-part'] === part)?.fill, frameColorHex, part);
+    }
+    const fixedGlass = tags(fixed, 'rect').find(rect => rect.fill?.endsWith('-glass)'));
+    const expectedGlass = glassGradient(fixed, fixedGlass.fill);
+    for (const part of ['single-glass', 'sidelite-glass']) {
+      assert.deepEqual(glassGradient(door, doorRects.find(rect => rect['data-part'] === part).fill), expectedGlass);
+    }
+  }
+});
+
 require('./muntin-french-door-cases.cjs')(rendererTestContext);
 require('./french-door-design-cases.cjs')(rendererTestContext);
 require('./french-door-panel-count-cases.cjs')(rendererTestContext);
 require('./muntin-fixed-casement-cases.cjs')(rendererTestContext);
 require('./picture-window-dimension-cases.cjs')(rendererTestContext);
+require('./fixed-window-shape-cases.cjs')(rendererTestContext);
 require('./muntin-sliding-window-wall-cases.cjs')(rendererTestContext);
 require('./vertical-dimension-cases.cjs')(rendererTestContext);
 
-let failures = 0;
-for (const { name, run } of tests) {
-  try { run(); console.log(`PASS ${name}`); }
-  catch (error) { failures++; console.error(`FAIL ${name}\n${error.stack}`); }
+async function runTests() {
+  let failures = 0;
+  for (const { name, run } of tests) {
+    try { await run(); console.log(`PASS ${name}`); }
+    catch (error) { failures++; console.error(`FAIL ${name}\n${error.stack}`); }
+  }
+  console.log(`${tests.length - failures}/${tests.length} muntin diagram tests passed`);
+  if (failures) process.exitCode = 1;
 }
-console.log(`${tests.length - failures}/${tests.length} muntin diagram tests passed`);
-if (failures) process.exitCode = 1;
+runTests();

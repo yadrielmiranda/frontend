@@ -15,9 +15,11 @@ import {
   VerticalDimensionText,
 } from "../dimension-text";
 import {
+  CatalogGlassGradient,
   GlassAppearanceLayer,
   type GlassOverlayRect,
 } from "../glass-appearance";
+import { CatalogFrameFilter } from "../catalog-frame-filter";
 import { MuntinLayer, type MuntinGlassPanel, type ResolvedMuntin } from "../muntin-layer";
 import {
   HorizontalRollingScreenLayer as ProceduralScreenLayer,
@@ -151,23 +153,6 @@ function joinAssetPath(basePath: string, filename: string): string {
 
 function tupleRect(value: readonly [number, number, number, number]): Rect {
   return { x: value[0], y: value[1], width: value[2], height: value[3] };
-}
-
-function frameTintPath(frame: Rect, glass: readonly Rect[]): string {
-  return [
-    `M ${frame.x} ${frame.y}`,
-    `H ${frame.x + frame.width}`,
-    `V ${frame.y + frame.height}`,
-    `H ${frame.x}`,
-    "Z",
-    ...glass.flatMap((rect) => [
-      `M ${rect.x} ${rect.y}`,
-      `H ${rect.x + rect.width}`,
-      `V ${rect.y + rect.height}`,
-      `H ${rect.x}`,
-      "Z",
-    ]),
-  ].join(" ");
 }
 
 function SourceSlices({
@@ -356,15 +341,16 @@ export function SlidingGlassDoorDiagram({
           {...assetSource}
           preserveAspectRatio="none"
         />
-        {muntin ? <>
-          <clipPath id={`${namespace}-indicator-glass`}>
-            {glassRects.map((rect, index) => <rect key={index} {...rect} />)}
-          </clipPath>
-          <filter id={`${namespace}-source-indicators`} colorInterpolationFilters="sRGB">
-            <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  2 -1 -1 0 -0.25" result="redIndicators" />
-            <feComposite in="SourceGraphic" in2="redIndicators" operator="in" />
-          </filter>
-        </> : null}
+        <CatalogGlassGradient id={`${namespace}-glass`} />
+        <CatalogFrameFilter id={`${namespace}-frame-finish`} frameColorHex={frameColor} />
+        <clipPath id={`${namespace}-door-opening`}><rect {...productRect} /></clipPath>
+        <clipPath id={`${namespace}-indicator-glass`}>
+          {glassRects.map((rect, index) => <rect key={index} {...rect} />)}
+        </clipPath>
+        <filter id={`${namespace}-source-indicators`} colorInterpolationFilters="sRGB">
+          <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  2 -1 -1 0 -0.25" result="redIndicators" />
+          <feComposite in="SourceGraphic" in2="redIndicators" operator="in" />
+        </filter>
         <marker
           id={arrowStartId}
           markerWidth={DIMENSIONS.terminalLength}
@@ -404,13 +390,19 @@ export function SlidingGlassDoorDiagram({
         data-units-per-inch={scale}
         data-profile-layout={layout.adapted ? "MULTI_SLICE" : "SOURCE_PROPORTIONS"}
       >
-        <g data-layer="C139_SCREEN_OFF_STRUCTURE" id={highBottom ? `${namespace}-structure` : undefined}>
-          <SourceSlices slices={slices} sourceId={`${namespace}-source`} />
+        {/* The pocket wall retains its original material outside the finished door. */}
+        {(spec.pocketLeft || spec.pocketRight) && <use href={`#${namespace}-structure`} />}
+        <g clipPath={`url(#${namespace}-door-opening)`}>
+          <g filter={`url(#${namespace}-frame-finish)`}>
+            <g data-layer="C139_SCREEN_OFF_STRUCTURE" id={`${namespace}-structure`}>
+              <SourceSlices slices={slices} sourceId={`${namespace}-source`} />
+            </g>
+            {highBottom && <g data-layer="SLIDING_DOOR_HIGH_BOTTOM">
+              <SourceSlices slices={panes.flatMap(pane => pane.slices)} sourceId={`${namespace}-structure`} />
+            </g>}
+          </g>
         </g>
-        {highBottom && <g data-layer="SLIDING_DOOR_HIGH_BOTTOM">
-          <SourceSlices slices={panes.flatMap(pane => pane.slices)} sourceId={`${namespace}-structure`} />
-        </g>}
-        <g data-layer="SLIDING_DOOR_FINAL_GLASS" fill="none" pointerEvents="none">
+        <g data-layer="SLIDING_DOOR_FINAL_GLASS" fill={`url(#${namespace}-glass)`} pointerEvents="none">
           {glassRects.map((rect, index) => <rect
             key={index}
             {...rect}
@@ -426,16 +418,6 @@ export function SlidingGlassDoorDiagram({
         hasCoating={hasCoating}
         hasPrivacy={hasPrivacy}
       />
-      {frameColor !== DEFAULT_FRAME_COLOR ? (
-        <path
-          d={frameTintPath(productRect, glassRects)}
-          fill={frameColor}
-          fillRule="evenodd"
-          clipRule="evenodd"
-          style={{ mixBlendMode: "multiply" }}
-          data-layer="SLIDING_DOOR_FRAME_FINISH"
-        />
-      ) : null}
       <MuntinLayer
         muntin={muntin}
         glassPanels={muntinGlassPanels}
@@ -443,18 +425,13 @@ export function SlidingGlassDoorDiagram({
         unitsPerInch={scale}
         idNamespace={`${namespace}-muntin`}
       />
-      {muntin ? (
-        <g
-          clipPath={`url(#${namespace}-indicator-glass)`}
-          filter={`url(#${namespace}-source-indicators)`}
-          data-layer="SLIDING_DOOR_SOURCE_INDICATORS"
-        >
-          <SourceSlices
-            slices={slices}
-            sourceId={`${namespace}-source`}
-          />
-        </g>
-      ) : null}
+      <g
+        clipPath={`url(#${namespace}-indicator-glass)`}
+        filter={`url(#${namespace}-source-indicators)`}
+        data-layer="SLIDING_DOOR_SOURCE_INDICATORS"
+      >
+        <use href={`#${namespace}-structure`} />
+      </g>
       {screenVisible ? (
         <ProceduralScreenLayer
           panels={screenPanels}

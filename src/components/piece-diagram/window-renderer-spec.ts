@@ -329,6 +329,8 @@ const FIXED_SHAPE_BY_COMPACT_VALUE: Readonly<
   OCTAGON: "OCTAGON_SYMMETRIC",
   OCTAGONSYMMETRIC: "OCTAGON_SYMMETRIC",
   FX70OC: "OCTAGON_SYMMETRIC",
+  PENTAGON: "PENTAGON_SYMMETRIC",
+  PENTAGONSYMMETRIC: "PENTAGON_SYMMETRIC",
   O: "PICTURE_WINDOW",
   PICTURE: "PICTURE_WINDOW",
   PICTUREWINDOW: "PICTURE_WINDOW",
@@ -393,6 +395,7 @@ function fixedShapeFromValue(value: string): FixedWindowShape | null {
   if (/\bPICTURE\b/.test(label)) return "PICTURE_WINDOW";
   if (/\bHEXAGON\b/.test(label)) return "HEXAGON_SYMMETRIC";
   if (/\bOCTAGON\b/.test(label)) return "OCTAGON_SYMMETRIC";
+  if (label === "PENTAGON") return "PENTAGON_SYMMETRIC";
   if (/\bEYEBROW\b/.test(label)) return "EYEBROW";
   if (/\bTOMBSTONE\b/.test(label)) return "TOMBSTONE";
   if (/\bCIRCLE\b/.test(label)) return "CIRCLE";
@@ -401,12 +404,11 @@ function fixedShapeFromValue(value: string): FixedWindowShape | null {
   return null;
 }
 
-function resolveFixedWindow(
+// Shape rules also apply to configurations whose drawing is unavailable.
+export function resolveFixedWindowSelection(
   configurationLabel: string,
-  explicitSpec: SpecRecord | null,
+  explicitSpec?: SpecRecord | null,
 ): AuthenticFixedWindowSpec | null {
-  if (explicitSpec && !rendererIsSupported(explicitSpec)) return null;
-
   const explicitValue =
     asTrimmedString(explicitSpec?.shape) ??
     asTrimmedString(explicitSpec?.shapeKey) ??
@@ -468,7 +470,8 @@ export function resolveAuthenticWindowSpec({
   }
 
   if (diagramFamily === "FIXED_SHAPE") {
-    return resolveFixedWindow(configuration ?? "", explicitSpec);
+    if (explicitSpec && !rendererIsSupported(explicitSpec)) return null;
+    return resolveFixedWindowSelection(configuration ?? "", explicitSpec);
   }
 
   return resolveSingleHung(configuration ?? "", explicitSpec);

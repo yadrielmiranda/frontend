@@ -170,9 +170,9 @@ module.exports = function register(ctx) {
     }
   });
 
-  test('Single French Door and Pivot use the same frame and leaf finishes for White and Bronze', () => {
+  test('Single French Door and Pivot match the catalog frame color and the same Clear glass', () => {
     let clearGlass;
-    for (const frameColorHex of ['#FFFFFF', '#704A35']) {
+    for (const frameColorHex of ['#FFFFFF', '#382D28', '#000000', '#2468AC']) {
       const appearance = { frameColorHex, hasCoating: false, glassTintHex: '#FFFFFF' };
       const french = render(FrenchDoor, standalone('X', appearance));
       const pivot = render(PieceDiagram, {
@@ -180,12 +180,11 @@ module.exports = function register(ctx) {
         piece: { width: 36, height: 80 }, showDimensions: false,
       });
       for (const [part, pivotPart] of [['single-frame', 'pivot-door-frame'], ['single-leaf', 'pivot-door-leaf']]) {
-        const finish = paintedGradient(french, 'rect', part);
-        assert.deepEqual(finish, paintedGradient(pivot, 'path', pivotPart), part + ' at ' + frameColorHex);
-        assert.ok(finish.stops.length >= 2 && finish.stops.every(stop => Number(stop['stop-opacity'] ?? 1) === 1));
-        if (frameColorHex === '#704A35') assert.ok(finish.stops.some(stop => stop['stop-color'] === frameColorHex));
+        assert.equal(tags(french, 'rect').find(rect => rect['data-part'] === part).fill, frameColorHex);
+        assert.equal(tags(pivot, 'path').find(path => path['data-part'] === pivotPart).fill, frameColorHex);
       }
       const glass = paintedGradient(french, 'rect', 'single-glass');
+      assert.deepEqual(glass, paintedGradient(pivot, 'path', 'pivot-glass'));
       if (clearGlass) assert.deepEqual(glass, clearGlass, 'Frame selection must preserve the glass finish');
       clearGlass = glass;
     }
@@ -202,9 +201,10 @@ module.exports = function register(ctx) {
         const glassPart = prefix + '-glass';
         const lights = tags(html, 'rect').filter(rect => rect['data-part'] === glassPart).map(rectOf);
         assert.equal(lights.length, paneCount);
-        assert.deepEqual(paintedGradient(html, 'rect', prefix + '-frame'), paintedGradient(single, 'rect', 'single-frame'));
+        const metal = tags(html, 'rect').filter(rect => [prefix + '-frame', prefix + '-' + profile, 'meeting-stile'].includes(rect['data-part']));
+        assert.ok(metal.length >= paneCount + 1);
+        assert.ok(metal.every(rect => rect.fill === appearance.frameColorHex));
         for (let i = 0; i < paneCount; i++) {
-          assert.deepEqual(paintedGradient(html, 'rect', prefix + '-' + profile, i), paintedGradient(single, 'rect', 'single-leaf'));
           assert.deepEqual(paintedGradient(html, 'rect', glassPart, i), paintedGradient(single, 'rect', 'single-glass'));
         }
         for (const effect of ['TINT', 'COATING', 'PRIVACY']) {
@@ -279,7 +279,6 @@ module.exports = function register(ctx) {
   test('Joined jamb faces and neighboring rails use the same finish at every height', () => {
     for (const frameColorHex of ['#FFFFFF', '#704A35']) {
       const single = render(FrenchDoor, standalone('X', { frameColorHex }));
-      const leafStops = paintedGradient(single, 'rect', 'single-leaf').stops;
       assert.doesNotMatch(single, /data-part="joined-frame-face"/);
       for (const [configuration, doorWidth, width, seams] of [
         ['OX', 36, 70, [34.25]],
@@ -298,15 +297,10 @@ module.exports = function register(ctx) {
         const rails = rects.filter(rect => ['single-leaf', 'double-leaf', 'sidelite-profile'].includes(rect['data-part']));
         assert.deepEqual(faces.map(rect => rect.fill).sort(), rails.map(rect => rect.fill).sort());
 
-        for (const [index, face] of faces.entries()) {
+        for (const face of faces) {
           nearly(Number(face.width), 3);
           nearly(Number(face.height), height);
-          const { coordinates, stops } = paintedGradient(html, 'rect', 'joined-frame-face', index);
-          assert.deepEqual(stops, leafStops);
-          assert.equal(coordinates.gradientUnits, 'userSpaceOnUse');
-          nearly(Number(coordinates.x1), Number(coordinates.x2));
-          nearly(Number(coordinates.y1), 0);
-          nearly(Number(coordinates.y2), height);
+          assert.equal(face.fill, frameColorHex);
         }
       }
     }

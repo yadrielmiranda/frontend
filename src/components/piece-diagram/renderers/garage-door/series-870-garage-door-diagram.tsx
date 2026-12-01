@@ -2,8 +2,8 @@ import React, { useId } from "react";
 
 import { DIMENSION_COLOR, expandedViewBox } from "../dimension-style";
 import { DimensionText, VerticalDimensionText, VERTICAL_DIMENSION_RESERVE_PX } from "../dimension-text";
-import { doorFinish, DoorFrameGradient, DoorGlassGradient } from "../door-finish";
-import { GlassAppearanceLayer } from "../glass-appearance";
+import { doorFinish } from "../door-finish";
+import { CatalogGlassGradient, GlassAppearanceLayer } from "../glass-appearance";
 
 type Props = {
   locale: "en" | "es";
@@ -62,13 +62,12 @@ export function Series870GarageDoorDiagram({
       data-view="EXTERIOR" data-section-count={sectionCount} data-frame-color={frameColorHex}>
       <title id={`${id}-title`}>{label}</title>
       <defs>
-        <DoorFrameGradient id={`${id}-frame`} finish={finish} />
-        <DoorGlassGradient id={`${id}-glass`} />
+        <CatalogGlassGradient id={`${id}-glass`} />
       </defs>
       {sections.map(({ y, panes }, row) => (
         <g key={row} data-row={row + 1}>
           <rect x={0} y={y} width={width} height={sectionHeight} data-part="section-frame"
-            fill={`url(#${id}-frame)`} stroke={finish("#80888A", -0.45)} strokeWidth={0.22} />
+            fill={frameColorHex} stroke={finish("#80888A", -0.45)} strokeWidth={0.22} />
           {panes.map((pane, column) => (
             <rect key={column} {...pane} data-material="glass" data-part="section-glass"
               fill={`url(#${id}-glass)`} stroke={finish("#6D777B", -0.55)} strokeWidth={0.3} />

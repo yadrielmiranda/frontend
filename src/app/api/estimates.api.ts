@@ -58,7 +58,7 @@ export interface ValidatePieceRequest {
   idReinforcementOption?: number | null;
 
   width?: number;
-  height: number;
+  height?: number;
   heightLeft?: number;
   heightRight?: number;
   legHeight?: number;

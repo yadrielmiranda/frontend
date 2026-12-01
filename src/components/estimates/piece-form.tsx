@@ -54,6 +54,7 @@ import type {
 } from "@/lib/types";
 
 import { PieceDiagram } from "@/components/piece-diagram";
+import { resolveFixedWindowSelection } from "@/components/piece-diagram/window-renderer-spec";
 import { SystemApprovalLink } from "@/components/systems/system-approval-link";
 import { resolveFormMuntinForDiagram } from "@/components/piece-diagram/muntin-data";
 import { PromotionPrice } from "@/components/promotions/promotion-price";
@@ -63,6 +64,7 @@ import {
   formatPsf,
 } from "@/lib/dimensions";
 import { roundMoney } from "@/lib/formatters";
+import { halfEyebrowHeightError } from "@/lib/half-eyebrow";
 import { formatEnergyValue, type EnergySelection } from "@/lib/energy-ratings";
 
 import type { PieceFormValues } from "./types";
@@ -347,6 +349,8 @@ export function PieceForm({
     handleSubmit,
     setValue,
     setError,
+    clearErrors,
+    getFieldState,
     getValues,
     trigger,
     watch,
@@ -1091,6 +1095,17 @@ export function PieceForm({
     if (!idConf) return null;
     return availableConfigs.find((c) => c.id === Number(idConf)) ?? null;
   }, [idConf, availableConfigs]);
+
+  const fixedShape = useMemo(() => selectedProduct?.diagramFamily === "FIXED_SHAPE" && selectedConfig
+    ? resolveFixedWindowSelection(selectedConfig.conf, selectedConfig.diagramSpec)?.shape
+    : undefined, [selectedProduct, selectedConfig]);
+
+  // Either height, or a switch of handedness, can resolve a cross-field error.
+  useEffect(() => {
+    for (const field of ["heightLeft", "heightRight"] as const) {
+      if (getFieldState(field).error?.type === "halfEyebrow") clearErrors(field);
+    }
+  }, [pieceValues.heightLeft, pieceValues.heightRight, fixedShape, clearErrors, getFieldState]);
 
   const selectedSysConf = useMemo(() => {
     if (!idConf) return null;
@@ -1934,18 +1949,25 @@ export function PieceForm({
     );
   };
 
-  const validatePentagonLegHeight = (values: PieceFormInputValues) => {
-    if (
-      selectedConfig?.conf?.trim().toLowerCase() !== "pentagon (symmetric)" ||
-      !dimensionRequirements.requiresLegHeight
-    ) return true;
-
-    const height = normalizeInchesToEighthStep(values.height, "Height", 1);
-    const legHeight = normalizeInchesToEighthStep(values.legHeight, "Leg Height", 1);
-    if (legHeight < height) return true;
-
-    const message = "Leg Height must be less than Height.";
-    setError("legHeight", { type: "validate", message }, { shouldFocus: true });
+  const validateFixedShapeHeights = (values: PieceFormInputValues) => {
+    let message: string;
+    if (fixedShape === "HALF_EYEBROW_LEFT" || fixedShape === "HALF_EYEBROW_RIGHT") {
+      const left = normalizeInchesToEighthStep(values.heightLeft, "Height Left", 1);
+      const right = normalizeInchesToEighthStep(values.heightRight, "Height Right", 1);
+      const error = halfEyebrowHeightError(fixedShape, left, right);
+      if (!error) return true;
+      message = error;
+      const field = fixedShape === "HALF_EYEBROW_LEFT" ? "heightLeft" : "heightRight";
+      setError(field, { type: "halfEyebrow", message }, { shouldFocus: true });
+    } else if (selectedConfig?.conf?.trim().toLowerCase() === "pentagon (symmetric)" && dimensionRequirements.requiresLegHeight) {
+      const height = normalizeInchesToEighthStep(values.height, "Height", 1);
+      const legHeight = normalizeInchesToEighthStep(values.legHeight, "Leg Height", 1);
+      if (legHeight < height) return true;
+      message = "Leg Height must be less than Height.";
+      setError("legHeight", { type: "validate", message }, { shouldFocus: true });
+    } else {
+      return true;
+    }
     setIsLocked(false);
     setActiveAccordionItems((items) => [
       ...items.filter((item) => item !== "item-results" && item !== "item-details-size"),
@@ -2077,7 +2099,7 @@ export function PieceForm({
         ? normalizeInchesToEighthStep(currentValues.legHeight, "Leg Height", 1)
         : undefined;
 
-      if (!validatePentagonLegHeight(currentValues)) return;
+      if (!validateFixedShapeHeights(currentValues)) return;
 
       const sashHeightNorm = dimensionRequirements.requiresSashHeight
         ? normalizeInchesToEighthStep(
@@ -2429,7 +2451,10 @@ export function PieceForm({
           idReinforcementOption: pieceDtoToSend.idReinforcementOption ?? null,
 
           width: widthNorm,
-          height: heightNorm ?? Number(currentValues.height || 0),
+          // The dimensional precheck uses the overall height. A sided piece
+          // reaches its full height at the top of its taller side.
+          height: heightNorm ?? (heightLeftNorm !== undefined && heightRightNorm !== undefined
+            ? Math.max(heightLeftNorm, heightRightNorm) : undefined),
           heightLeft: heightLeftNorm,
           heightRight: heightRightNorm,
           legHeight: legHeightNorm,
@@ -2664,7 +2689,7 @@ export function PieceForm({
         if (designSelectionError || doorDesignError) { toast.error(pieceFormMessage(languageRef.current, designSelectionError || doorDesignError)); return; }
         const activeValues = withoutInactiveDimensions(values, dimensionRequirements);
         try {
-          if (!validatePentagonLegHeight(activeValues)) return;
+          if (!validateFixedShapeHeights(activeValues)) return;
           return onSubmit({
             ...activeValues,
             horizontalHeights: activeValues.horizontalHeights?.map((value, index) =>

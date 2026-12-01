@@ -37,18 +37,31 @@ module.exports = function register(ctx) {
     assert.ok(tags(html, 'stop').some(stop => stop['stop-color'].toUpperCase() === base.frameColorHex));
   }
 
-  function fixedTransform(html) {
-    const transform = tags(html, 'g').find(group => /^translate\([^)]*\) scale\(/.test(group.transform ?? ''));
-    assert.ok(transform, 'Fixed grid must map inch coordinates to the original artwork');
-    const values = transform.transform.match(/^translate\(([-\d.e+]+) ([-\d.e+]+)\) scale\(([-\d.e+]+) ([-\d.e+]+)\)$/);
-    assert.ok(values);
-    return values.slice(1).map(Number);
-  }
-
   function fixedPieceData(shape) {
     const { width, height, secondaryHeight } = getFixedWindowShapeSpec(shape).sampleDimensionsInches;
     return { width, height, ...(secondaryHeight === undefined ? {} : { legHeight: secondaryHeight }) };
   }
+
+  test('A right triangle spaces its Colonial grid across the real glass after offsetting the hypotenuse', () => {
+    const html = render(PieceDiagram, {
+      diagramFamily: 'FIXED_SHAPE', brandName: 'Eco', systemName: 'Serie 300', configuration: 'Triangle 90 Left',
+      piece: { width: 30, height: 40 }, muntin: resolved([panel(1, 2, 2, 'Center', 'O')]),
+    });
+    const face = 14 * 40 / 180; // 14 screen pixels on a 180 px preview of the 40-inch-long side.
+    // The 30-40-50 hypotenuse meets the inset jamb at y=3d and the inset sill at x=30-2d.
+    const left = face, right = 30 - 2 * face, top = 3 * face, bottom = 40 - face;
+    const glass = clipFor(html, panels(html)[0]);
+    nearly(glass.x, left);
+    nearly(glass.y, top);
+    nearly(glass.width, right - left);
+    nearly(glass.height, bottom - top);
+    const grid = bars(html);
+    assert.equal(grid.length, 2);
+    const vertical = grid.find(bar => bar['data-axis'] === 'vertical');
+    const horizontal = grid.find(bar => bar['data-axis'] === 'horizontal');
+    nearly(Number(vertical.x) + Number(vertical.width) / 2, (left + right) / 2);
+    nearly(Number(horizontal.y) + Number(horizontal.height) / 2, (top + bottom) / 2);
+  });
 
   // The rectangular picture window follows its real dimensions and has its
   // own geometry regressions in picture-window-dimension-cases.cjs.
@@ -61,43 +74,35 @@ module.exports = function register(ctx) {
       }
       const html = render(FixedWindowShapeDiagram, { ...props, muntin: resolved(selection('O')) });
       assertGrid(html);
-      const spec = getFixedWindowShapeSpec(shape);
       const maskGroup = tags(html, 'g').find(group => group['data-layer'] === 'MUNTIN_GLASS_MASK');
       assert.ok(maskGroup, 'A rectangular panel clip alone cannot bound a shaped light');
       const maskId = maskGroup.mask.slice(5, -1);
       const mask = [...html.matchAll(/<mask\b([^>]*)>([\s\S]*?)<\/mask>/g)]
         .find(match => attrs(match[1]).id === maskId);
       assert.ok(mask);
-      const stem = `${String(spec.index).padStart(2, '0')}-${shape.toLowerCase().replaceAll('_', '-')}`;
-      assert.ok(tags(mask[2], 'image')[0].href.endsWith(`/masks/${stem}-glass-mask.png`));
+      const maskEdge = [...tags(mask[2], 'path'), ...tags(mask[2], 'use')].find(edge =>
+        edge['data-part'] === 'fixed-glass-mask-edge');
+      assert.ok(maskEdge, 'A native SVG profile defines the exact edge of the shaped lite');
+      assert.ok(Number(maskEdge['stroke-width']) > 0);
+      assert.doesNotMatch(html, /<image\b|\.png/i);
       assert.ok(html.indexOf('data-layer="MUNTIN_GLASS_MASK"') < html.indexOf('data-part="muntin-layer"'));
       const gridEnd = html.indexOf('data-layer="FIXED_INDICATOR"');
       assert.ok(gridEnd > html.indexOf('data-part="muntin-layer"'), 'Original O label must remain above the bars');
-      const indicator = tags(html, 'g').find(group => group['data-layer'] === 'FIXED_INDICATOR');
-      const indicatorClip = clipFor(html, indicator);
-      const [left, top, right, bottom] = spec.frameBBox;
-      assert.ok(indicatorClip.width > 0 && indicatorClip.width < (right - left) / 10);
-      assert.ok(indicatorClip.height > 0 && indicatorClip.height < (bottom - top) / 5);
-      assert.equal(tags(html, 'image').filter(image => image.href.endsWith(spec.structuralAsset)).length, 2);
-      const indicatorContent = html.slice(gridEnd);
-      assert.ok(indicatorContent.includes(spec.structuralAsset), 'Restore the source O glyph, not a replacement symbol');
-      assert.match(indicatorContent, /data-layer="GLASS_APPEARANCE"/, 'The small label area must retain the selected glass finish');
-
-      const [tx, ty, sx, sy] = fixedTransform(html);
-      nearly(tx, left); nearly(ty, top);
-      nearly(sx, (right - left) / props.width);
-      nearly(sy, (bottom - top) / props.height);
       for (const bar of bars(html)) {
         nearly(Number(bar[bar['data-axis'] === 'vertical' ? 'width' : 'height']), 1);
       }
       const doubleSize = { ...props, width: props.width * 2, height: props.height * 2 };
       if (props.secondaryHeight !== undefined) doubleSize.secondaryHeight = props.secondaryHeight * 2;
       const large = render(FixedWindowShapeDiagram, { ...doubleSize, muntin: resolved(selection('O')) });
-      const [, , largeSx, largeSy] = fixedTransform(large);
-      nearly(largeSx, sx / 2); nearly(largeSy, sy / 2);
+      for (const bar of bars(large)) {
+        nearly(Number(bar[bar['data-axis'] === 'vertical' ? 'width' : 'height']), 1);
+      }
+      const largeMaskEdge = [...tags(large, 'path'), ...tags(large, 'use')]
+        .find(edge => edge['data-part'] === 'fixed-glass-mask-edge');
+      nearly(Number(largeMaskEdge['stroke-width']), 2 * Number(maskEdge['stroke-width']));
       const glass = clipFor(html, panels(html)[0]);
       const largeGlass = clipFor(large, panels(large)[0]);
-      for (const key of ['x', 'y', 'width', 'height']) nearly(largeGlass[key], glass[key] * 2);
+      for (const dimension of ['width', 'height']) assert.ok(largeGlass[dimension] > glass[dimension]);
     });
   }
 
@@ -137,8 +142,10 @@ module.exports = function register(ctx) {
       const ogee = render(Component, { ...props, muntin: resolved(selection(code), 'ogee') });
       assert.deepEqual(geometry(flat), geometry(ogee));
       assert.match(ogee, /data-muntin-profile="ogee"/);
-      assert.equal(tags(flat, 'stop').length, 8);
-      assert.equal(tags(ogee, 'stop').length, 14);
+      const stops = html => [...html.matchAll(/<linearGradient\b([^>]*)>([\s\S]*?)<\/linearGradient>/g)]
+        .filter(match => attrs(match[1]).id?.includes('muntin')).map(match => tags(match[2], 'stop').length);
+      assert.deepEqual(stops(flat), [4, 4]);
+      assert.deepEqual(stops(ogee), [7, 7]);
     }
   });
 

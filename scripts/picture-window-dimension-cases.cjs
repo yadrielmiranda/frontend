@@ -7,7 +7,7 @@ module.exports = function register({
   const { FixedWindowShapeDiagram } = load('components/piece-diagram/renderers/fixed/fixed-window-shape-diagram.tsx');
   const nearly = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-7, `${actual} != ${expected}`);
   const base = {
-    shape: 'PICTURE_WINDOW', frameColorHex: '#443F3B', glassTintHex: '#808080',
+    shape: 'PICTURE_WINDOW', seriesCode: '300', frameColorHex: '#443F3B', glassTintHex: '#808080',
     hasCoating: true, hasPrivacy: true, showDimensions: false, idNamespace: 'picture-window-fixture',
   };
   const sizes = [[70, 29], [29, 70], [48, 48], [70.125, 29.375]];
@@ -16,7 +16,7 @@ module.exports = function register({
   ]));
   const part = (html, name) => [...html.matchAll(/<(?:svg|g|rect)\b([^>]*)>/g)]
     .map(match => attrs(match[1])).find(item => item['data-part'] === name);
-  const geometry = (html, width, height) => {
+  const geometry = (html, width, height, openingWidth = width) => {
     const framePart = part(html, 'picture-window-frame');
     const glassPart = part(html, 'picture-window-glass');
     assert.ok(framePart, 'Rendered picture window exposes its actual frame geometry');
@@ -35,58 +35,28 @@ module.exports = function register({
       glass.x - frame.x, glass.y - frame.y,
       frame.x + frame.width - glass.x - glass.width,
       frame.y + frame.height - glass.y - glass.height,
-    ].map(value => value / scale);
+    ].map(value => (value / scale) * 180 / Math.max(openingWidth, height));
     return { frame, glass, scale, profile };
   };
 
   test('Picture Window O follows landscape, portrait, square and fractional dimensions with the same frame profile', () => {
     const referenceHtml = render(FixedWindowShapeDiagram, { ...base, width: 48, height: 60 });
     const reference = geometry(referenceHtml, 48, 60);
-    const referenceIndicator = rect(part(referenceHtml, 'picture-window-indicator'));
     for (const [width, height] of sizes) {
       const html = render(FixedWindowShapeDiagram, { ...base, width, height });
       const actual = geometry(html, width, height);
       actual.profile.forEach((depth, index) => nearly(depth, reference.profile[index]));
+      nearly(actual.profile[0], 14);
+      nearly(actual.profile[2], 14);
       assert.match(html, /data-frame-color="#443F3B"/);
       assert.match(html, /data-screen-rendered="false"/);
+      assert.doesNotMatch(html, /<image\b|\.png/i, 'The complete frame and glass are vector artwork');
       const indicator = part(html, 'picture-window-indicator');
-      assert.ok(indicator, 'Fixed O indicator is retained');
-      const indicatorRect = rect(indicator);
-      const [, , sourceWidth, sourceHeight] = indicator.viewBox.split(/\s+/).map(Number);
-      nearly(indicatorRect.width / sourceWidth, indicatorRect.height / sourceHeight);
-      nearly(indicatorRect.width / actual.scale, referenceIndicator.width / reference.scale);
-      nearly(indicatorRect.height / actual.scale, referenceIndicator.height / reference.scale);
-      nearly(indicatorRect.x + indicatorRect.width / 2, actual.glass.x + actual.glass.width / 2);
-      nearly(indicatorRect.y + indicatorRect.height / 2, actual.glass.y + actual.glass.height / 2);
-      const profiles = tags(html, 'svg').filter(item => /^picture-window-profile-/.test(item['data-part'] ?? ''));
-      assert.equal(profiles.length, 8, 'The actual artwork contains all four corners and four rails');
-      let profileArea = 0;
-      for (const row of [0, 1, 2]) for (const column of [0, 1, 2]) {
-        if (row === 1 && column === 1) continue;
-        const name = `picture-window-profile-${row}-${column}`;
-        const crop = part(html, name);
-        assert.ok(crop, `${name} is retained`);
-        const target = rect(crop);
-        const referenceCrop = rect(part(referenceHtml, name));
-        const [, , sourceW, sourceH] = crop.viewBox.split(/\s+/).map(Number);
-        assert.ok(target.width > 0 && target.height > 0 && sourceW > 0 && sourceH > 0);
-        assert.ok(target.x >= actual.frame.x && target.y >= actual.frame.y);
-        assert.ok(target.x + target.width <= actual.frame.x + actual.frame.width + 1e-7);
-        assert.ok(target.y + target.height <= actual.frame.y + actual.frame.height + 1e-7);
-        if (column !== 1) nearly(target.width / actual.scale, referenceCrop.width / reference.scale);
-        if (row !== 1) nearly(target.height / actual.scale, referenceCrop.height / reference.scale);
-        if (row !== 1 && column !== 1) nearly(target.width / sourceW, target.height / sourceH);
-        if (column === 1) {
-          nearly(target.x, actual.glass.x);
-          nearly(target.width, actual.glass.width);
-        }
-        if (row === 1) {
-          nearly(target.y, actual.glass.y);
-          nearly(target.height, actual.glass.height);
-        }
-        profileArea += target.width * target.height;
-      }
-      nearly(profileArea, actual.frame.width * actual.frame.height - actual.glass.width * actual.glass.height);
+      const position = indicator?.transform.match(/^translate\(([^ ,]+)[ ,]+([^)]+)\) scale\(([^)]+)\)$/);
+      assert.ok(position, 'The fixed O indicator has a single uniform scale');
+      nearly(Number(position[1]), actual.glass.x + actual.glass.width / 2);
+      nearly(Number(position[2]), actual.glass.y + actual.glass.height / 2);
+      nearly(Number(position[3]), 1);
     }
   });
 
@@ -212,7 +182,7 @@ module.exports = function register({
     const reference = geometry(render(FixedWindowShapeDiagram, { ...base, width: 48, height: 60 }), 48, 60);
     let combinedWidth = 0;
     for (const [index, group] of groups.entries()) {
-      const measured = geometry(group.html, width / count, height);
+      const measured = geometry(group.html, width / count, height, width);
       nearly(measured.scale, scale);
       nearly(measured.frame.width / scale, width / count);
       nearly(measured.frame.height / scale, height);
@@ -224,12 +194,7 @@ module.exports = function register({
       assert.ok(translation, 'Panels use adjacent placements without scaling the frame');
       nearly(Number(translation[1]), combinedWidth);
       nearly(Number(translation[2]), 0);
-      const profiles = tags(group.html, 'svg').filter(item => /^picture-window-profile-/.test(item['data-part'] ?? ''));
-      assert.equal(profiles.length, 8);
-      const leftRail = rect(part(group.html, 'picture-window-profile-1-0'));
-      const topRail = rect(part(group.html, 'picture-window-profile-0-1'));
-      nearly(leftRail.width / scale, reference.profile[0]);
-      nearly(topRail.height / scale, reference.profile[1]);
+      assert.doesNotMatch(group.html, /<image\b|\.png/i);
       combinedWidth += measured.frame.width;
     }
     nearly(combinedWidth, opening.width);

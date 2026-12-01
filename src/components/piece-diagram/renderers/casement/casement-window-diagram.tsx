@@ -2,7 +2,9 @@
 // Exterior view, closed state, outswing, with dynamic dimensions and finishes.
 import React, { useId } from "react";
 
+import { CatalogFrameFilter } from "../catalog-frame-filter";
 import {
+  CatalogGlassPanes,
   GlassAppearanceLayer,
   type GlassOverlayRect,
 } from "../glass-appearance";
@@ -199,27 +201,16 @@ function mapSourceRect(source: Rect, targetFrame: Rect): Rect {
   };
 }
 
-function frameTintPath(frame: Rect, glass: Rect): string {
-  return [
-    `M ${frame.x} ${frame.y}`,
-    `H ${frame.x + frame.width}`,
-    `V ${frame.y + frame.height}`,
-    `H ${frame.x}`,
-    "Z",
-    `M ${glass.x} ${glass.y}`,
-    `H ${glass.x + glass.width}`,
-    `V ${glass.y + glass.height}`,
-    `H ${glass.x}`,
-    "Z",
-  ].join(" ");
-}
-
 function StructuralBase({
   href,
   frame,
+  finishId,
+  frameColor,
 }: {
   href: string;
   frame: Rect;
+  finishId: string;
+  frameColor: string;
 }) {
   return (
     <svg
@@ -232,8 +223,10 @@ function StructuralBase({
       overflow="hidden"
       data-layer="STRUCTURAL_BASE"
     >
+      <defs><CatalogFrameFilter id={finishId} frameColorHex={frameColor} /></defs>
       <image
         href={href}
+        filter={`url(#${finishId})`}
         x={0}
         y={0}
         width={SOURCE.width}
@@ -497,23 +490,14 @@ export function CasementWindowDiagram(
           <rect {...glass} />
         </clipPath>
       </defs>
-      <StructuralBase href={assetHref} frame={frame} />
+      <StructuralBase href={assetHref} frame={frame} finishId={`${idPrefix}-frame`} frameColor={frameColor} />
+      <CatalogGlassPanes id={`${idPrefix}-glass`} rects={[glass]} />
       <GlassAppearanceLayer
         rects={[glass]}
         glassTintHex={props.glassTintHex}
         hasCoating={props.hasCoating}
         hasPrivacy={props.hasPrivacy}
       />
-      {frameColor !== DEFAULT_CASEMENT_FRAME_COLOR ? (
-        <path
-          d={frameTintPath(frame, glass)}
-          fill={frameColor}
-          fillRule="evenodd"
-          clipRule="evenodd"
-          style={{ mixBlendMode: "multiply" }}
-          data-layer="WINDOW_FRAME_FINISH"
-        />
-      ) : null}
       <MuntinLayer
         muntin={props.muntin}
         glassPanels={[{ panelIndex: 1, panelCode: "X", panelLabel: "Center", rect: glass }]}
@@ -616,23 +600,14 @@ export function CasementFixedWindowDiagram(
       <title id={titleId}>{props.locale === "es"
         ? `Casement Fixed Window, fija, ${widthLabel} pulgadas de ancho y ${heightLabel} de alto`
         : `Casement Fixed Window, non-operable, width ${widthLabel} inches, height ${heightLabel} inches`}</title>
-      <StructuralBase href={assetHref} frame={frame} />
+      <StructuralBase href={assetHref} frame={frame} finishId={`${idPrefix}-frame`} frameColor={frameColor} />
+      <CatalogGlassPanes id={`${idPrefix}-glass`} rects={[glass]} />
       <GlassAppearanceLayer
         rects={[glass]}
         glassTintHex={props.glassTintHex}
         hasCoating={props.hasCoating}
         hasPrivacy={props.hasPrivacy}
       />
-      {frameColor !== DEFAULT_CASEMENT_FRAME_COLOR ? (
-        <path
-          d={frameTintPath(frame, glass)}
-          fill={frameColor}
-          fillRule="evenodd"
-          clipRule="evenodd"
-          style={{ mixBlendMode: "multiply" }}
-          data-layer="WINDOW_FRAME_FINISH"
-        />
-      ) : null}
       <MuntinLayer
         muntin={props.muntin}
         glassPanels={[{ panelIndex: 1, panelCode: "O", panelLabel: "Center", rect: glass }]}

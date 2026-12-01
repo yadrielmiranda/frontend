@@ -172,7 +172,8 @@ for (const variant of ['editor', 'report']) {
         assert.equal((html.match(/data-part="french-door-transom"/g) ?? []).length, 1);
         assert.match(html, /data-part="french-door-leaves" transform="translate\(0 20\)"/, 'The door leaves sit below the fixed transom');
         assert.match(html, /data-frame-color="#876543"/);
-        assert.match(html, /stop-color="#876543"/, 'The selected frame finish colors the artwork');
+        assert.match(html, /<rect\b[^>]*fill="#876543"[^>]*data-part="sidelite-frame"/, 'The fixed transom uses the catalog finish');
+        assert.equal((html.match(/<rect\b[^>]*fill="#876543"[^>]*data-part="(?:single|double)-leaf"/g) ?? []).length, leaves);
         assert.equal((html.match(/<rect\b[^>]*fill="#123456"[^>]*data-glass-effect="TINT"/g) ?? []).length, leaves + 1);
         assert.doesNotMatch(html, /data-part="(?:lock-bore|barrel-hinge)"|data-hinge-side=|data-active-leaf=/,
           'No unselected handing or hardware is invented');

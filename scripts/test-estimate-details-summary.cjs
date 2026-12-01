@@ -140,6 +140,20 @@ assertNoMarkup(client);
 console.log('PASS customer reports: totals visible, markups absent in detailed, project-total, and client views');
 
 const baseCardProps = { piece, displayMark: 'W1', unitPrice: 100, subtotal: 300 };
+for (const [side, heightLeft, heightRight, locale, size, sides] of [
+  ['Left', '12', '21', 'en', 'Size: 72 x 21 in', 'HL: 12 in | HR: 21 in'],
+  ['Right', '21.125', '12', 'es', 'Medidas: 72 x 21 1/8 pulg', 'Altura izquierda: 21 1/8 pulg | Altura derecha: 12 pulg'],
+]) {
+  const eyebrow = {
+    ...piece, prod: { name: 'Fixed Window', diagramFamily: 'FIXED_SHAPE' },
+    conf: { conf: `Half Eyebrow (${side})` }, width: '72', height: null, heightLeft, heightRight,
+  };
+  const card = text(render(PieceReportCard, { ...baseCardProps, piece: eyebrow, locale }));
+  assert.ok(card.includes(size), size);
+  assert.ok(card.includes(sides), sides);
+}
+console.log('PASS Half Eyebrow detail cards: overall size and both side heights in English and Spanish');
+
 assertNoMarkup(render(PieceReportCard, baseCardProps));
 assertNoMarkup(render(PiecesTable, {
   pieces, getUnitPrice: p => Number(p.price), getSubtotal: p => Number(p.subtotal),

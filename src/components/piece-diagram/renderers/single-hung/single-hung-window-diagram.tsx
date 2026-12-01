@@ -15,7 +15,8 @@ import {
   VERTICAL_DIMENSION_RESERVE_PX,
   VerticalDimensionText,
 } from "../dimension-text";
-import { GlassAppearanceLayer } from "../glass-appearance";
+import { CatalogFrameFilter } from "../catalog-frame-filter";
+import { CatalogGlassPanes, GlassAppearanceLayer } from "../glass-appearance";
 import {
   MuntinLayer,
   type MuntinGlassPanel,
@@ -263,12 +264,6 @@ function mixHex(left: string, right: string, amount: number): string {
   });
 }
 
-function multiplyHex(left: string, right: string): string {
-  const a = hexToRgb(left);
-  const b = hexToRgb(right);
-  return rgbToHex({ r: (a.r * b.r) / 255, g: (a.g * b.g) / 255, b: (a.b * b.b) / 255 });
-}
-
 function indicatorPalette(input: string) {
   return {
     base: input,
@@ -276,17 +271,6 @@ function indicatorPalette(input: string) {
     shadow: mixHex(input, "#000000", 0.23),
     ghost: mixHex(input, "#000000", 0.34),
     specular: mixHex(input, "#FFFFFF", 0.92),
-  };
-}
-
-function framePalette(input: string) {
-  return {
-    requested: input,
-    base: multiplyHex("#ECECEA", input),
-    highlight: multiplyHex("#EDEDEB", input),
-    mid: multiplyHex("#EBEAE8", input),
-    shadow: mixHex(input, "#000000", 0.28),
-    edge: mixHex(input, "#000000", 0.38),
   };
 }
 
@@ -490,29 +474,6 @@ function normalizeAssetBasePath(value: unknown): string {
 
 function safeId(value: string): string {
   return value.replace(/[^A-Za-z0-9_-]/g, "");
-}
-
-function frameTintPath(frame: Rect, geometry: LayoutGeometry): string {
-  const outerRight = frame.x + frame.width;
-  const outerBottom = frame.y + frame.height;
-  const parts = [
-    `M ${frame.x} ${frame.y}`,
-    `H ${outerRight}`,
-    `V ${outerBottom}`,
-    `H ${frame.x}`,
-    "Z",
-  ];
-  for (const hole of [geometry.upperGlass, geometry.lowerGlass, geometry.fixedGlass]) {
-    if (!hole) continue;
-    parts.push(
-      `M ${hole.x} ${hole.y}`,
-      `H ${hole.x + hole.width}`,
-      `V ${hole.y + hole.height}`,
-      `H ${hole.x}`,
-      "Z",
-    );
-  }
-  return parts.join(" ");
 }
 
 type StructuralSegment = Readonly<{
@@ -786,7 +747,8 @@ function MovementIndicators({ geometry, color, idPrefix }: { geometry: LayoutGeo
 }
 
 function ScreenLayer({ geometry, frameColor, idPrefix }: { geometry: LayoutGeometry; frameColor: string; idPrefix: string }) {
-  const colors = framePalette(frameColor);
+  const shadow = mixHex(frameColor, "#000000", 0.28);
+  const edge = mixHex(frameColor, "#000000", 0.38);
   const outerRight = geometry.screenOuter.x + geometry.screenOuter.width;
   const outerBottom = geometry.screenOuter.y + geometry.screenOuter.height;
   const meshRight = geometry.screenMesh.x + geometry.screenMesh.width;
@@ -804,28 +766,22 @@ function ScreenLayer({ geometry, frameColor, idPrefix }: { geometry: LayoutGeome
     "Z",
   ].join(" ");
   const pattern = `${idPrefix}-mesh`;
-  const gradient = `${idPrefix}-screen-frame`;
   const clip = `${idPrefix}-screen-pocket`;
   const latchY = outerBottom - 22;
   return (
-    <g data-layer="SCREEN" data-screen="ON" data-screen-layer-order="ABOVE_INDICATORS" data-frame-color={colors.requested} data-screen-frame-color={colors.base}>
+    <g data-layer="SCREEN" data-screen="ON" data-screen-layer-order="ABOVE_INDICATORS" data-frame-color={frameColor} data-screen-frame-color={frameColor}>
       <defs>
         <pattern id={pattern} width={7} height={7} patternUnits="userSpaceOnUse">
           <path d="M 0 3.5 H 7 M 3.5 0 V 7" fill="none" stroke="#000000" strokeWidth={1} strokeOpacity={0.34} shapeRendering="crispEdges" />
         </pattern>
-        <linearGradient id={gradient} x1={0} y1={0} x2={1} y2={1}>
-          <stop offset="0%" stopColor={colors.highlight} />
-          <stop offset="48%" stopColor={colors.mid} />
-          <stop offset="100%" stopColor={colors.base} />
-        </linearGradient>
         <clipPath id={clip}><rect {...geometry.screenOuter} /></clipPath>
       </defs>
       <g clipPath={`url(#${clip})`} data-screen-style="C064_APPROVED_SOFT_BLACK_FINE_MESH_FULL_WIDTH_THIN_EQUAL_RAIL_VISIBLE_FRAME">
         <rect {...geometry.screenMesh} fill={`url(#${pattern})`} data-screen-part="MESH" data-screen-thread-color="#000000" />
-        <path d={ring} fill={`url(#${gradient})`} fillRule="evenodd" clipRule="evenodd" data-screen-part="FRAME_FULL_WIDTH_THIN_EQUAL_RAILS" />
-        <rect x={geometry.screenOuter.x + 1} y={geometry.screenOuter.y + 1} width={geometry.screenOuter.width - 2} height={geometry.screenOuter.height - 2} fill="none" stroke={colors.edge} strokeWidth={2} opacity={0.62} />
-        <rect {...geometry.screenMesh} fill="none" stroke={colors.shadow} strokeWidth={2} opacity={0.72} />
-        <g fill={`url(#${gradient})`} stroke={colors.edge} strokeWidth={1}>
+        <path d={ring} fill={frameColor} fillRule="evenodd" clipRule="evenodd" data-screen-part="FRAME_FULL_WIDTH_THIN_EQUAL_RAILS" />
+        <rect x={geometry.screenOuter.x + 1} y={geometry.screenOuter.y + 1} width={geometry.screenOuter.width - 2} height={geometry.screenOuter.height - 2} fill="none" stroke={edge} strokeWidth={2} opacity={0.62} />
+        <rect {...geometry.screenMesh} fill="none" stroke={shadow} strokeWidth={2} opacity={0.72} />
+        <g fill={frameColor} stroke={edge} strokeWidth={1}>
           <path d={`M ${geometry.screenOuter.x + 18} ${latchY} h 24 v 10 h -7 v -4 h -17 z`} />
           <path d={`M ${outerRight - 42} ${latchY} h 24 v 10 h -17 v 4 h -7 z`} />
         </g>
@@ -980,28 +936,21 @@ export function SingleHungWindowDiagram(props: SingleHungWindowDiagramProps) {
       data-height={resolvedHeight}
     >
       <title>{`Single Hung ${layout.configuration}`}</title>
+      <defs><CatalogFrameFilter id={`${idPrefix}-frame`} frameColorHex={frameColor} /></defs>
       <g
         transform={productTransform}
+        filter={`url(#${idPrefix}-frame)`}
         data-layer="DIMENSIONALLY_SCALED_PRODUCT"
       >
         <StructuralBase layout={layout} assetBasePath={assetBasePath} />
       </g>
+      <CatalogGlassPanes id={`${idPrefix}-glass`} rects={glassRects} />
       <GlassAppearanceLayer
         rects={glassRects}
         glassTintHex={props.glassTintHex}
         hasCoating={props.hasCoating}
         hasPrivacy={props.hasPrivacy}
       />
-      {frameColor !== DEFAULT_FRAME_COLOR ? (
-        <path
-          d={frameTintPath(targetFrame, targetGeometry)}
-          fill={frameColor}
-          fillRule="evenodd"
-          clipRule="evenodd"
-          style={{ mixBlendMode: "multiply" }}
-          data-layer="WINDOW_FRAME_FINISH"
-        />
-      ) : null}
       <MuntinLayer
         muntin={props.muntin}
         glassPanels={muntinGlassPanels}

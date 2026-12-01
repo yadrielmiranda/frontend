@@ -83,15 +83,18 @@ const handlerCode = compile([
   declaration("MIN_HORIZONTAL_HEIGHT_IN", source.statements),
   declaration("hasDoorDesign"), declaration("muntinAllowed"),
   declaration("doorDesignOptions"), declaration("currentDoorDesign"), declaration("doorDesignError"),
+  declaration("fixedShape"),
+  ...statements.filter(node => ts.isExpressionStatement(node) && containsIdentifier(node, "fixedShape")
+    && containsIdentifier(node, "clearErrors")).map(node => node.getText(source)),
   declaration("previousDoorContext"),
   ...statements.filter(node => ts.isExpressionStatement(node) && containsIdentifier(node, "previousDoorContext")).map(node => node.getText(source)),
   ...guardStatements.map(node => node.getText(source)),
   ...statements.filter(node => ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)
     && node.expression.expression.getText(source) === 'useLayoutEffect' && node.getText(source).includes('garageFrameSelection.idFrameColor')).map(node => node.getText(source)),
-  declaration("validatePentagonLegHeight"), declaration("handleCalculate"), declaration("handleUnlock"),
+  declaration("validateFixedShapeHeights"), declaration("handleCalculate"), declaration("handleUnlock"),
   declaration("changeGarageDesign"), declaration("changeDoorDesign"),
   declaration("handleHorizontalHeightChange"), declaration("handleRemoveHorizontalHeight"),
-  "return { calculate: handleCalculate, unlock: handleUnlock, changeDesign: changeGarageDesign, changeDoorDesign, doorDesignError, currentDoorDesign, doorDesignOptions, handleHorizontalHeightChange, handleRemoveHorizontalHeight, validatePentagonLegHeight };",
+  "return { calculate: handleCalculate, unlock: handleUnlock, changeDesign: changeGarageDesign, changeDoorDesign, doorDesignError, currentDoorDesign, doorDesignOptions, handleHorizontalHeightChange, handleRemoveHorizontalHeight, validateFixedShapeHeights };",
 ].join("\n"));
 const forbiddenNetwork = () => { throw new Error("Network access is forbidden in calculation tests"); };
 globalThis.fetch = forbiddenNetwork;
@@ -117,6 +120,8 @@ const dimensions = loadPureModule("../src/lib/dimensions.ts");
 const formatters = loadPureModule("../src/lib/formatters.ts");
 const energy = loadPureModule("../src/lib/energy-ratings.ts");
 const pieceLanguage = loadPureModule("../src/lib/piece-form-language.ts");
+const halfEyebrow = loadPureModule("../src/lib/half-eyebrow.ts");
+const windowRenderer = loadPureModule("../src/components/piece-diagram/window-renderer-spec.ts");
 const garageDesign = loadPureModule("../src/components/estimates/piece-garage-design.ts");
 const frameRestore = loadPureModule("../src/components/estimates/piece-frame-restore.ts");
 const doorDesign = loadPureModule("../src/lib/door-designs.ts");
@@ -193,16 +198,18 @@ function fixture(options = {}) {
     estimateFrameColorId: options.estimateFrameColorId,
     onCalculate: options.revision ? calculateMock("revision") : undefined };
   const scope = {
-    ...dimensions, ...formatters, ...frameRestore, ...doorDesign, ...pieceLanguage, props, initialData: { ...initial, ...options.values },
+    ...dimensions, ...formatters, ...frameRestore, ...doorDesign, ...pieceLanguage, ...halfEyebrow, ...windowRenderer,
+    props, initialData: { ...initial, ...options.values },
     selectedSystem: options.designSystem ?? { systemFrameColors: [{ idFrameColor: 5, isDefault: true }] },
     availableFrameColors: options.frameColors ?? [{ id: 5, color: "Original" }, { id: 37, color: "Walnut" }],
     selectedConfigUnavailable: false, selectedCrystalUnavailable: false,
-    selectedConfig: { id: 4, conf: options.configuration }, isLinearMaterial: Boolean(options.linear),
+    selectedConfig: { id: 4, conf: options.configuration, diagramSpec: options.diagramSpec }, isLinearMaterial: Boolean(options.linear),
     selectedProduct: { allowMuntin: options.allowMuntin, diagramFamily: options.diagramFamily },
     reinforcementRequired: false, dimensionRequirements: requirements,
     widthLabel: "Width", heightLabel: "Height", fixedPanelCount: undefined,
     requiresManualPanelCount: false, highBottomAllowed: true,
     getValues: form.getValues,
+    getFieldState: form.getFieldState, clearErrors: form.clearErrors,
     setError: form.setError,
     setValue(name, value, flags) { writes.push({ name, value: structuredClone(value), flags }); form.setValue(name, value, flags); },
     watch(callback) {
@@ -229,6 +236,7 @@ function fixture(options = {}) {
     setHasPendingDealerMarkup: value => { state.hasPendingDealerMarkup = value; },
     setActiveAccordionItems: update => { state.activeAccordionItems = typeof update === "function" ? update(state.activeAccordionItems) : update; },
     useRef(initialValue) { const index = refIndex++; return refs[index] ??= { current: initialValue }; },
+    useMemo: callback => callback(),
     useLayoutEffect(callback, deps) {
       const index = effectIndex++, previous = effects[index];
       if (previous && deps.every((value, i) => Object.is(value, previous.deps[i]))) return;
@@ -245,7 +253,7 @@ function fixture(options = {}) {
       piece: form.getValues(), system: options.designSystem, frameColors: options.frameColors ?? [{ id: 5 }, { id: 37 }] });
     state.designSelectionError ??= garageFrameSelection.error;
     const pieceValues = form.getValues();
-    handlers = evaluate(handlerCode, { ...scope, ...state, locale: props.locale, garageFrameSelection, pieceValues,
+    handlers = evaluate(handlerCode, { ...scope, ...state, useEffect: scope.useLayoutEffect, locale: props.locale, garageFrameSelection, pieceValues,
       idProd: pieceValues.idProd, brandId: pieceValues.idBrand, systemId: pieceValues.idSyst, idConf: pieceValues.idConf,
       selectedSysConf: options.configs?.[pieceValues.idConf],
       hasSolidGarageDesign: state.designEnabled && garageDesign.pieceHasSolidGarageDesign(form.getValues(), options.designSystem),
@@ -303,7 +311,7 @@ function fixture(options = {}) {
       const callback = evaluate(compile(declaration("withoutInactiveDimensions", source.statements) + `\nreturn (${submitCallback});`),
         { ...dimensions, ...languageScope(), handleSubmit: form.handleSubmit, onSubmit: values => submissions.push(structuredClone(values)), dimensionRequirements: requirements,
           designSelectionError: state.designSelectionError, doorDesignError: handlers.doorDesignError, toast: scope.toast,
-          validatePentagonLegHeight: handlers.validatePentagonLegHeight });
+          validateFixedShapeHeights: handlers.validateFixedShapeHeights });
       await callback();
     },
     unmount() {
@@ -1066,7 +1074,69 @@ test("an already calculated symmetric pentagon with invalid legs cannot bypass v
   f.unmount();
 });
 
-test("other shapes retain their existing leg-height behavior", async () => {
+for (const revision of [false, true]) {
+  for (const side of ["Left", "Right"]) {
+    test(`half eyebrow ${side} protects calculation and direct save in ${revision ? "revisions" : "estimates"}`, async () => {
+      const shortField = side === "Left" ? "heightLeft" : "heightRight";
+      const tallField = side === "Left" ? "heightRight" : "heightLeft";
+      const configuration = `Half Eyebrow (${side})`;
+      const requiresSides = { requiresHeight: false, requiresHeightLeft: true, requiresHeightRight: true };
+      for (const locale of ["en", "es"]) {
+        // One fixture obtains its handedness from the configured shape, the other from the legacy display name.
+        const config = locale === "en" ? { configuration } : { configuration: "Catalog Item",
+          diagramSpec: { renderer: "FIXED_WINDOW_SHAPE", shape: `HALF_EYEBROW_${side.toUpperCase()}` } };
+        const f = fixture({ revision, locale, locked: true, diagramFamily: "FIXED_SHAPE",
+          requirements: requiresSides, ...config, values: { width: "70", height: null, price: 684,
+            [shortField]: "25", [tallField]: "24 7/8" } });
+        await f.submit();
+        assert.equal(f.submissions.length, 0, "A previously calculated piece with reversed sides cannot be saved");
+        const error = f.form.getFieldState(shortField).error;
+        assert.equal(error?.type, "halfEyebrow");
+        const direction = side === "Left" ? /Height Left must be less than Height Right/ : /Height Right must be less than Height Left/;
+        const directionEs = side === "Left" ? /izquierda debe ser menor que la derecha/ : /derecha debe ser menor que la izquierda/;
+        assert.match(error.message, direction);
+        assert.match(f.errors.at(-1), locale === "es" ? directionEs : direction);
+        assert.equal(f.disabled(), true);
+
+        await f.change(tallField, "25"); f.render();
+        await f.calculate();
+        assert.equal(f.prechecks.length, 0, "Equal heights must be rejected before any preview request");
+        assert.equal(f.requests.length, 0);
+        assert.match(f.errors.at(-1), locale === "es" ? directionEs : direction);
+
+        await f.change(tallField, "25 1/8"); f.render();
+        assert.equal(f.form.getFieldState(shortField).error, undefined, "Editing the opposite side clears its cross-field error");
+        const corrected = await f.start();
+        assert.equal(f.requests[0].kind, revision ? "revision" : "estimate");
+        assert.equal(f.requests[0].dto[shortField], "25");
+        assert.equal(f.requests[0].dto[tallField], "25.125");
+        await f.resolve(0); await corrected.done; f.render();
+        await f.submit();
+        assert.equal(f.submissions.length, 1);
+        assert.equal(f.submissions[0][tallField], "25.125");
+        f.unmount();
+      }
+    });
+  }
+}
+
+  for (const [side, left, right] of [["Left", 12, 21], ["Right", 21, 12]]) {
+    test(`Half Eyebrow (${side}) sends its taller side to the dimensional precheck and preserves both inputs for pricing`, async () => {
+      const f = fixture({ configuration: `Half Eyebrow (${side})`, diagramFamily: "FIXED_SHAPE",
+        requirements: { requiresHeight: false, requiresHeightLeft: true, requiresHeightRight: true },
+        values: { width: "72", height: null, heightLeft: String(left), heightRight: String(right) } });
+      const calculation = await f.start();
+      const precheck = f.prechecks[0].dto;
+      assert.deepEqual([precheck.width, precheck.height, precheck.heightLeft, precheck.heightRight], [72, 21, left, right]);
+      const price = JSON.parse(JSON.stringify(f.requests[0].dto));
+      assert.equal(Object.hasOwn(price, "height"), false);
+      assert.deepEqual([price.width, price.heightLeft, price.heightRight].map(Number), [72, left, right]);
+      await f.resolve(0); await calculation.done;
+      f.unmount();
+    });
+  }
+
+  test("other shapes retain their existing leg-height behavior", async () => {
   const f = fixture({ configuration: "Eyebrow", requirements: { requiresLegHeight: true },
     values: { width: "48", height: "12", legHeight: "36" } });
   const calculation = await f.start();

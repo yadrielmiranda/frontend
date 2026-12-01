@@ -232,16 +232,20 @@ module.exports = function register(ctx) {
       }
     }
   });
-  test('Window Wall uses the shared door frame and glass finishes without recoloring its glass', () => {
-    const { DoorGlassGradient, DoorLeafGradient, doorFinish } = load('components/piece-diagram/renderers/door-finish.tsx');
+  test('Window Wall paints all metal faces with the selected catalog color and the glass with its shared finish', () => {
+    const { CatalogGlassGradient } = load('components/piece-diagram/renderers/glass-appearance.tsx');
     const gradient = (Component, props) => render('svg', { children: React.createElement(Component, props) }).slice(5, -6);
     for (const frameColorHex of ['#FFFFFF', '#574B40']) {
       const html = render(WindowWallDiagram, { ...wallProps, frameColorHex, glassTintHex: '#91A4AF' });
       const gradients = tags(html, 'linearGradient');
       const glassId = gradients.find(item => item.id.endsWith('-glass')).id;
-      const frameId = gradients.find(item => item.id.endsWith('-finish')).id;
-      assert.ok(html.includes(gradient(DoorGlassGradient, { id: glassId })));
-      assert.ok(html.includes(gradient(DoorLeafGradient, { id: frameId, finish: doorFinish(frameColorHex) })));
+      assert.ok(html.includes(gradient(CatalogGlassGradient, { id: glassId })));
+      const surfaces = [...tags(html, 'rect'), ...tags(html, 'path')];
+      for (const part of ['window-wall-frame', 'window-wall-profile-face', 'window-wall-inner-profile', 'window-wall-transom']) {
+        const faces = surfaces.filter(item => item['data-part'] === part);
+        assert.ok(faces.length, part);
+        faces.forEach(item => assert.equal(item.fill, frameColorHex, part));
+      }
       const glazing = tags(html, 'rect').filter(item => item['data-part'] === 'window-wall-glass');
       glazing.forEach(item => assert.equal(item.fill, `url(#${glassId})`));
       assert.equal(tags(html, 'rect').filter(item => item['data-glass-effect'] === 'TINT').length, glazing.length);

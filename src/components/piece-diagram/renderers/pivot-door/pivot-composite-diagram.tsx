@@ -6,6 +6,7 @@ import { PivotDoorLeafArtwork } from "./pivot-door-leaf";
 import { PivotFixedPane } from "./pivot-fixed-panel";
 import { matchPivotCompositeMuntin, pivotCompositeLayout, type PivotCompositeConfiguration } from "./pivot-composite-layout";
 import { DIMENSION_COLOR, expandedViewBox } from "../dimension-style";
+import { doorFinish } from "../door-finish";
 import { PivotDimensionText as DimensionText, PivotVerticalDimensionText as VerticalDimensionText, PIVOT_DIMENSION_RESERVE_PX as VERTICAL_DIMENSION_RESERVE_PX, PivotSegmentLabels } from "./pivot-dimension-text";
 
 export function PivotCompositeDoorDiagram({ locale = "en", configuration, width, height, doorWidth, doorHeight, activeOptionName, frameColorHex, glassTintHex, hasCoating = false, hasPrivacy = false, highBottom, showDimensions = true, className, muntin }: Omit<PivotDoorDiagramProps, "configuration"> & { configuration: PivotCompositeConfiguration }) {
@@ -19,10 +20,7 @@ export function PivotCompositeDoorDiagram({ locale = "en", configuration, width,
   const { sx, sy, profileScale: p, unitsPerInch } = door;
   const rawColor = frameColorHex?.trim();
   const color = rawColor && /^#[\da-f]{6}$/i.test(rawColor) ? rawColor.toUpperCase() : "#FFFFFF";
-  const finish = (reference: string, amount: number) => color === "#FFFFFF" ? reference : `#${[1, 3, 5].map(start => {
-    const channel = parseInt(color.slice(start, start + 2), 16);
-    return Math.round(channel + ((amount < 0 ? 0 : 255) - channel) * Math.abs(amount)).toString(16).padStart(2, "0");
-  }).join("").toUpperCase()}`;
+  const finish = doorFinish(color);
   const words: string[] = (activeOptionName ?? "").toUpperCase().match(/[A-Z]+/g) ?? [];
   const rightActive = words.includes("RIGHT") && words.includes("ACTIVE") && !words.includes("LEFT");
   const matched = matchPivotCompositeMuntin(muntin, layout);
@@ -55,14 +53,13 @@ export function PivotCompositeDoorDiagram({ locale = "en", configuration, width,
     <desc id={`${id}-description`}>{locale === "es"
       ? `Vista exterior del conjunto Pivot Door de ${format(width)} × ${format(height)}. La puerta de ${format(doorWidth!)} abre hacia afuera, con pivote a la ${rightActive ? "derecha" : "izquierda"}. Paneles laterales fijos: ${sideCount}, de ${format(sideliteWidth)} de ancho cada uno.${hasTransom ? ` Una fila de paneles fijos de ${format(transomHeight)} se alinea sobre la puerta de ${format(doorHeight!)}.` : ""}`
       : `Exterior view of a ${format(width)} × ${format(height)} assembly with an outward-opening ${format(doorWidth!)} pivot door and ${sideCount} fixed sidelite${sideCount === 1 ? "" : "s"}, each ${format(sideliteWidth)} wide. ${hasTransom ? `An aligned ${format(transomHeight)} fixed transom row sits above the ${format(doorHeight!)} door. ` : ""}Only the door leaf reflects the selected ${rightActive ? "right" : "left"} active pivot side.`}</desc>
-    <defs><linearGradient id={`${id}-frame-finish`} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor={finish("#F5F7F6", 0.16)} /><stop offset="0.46" stopColor={finish("#EEF1EF", 0)} /><stop offset="1" stopColor={finish("#E0E5E3", -0.16)} /></linearGradient></defs>
     <g data-part="pivot-door-artwork">
       <g data-layer="FRAME" data-material="frame">
-        <path d={framePath} fill={`url(#${id}-frame-finish)`} fillRule="evenodd" stroke={finish("#526269", -0.56)} strokeWidth={2.1*p} data-part="pivot-door-frame" data-width={fw} data-height={fh} />
+        <path d={framePath} fill={color} fillRule="evenodd" stroke={finish("#526269", -0.56)} strokeWidth={2.1*p} data-part="pivot-door-frame" data-width={fw} data-height={fh} />
         <path d={`M${3*sx} ${fh-6*sy}V${4*sy}H${fw-4*sx}`} fill="none" stroke="#FFFFFF" strokeOpacity="0.75" strokeWidth={1.5*p} />
         <path d={`M${4*sx} ${fh-3*sy}H${fw-4*sx}`} fill="none" stroke="#FFFFFF" strokeOpacity="0.65" strokeWidth={1.3*p} />
-        {verticalDividers.map((divider, index) => <rect key={index} {...divider} fill={`url(#${id}-frame-finish)`} stroke={finish("#B3BFBE", -0.22)} strokeWidth={p} data-part="pivot-sidelite-divider" data-divider-index={index+1} />)}
-        {horizontalDivider ? <rect {...horizontalDivider} fill={`url(#${id}-frame-finish)`} stroke={finish("#B3BFBE", -0.22)} strokeWidth={p} data-part="pivot-transom-divider" /> : null}
+        {verticalDividers.map((divider, index) => <rect key={index} {...divider} fill={color} stroke={finish("#B3BFBE", -0.22)} strokeWidth={p} data-part="pivot-sidelite-divider" data-divider-index={index+1} />)}
+        {horizontalDivider ? <rect {...horizontalDivider} fill={color} stroke={finish("#B3BFBE", -0.22)} strokeWidth={p} data-part="pivot-transom-divider" /> : null}
         <path d={`M${doorOffset+door.opening.x} ${transomUnits+door.opening.y+door.opening.height}V${transomUnits+door.opening.y}H${doorOffset+door.opening.x+door.opening.width}V${transomUnits+door.opening.y+door.opening.height}`} fill="none" stroke={finish("#1F333D", -0.72)} strokeWidth={2.2*p} />
       </g>
       {fixedPanes.map(pane => <g key={pane.panelIndex} data-layer={pane.row === "top" ? "TRANSOM" : "SIDELITE"} data-part={pane.row === "top" ? "pivot-transom" : "pivot-sidelite"} data-side={pane.column} data-panel-index={pane.panelIndex} data-panel-code={pane.panelCode} data-panel-label={pane.panelLabel} data-row={pane.row} data-column={pane.column}>

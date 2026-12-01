@@ -4,6 +4,7 @@ import { EstimateWithRelations } from "@/lib/types";
 import type { CompanyLocale } from "@/components/company/company-content";
 import { pieceListText } from "../../piece-list-language";
 import { formatInchesFromEighthStep, formatPsf } from "@/lib/dimensions";
+import { resolveFixedWindowSelection } from "@/components/piece-diagram/window-renderer-spec";
 import { buildEnergyDescription } from "@/lib/energy-ratings";
 import { garageDesignDescription, pieceFrameColor, pieceHasSolidGarageDesign } from "../../piece-garage-design";
 
@@ -102,7 +103,15 @@ function formatOptionalDimension(value: unknown): string | null {
 
 function buildSizeLabel(piece: PieceWithRelations, locale: CompanyLocale): string {
   const width = formatOptionalDimension(piece.width);
-  const height = formatOptionalDimension(piece.height);
+  let height = formatOptionalDimension(piece.height);
+  const left = Number(piece.heightLeft);
+  const right = Number(piece.heightRight);
+  if (left > 0 && right > 0) {
+    const shape = resolveFixedWindowSelection(piece.conf?.conf ?? "", piece.conf?.diagramSpec)?.shape;
+    if (shape === "HALF_EYEBROW_LEFT" || shape === "HALF_EYEBROW_RIGHT") {
+      height = formatInchesFromEighthStep(Math.max(left, right));
+    }
+  }
   const unit = locale === "es" ? "pulg" : "in";
 
   if (width && height) return `${width} x ${height} ${unit}`;

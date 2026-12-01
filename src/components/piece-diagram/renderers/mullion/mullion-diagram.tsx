@@ -33,8 +33,6 @@ const TUBE_VISUAL_HEIGHT_BY_PROFILE: Record<MullionDiagramSpec["profile"], numbe
 // Se amplían los dos clips por igual en ambos ejes, sin deformarlos.
 const CLIPS_VISUAL_SCALE = 1.6;
 const CLIPS_TUBE_GAP = 28;
-// Reduce el contraste de las sombras del PNG, sin desenfoque ni sombra añadida.
-const TUBE_SHADOW_CONTRAST = 0.6;
 // Borde superior del tubo en cada PNG, para ampliarlo sin desplazarlo hacia los clips.
 const TUBE_TOP_BY_PROFILE: Record<MullionDiagramSpec["profile"], number> = {
   "1x3": 230,
@@ -42,6 +40,15 @@ const TUBE_TOP_BY_PROFILE: Record<MullionDiagramSpec["profile"], number> = {
   "2x4": 215,
   "2x6": 205,
 };
+
+// In the tube photograph the top face is almost white and the return face is
+// gray. Anchor the top to the catalog color and retain the angle of the return.
+function tubeFinishChannel(channel: number, darkFinish: boolean): string {
+  const face = channel / 255;
+  const shadow = darkFinish ? face + (1 - face) * 0.3 : face * 0.38;
+  return Array.from({ length: 17 }, (_, step) =>
+    shadow + (face - shadow) * Math.min(step / 15, 1)).join(" ");
+}
 
 /** Vista ilustrativa con grosor ampliado para legibilidad; no es un plano a escala. */
 export function MullionDiagram({
@@ -59,11 +66,8 @@ export function MullionDiagram({
   const frameColor = color && /^#[0-9a-f]{6}$/i.test(color)
     ? color.toUpperCase()
     : "#FFFFFF";
-  const channels = [1, 3, 5].map((offset) => {
-    const channel = Number.parseInt(frameColor.slice(offset, offset + 2), 16) / 255;
-    // Conserva las sombras y un reflejo visible incluso para acabados negros.
-    return channel + (1 - channel) * 0.16;
-  });
+  const channels = [1, 3, 5].map(offset => Number.parseInt(frameColor.slice(offset, offset + 2), 16));
+  const darkFinish = Math.max(...channels) < 48;
   const label = formatInchesFromEighthStep(length);
   const { bounds, image } = spec;
   const leftX = bounds.x;
@@ -118,17 +122,12 @@ export function MullionDiagram({
         <clipPath id={`${id}-tube`}>
           <rect x={0} y={CLIPS_BOTTOM} width={image.width} height={image.height - CLIPS_BOTTOM} />
         </clipPath>
-        <filter
-          id={`${id}-finish`}
-          x="0%" y="0%" width="100%" height="100%"
-          colorInterpolationFilters="sRGB"
-        >
-          {/* El acabado mantiene el tono elegido; se aclaran solo sus zonas sombreadas. */}
+        <filter id={`${id}-finish`} x="0%" y="0%" width="100%" height="100%" colorInterpolationFilters="sRGB">
+          <feColorMatrix type="saturate" values="0" />
           <feComponentTransfer>
-            <feFuncR type="linear" slope={channels[0] * TUBE_SHADOW_CONTRAST} intercept={channels[0] * (1 - TUBE_SHADOW_CONTRAST)} />
-            <feFuncG type="linear" slope={channels[1] * TUBE_SHADOW_CONTRAST} intercept={channels[1] * (1 - TUBE_SHADOW_CONTRAST)} />
-            <feFuncB type="linear" slope={channels[2] * TUBE_SHADOW_CONTRAST} intercept={channels[2] * (1 - TUBE_SHADOW_CONTRAST)} />
-            <feFuncA type="identity" />
+            <feFuncR type="table" tableValues={tubeFinishChannel(channels[0], darkFinish)} />
+            <feFuncG type="table" tableValues={tubeFinishChannel(channels[1], darkFinish)} />
+            <feFuncB type="table" tableValues={tubeFinishChannel(channels[2], darkFinish)} />
           </feComponentTransfer>
         </filter>
       </defs>

@@ -1,5 +1,6 @@
 import React from "react";
-import { doorFinish, DoorFrameGradient, DoorGlassGradient, DoorLeafGradient } from "../door-finish";
+import { doorFinish } from "../door-finish";
+import { CatalogGlassGradient } from "../glass-appearance";
 import { JOINED_JAMB_INCHES, type JoinedJambs } from "./series-600-frame-joint";
 
 type FrameSurfaceProps = {
@@ -14,12 +15,9 @@ export function FrenchDoorFrameSurface({
   const finish = doorFinish(frameColor);
   const id = (part: string) => `${idNamespace}-${part}`;
   const faceWidth = JOINED_JAMB_INCHES * profileScale;
-  const profilePaint = `url(#${id("finish")})`;
   return <>
     <defs>
-      <DoorLeafGradient id={id("finish")} finish={finish} joinedHeight={joined?.left || joined?.right ? height : undefined} />
-      <DoorFrameGradient id={id("jamb")} finish={finish} />
-      <DoorGlassGradient id={id("glass")} />
+      <CatalogGlassGradient id={id("glass")} />
       {includeHardware && <>
         <linearGradient id={id("barrel")} x2="100%" y2="0%">
           <stop stopColor="#272529" stopOpacity=".48" />
@@ -37,8 +35,9 @@ export function FrenchDoorFrameSurface({
         </radialGradient>
       </>}
     </defs>
-    <rect x={0} y={0} width={width} height={height} fill={`url(#${id("jamb")})`} data-part={part} />
-    {joined?.left && <rect x={0} y={0} width={faceWidth} height={height} fill={profilePaint} data-part="joined-frame-face" />}
-    {joined?.right && <rect x={width - faceWidth} y={0} width={faceWidth} height={height} fill={profilePaint} data-part="joined-frame-face" />}
+    <rect x={0} y={0} width={width} height={height} fill={frameColor}
+      stroke={finish("#929A9C", -0.38)} strokeWidth={0.1 * profileScale} data-part={part} />
+    {joined?.left && <rect x={0} y={0} width={faceWidth} height={height} fill={frameColor} data-part="joined-frame-face" />}
+    {joined?.right && <rect x={width - faceWidth} y={0} width={faceWidth} height={height} fill={frameColor} data-part="joined-frame-face" />}
   </>;
 }

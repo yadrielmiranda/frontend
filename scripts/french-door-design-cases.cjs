@@ -75,6 +75,7 @@ module.exports = function register({ test, load, render, tags, bars, panel, reso
       assert.doesNotMatch(html, /OLD-(SD|DD)-|#36373d|#e3e3e3/i, `${key} must not retain source labels or colors`);
       const rects = tags(html, 'rect');
       const finish = rects.find(item => item['data-part'] === (leaves === 1 ? 'single-leaf' : 'double-leaf')).fill;
+      assert.equal(finish, '#674932');
       assert.equal(rects.find(item => item.mask?.includes('-design-mask')).fill, finish);
       for (const path of artwork.paths) {
         assert.ok(path.width > 0 || path.filled, `${key} contains an invisible shape`);

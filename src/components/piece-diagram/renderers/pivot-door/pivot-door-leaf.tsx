@@ -1,6 +1,6 @@
 import React from "react";
-import { GlassAppearanceLayer } from "../glass-appearance";
-import { doorFinish, DoorLeafGradient, shadeDoorColor } from "../door-finish";
+import { CatalogGlassGradient, GlassAppearanceLayer } from "../glass-appearance";
+import { doorFinish, shadeDoorColor } from "../door-finish";
 import { matchMuntinPanels, type ResolvedMuntin } from "../muntin-layer";
 import { pivotPolygon, pivotQuadPath, pivotQuadPoint, type PivotDoorLayout } from "./pivot-door-layout";
 
@@ -74,27 +74,24 @@ export function PivotDoorLeafArtwork({ layout, color, id, glassTintHex, hasCoati
   const xSize = 10 * sx; const ySize = 13 * sy;
   return <>
     <defs>
-      <DoorLeafGradient id={`${id}-leaf-finish`} finish={finish} />
       <linearGradient id={`${id}-leaf-edge`} x1="0" y1="0" x2="1" y2="0">
         <stop offset="0" stopColor={finish("#A6B2B4", -0.3)} /><stop offset="0.42" stopColor={finish("#D0D7D7", -0.12)} /><stop offset="1" stopColor={finish("#6D8288", -0.46)} />
       </linearGradient>
-      <linearGradient id={`${id}-glass-fill`} x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#E5E5E7" /><stop offset="0.4" stopColor="#E1E1E3" /><stop offset="1" stopColor="#DDDFE0" /></linearGradient>
-      <linearGradient id={`${id}-glass-reflection`} x1="0" y1="0.18" x2="1" y2="0.38"><stop offset="0" stopColor="#FFFFFF" stopOpacity="0.02" /><stop offset="0.2" stopColor="#FFFFFF" stopOpacity={hasPrivacy ? 0.05 : 0.21} /><stop offset="0.42" stopColor="#FFFFFF" stopOpacity="0.025" /><stop offset="0.73" stopColor="#FFFFFF" stopOpacity={hasPrivacy ? 0.025 : 0.1} /><stop offset="1" stopColor="#FFFFFF" stopOpacity="0.015" /></linearGradient>
+      <CatalogGlassGradient id={`${id}-glass-fill`} />
       <linearGradient id={`${id}-handle-metal`} x1="0" y1="0" x2="1" y2="0"><stop offset="0" stopColor="#7C8C92" /><stop offset="0.22" stopColor="#CDD6D8" /><stop offset="0.42" stopColor="#F1F4F4" /><stop offset="0.66" stopColor="#C3CDD0" /><stop offset="1" stopColor="#77898F" /></linearGradient>
       <filter id={`${id}-leaf-shadow`} x="-7%" y="-3%" width="117%" height="109%" colorInterpolationFilters="sRGB"><feDropShadow dx={3 * sx} dy={9 * sy} stdDeviation={5 * p} floodColor="#142B33" floodOpacity="0.23" /></filter>
       <filter id={`${id}-hardware-shadow`} x="-40%" y="-5%" width="190%" height="112%" colorInterpolationFilters="sRGB"><feDropShadow dx={2 * sx} dy={3 * sy} stdDeviation={1.8 * p} floodColor="#19313B" floodOpacity="0.3" /></filter>
       <clipPath id={`${id}-glass-clip`}><path d={glassPath} /></clipPath>
     </defs>
     <g data-layer="OPEN_LEAF" data-material="frame">
-      <path d={pivotPolygon([leaf.tl, leaf.tr, rightBackTop, rightBackBottom, leaf.br, leaf.bl])} fill={finish("#E9EDEB", -0.08)} filter={url("leaf-shadow")} />
+      <path d={pivotPolygon([leaf.tl, leaf.tr, rightBackTop, rightBackBottom, leaf.br, leaf.bl])} fill={color} filter={url("leaf-shadow")} />
       <path d={pivotPolygon([leaf.tr, rightBackTop, rightBackBottom, leaf.br])} fill={url("leaf-edge")} stroke={finish("#627980", -0.48)} strokeWidth={1.2*p} />
       <path d={`M${leaf.tr.x+4*sx} ${leaf.tr.y+8*sy}V${leaf.br.y-7*sy}`} fill="none" stroke={finish("#EFF3F2", 0.2)} strokeOpacity="0.6" strokeWidth={p} />
-      <path d={leafPath} fill={url("leaf-finish")} stroke={finish("#98A5A7", -0.32)} strokeWidth={1.8*p} data-part="pivot-door-leaf" data-opening-direction="OUTWARD" />
+      <path d={leafPath} fill={color} stroke={finish("#98A5A7", -0.32)} strokeWidth={1.8*p} data-part="pivot-door-leaf" data-opening-direction="OUTWARD" />
       <path d={`M${highlightLeftBottom.x} ${highlightLeftBottom.y}L${highlightLeftTop.x} ${highlightLeftTop.y}L${highlightRightTop.x} ${highlightRightTop.y}`} fill="none" stroke="#FFFFFF" strokeOpacity="0.66" strokeWidth={1.1*p} />
       <path d={`M${highlightRightTop.x} ${highlightRightTop.y}L${highlightRightBottom.x} ${highlightRightBottom.y}L${highlightLeftBottom.x} ${highlightLeftBottom.y}`} fill="none" stroke={finish("#CBD2D1", -0.15)} strokeWidth={1.1*p} />
       <g data-layer="GLASS" data-material="glass"><path d={glassPath} fill={url("glass-fill")} data-part="pivot-glass" data-panel-code="X" /></g>
       <g clipPath={url("glass-clip")}><GlassAppearanceLayer rects={[glassBounds]} glassTintHex={glassTintHex} hasCoating={hasCoating} hasPrivacy={hasPrivacy} /></g>
-      <g data-layer="GLASS_REFLECTIONS" clipPath={url("glass-clip")} pointerEvents="none"><path d={glassPath} fill={url("glass-reflection")} /><path d={`M${glass.tl.x+2*sx} ${glass.tl.y+2*sy}L${glass.tr.x-2*sx} ${glass.tr.y+2*sy}`} fill="none" stroke="#FFFFFF" strokeOpacity="0.23" strokeWidth={2*p} /></g>
       <ProjectedMuntin muntin={muntin} layout={layout} color={color} id={id} />
       <path d={glassPath} fill="none" stroke={finish("#46545A", -0.63)} strokeWidth={1.8*p} data-part="glass-gasket" />
     </g>

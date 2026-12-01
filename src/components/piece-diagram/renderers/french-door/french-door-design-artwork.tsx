@@ -35,11 +35,10 @@ type DesignProps = {
   artworkKey?: string | null;
   panes: readonly GlassOverlayRect[];
   frameColor: string;
-  finishId: string;
   idNamespace: string;
 };
 
-export function FrenchDoorDesignArtwork({ artworkKey, panes, frameColor, finishId, idNamespace }: DesignProps) {
+export function FrenchDoorDesignArtwork({ artworkKey, panes, frameColor, idNamespace }: DesignProps) {
   const design = frenchDoorArtwork(artworkKey);
   if (!design || design.leafCount !== panes.length) return null;
   const first = panes[0];
@@ -98,7 +97,7 @@ export function FrenchDoorDesignArtwork({ artworkKey, panes, frameColor, finishI
       <svg {...viewport} fill="none" stroke={edge}>
         {drawPaths(true)}
       </svg>
-      <rect {...bounds} fill={`url(#${finishId})`} mask={`url(#${maskId})`} />
+      <rect {...bounds} fill={frameColor} mask={`url(#${maskId})`} />
       {design.details && <svg {...viewport} fill="none" stroke={edge} strokeOpacity={0.7} data-part="design-panel-joints">
         {design.details.map((path, i) => projectLeaf(<path key={i} d={path.d} strokeWidth={path.width} />, path.clip, i))}
       </svg>}

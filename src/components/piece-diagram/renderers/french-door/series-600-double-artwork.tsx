@@ -92,18 +92,11 @@ export function Series600DoubleArtwork({ width, height, geometry, idNamespace, f
       const beadBottom = innerBottom + bead;
       return <g key={side} data-leaf-side={side}>
         <rect x={left} y={head} width={leafWidth} height={sill-head}
-          fill={paint("finish")} stroke={finish("#98A5A7", -0.32)} strokeWidth={0.12*p} data-part="double-leaf" />
+          fill={frameColor} stroke={finish("#98A5A7", -0.32)} strokeWidth={0.12*p} data-part="double-leaf" />
         <path d={`M${beadLeft} ${head}V${sill} M${beadRight} ${head}V${sill}`}
           fill="none" stroke={finish("#C1C7C6", -0.18)} strokeWidth={0.055*p} />
-        <path d={`M${beadLeft} ${beadTop}H${beadRight}L${innerRight} ${glass.y}H${glass.x}Z`}
-          fill="white" fillOpacity=".18" />
-        <path d={`M${beadLeft} ${beadTop}L${glass.x} ${glass.y}V${innerBottom}L${beadLeft} ${beadBottom}Z
-          M${beadLeft} ${beadBottom}L${glass.x} ${innerBottom}H${innerRight}L${beadRight} ${beadBottom}Z`}
-          fill="#625C64" fillOpacity=".045" />
-        <path d={`M${beadRight} ${beadTop}V${beadBottom}L${innerRight} ${innerBottom}V${glass.y}Z`}
-          fill="white" fillOpacity=".14" />
-        <path d={`M${beadLeft} ${beadBottom}V${beadTop}H${beadRight} M${beadLeft} ${beadBottom}H${beadRight}`}
-          fill="none" stroke="white" strokeOpacity=".66" strokeWidth={0.085*p} />
+        <rect x={beadLeft} y={beadTop} width={beadRight-beadLeft} height={beadBottom-beadTop}
+          fill="none" stroke={finish("#97A2A1", -0.3)} strokeWidth={0.085*p} />
         <rect {...glass} fill={paint("glass")} data-part="double-glass" />
         <path d={`M${glass.x} ${innerBottom}V${glass.y}H${innerRight}`}
           fill="none" stroke={finish("#869090", -0.38)} strokeWidth={0.12*p} />
@@ -114,7 +107,7 @@ export function Series600DoubleArtwork({ width, height, geometry, idNamespace, f
     <path d={`M${openingLeft} ${head}H${openingRight} M${openingLeft} ${sill}H${openingRight}`}
       fill="none" stroke={finish("#485654", -0.55)} strokeWidth={0.13*p} />
     <rect x={mid - astragalWidth / 2} y={head} width={astragalWidth} height={sill-head}
-      fill={paint("jamb")} stroke={finish("#9EA9A8", -0.29)} strokeWidth={0.07*p} data-part="meeting-stile" />
+      fill={frameColor} stroke={finish("#9EA9A8", -0.29)} strokeWidth={0.07*p} data-part="meeting-stile" />
     <path d={`M${mid-astragalWidth/2+0.07*p} ${head}V${sill}`}
       fill="none" stroke="white" strokeOpacity=".6" strokeWidth={0.09*p} />
 

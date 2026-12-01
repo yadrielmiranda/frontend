@@ -64,7 +64,7 @@ export function Series600SingleArtwork({ width, height, geometry, idNamespace, f
       M${jambLeft} ${sill}l${-0.75*p} ${height-sill}M${jambRight} ${sill}l${0.38*p} ${height-sill}`}
       fill="none" stroke="#474347" strokeOpacity=".2" strokeWidth={0.045*p} />
 
-    <rect {...leaf} fill={paint("finish")} stroke={finish("#98A5A7", -0.32)} strokeWidth={0.12*p} data-part="single-leaf" />
+    <rect {...leaf} fill={frameColor} stroke={finish("#98A5A7", -0.32)} strokeWidth={0.12*p} data-part="single-leaf" />
     <path d={`M${jambLeft} ${head}H${jambRight}M${jambLeft} ${sill}H${jambRight}`}
       fill="none" stroke="#171618" strokeWidth={0.14*p} />
     <path d={`M${jambLeft+0.12*p} ${head+0.14*p}H${jambRight-0.10*p}M${jambLeft} ${sill+0.12*p}H${jambRight}`}
@@ -73,17 +73,8 @@ export function Series600SingleArtwork({ width, height, geometry, idNamespace, f
       M${beadRight} ${head+0.12*p}V${sill}`}
       fill="none" stroke="#494449" strokeOpacity=".23" strokeWidth={0.055*p} />
 
-    {/* The glazing bead stands slightly proud of the stiles. Keep its reveal the same width at any size. */}
-    <path d={`M${beadLeft} ${beadTop}H${beadRight}L${glassRight} ${glass.y}H${glass.x}Z`}
-      fill="white" fillOpacity=".18" />
-    <path d={`M${beadLeft} ${beadTop}L${glass.x} ${glass.y}V${glassBottom}L${beadLeft} ${beadBottom}Z`}
-      fill="#625C64" fillOpacity=".047" />
-    <path d={`M${beadRight} ${beadTop}V${beadBottom}L${glassRight} ${glassBottom}V${glass.y}Z`}
-      fill="white" fillOpacity=".14" />
-    <path d={`M${beadLeft} ${beadBottom}L${glass.x} ${glassBottom}H${glassRight}L${beadRight} ${beadBottom}Z`}
-      fill="#625C64" fillOpacity=".045" />
-    <path d={`M${beadLeft} ${beadBottom}V${beadTop}H${beadRight}M${beadLeft} ${beadBottom}H${beadRight}`}
-      fill="none" stroke="white" strokeOpacity=".68" strokeWidth={0.085*p} />
+    <rect x={beadLeft} y={beadTop} width={beadRight-beadLeft} height={beadBottom-beadTop}
+      fill="none" stroke={finish("#97A2A1", -0.3)} strokeWidth={0.085*p} />
     <rect {...glass} fill={paint("glass")} data-part="single-glass" />
     <path d={`M${glass.x} ${glassBottom}V${glass.y}H${glassRight}`}
       fill="none" stroke="#5B555C" strokeOpacity=".3" strokeWidth={0.08*p} />

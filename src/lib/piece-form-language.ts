@@ -117,6 +117,8 @@ const spanish: Record<string, string> = {
   "The saved muntin selection is unavailable for this glass and configuration. Select an available pattern before calculating again.": "El patrón de barras guardado no está disponible para este vidrio y configuración. Elige otro patrón antes de volver a calcular.",
   "The previous muntin selection is unavailable for this glass and configuration. Full View has been selected; review the selection and calculate again.": "El patrón de barras anterior no está disponible para este vidrio y configuración. Se seleccionó Full View. Revisa la selección y vuelve a calcular.",
   "Leg Height must be less than Height.": "La altura del tramo vertical debe ser menor que la altura total.",
+  "For Half Eyebrow (Left), Height Left must be less than Height Right.": "En Half Eyebrow (Left), la altura izquierda debe ser menor que la derecha.",
+  "For Half Eyebrow (Right), Height Right must be less than Height Left.": "En Half Eyebrow (Right), la altura derecha debe ser menor que la izquierda.",
   "The selected configuration is currently unavailable in estimates.": "La configuración seleccionada no está disponible para cotizaciones.",
   "The base pricing configuration is unavailable for this piece. Review the series settings before recalculating.": "La configuración del precio base no está disponible para esta pieza. Revisa los ajustes de la serie antes de volver a calcular.",
   "The selected glass is currently unavailable. Select another glass before recalculating.": "El vidrio seleccionado no está disponible. Selecciona otro antes de volver a calcular.",
