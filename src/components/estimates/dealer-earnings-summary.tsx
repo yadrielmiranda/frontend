@@ -3,6 +3,8 @@ import { summaryText } from "@/lib/estimate-financial-language";
 import type { DealerEarningsSummary } from "@/lib/dealer-earnings";
 import { formatMoney, roundMoney } from "@/lib/formatters";
 
+import { MaterialProfitProvisionalLabel } from "./material-profit-provisional-label";
+
 export function DealerEarningsSummaryCard({
   locale = "en",
   earnings,
@@ -45,6 +47,7 @@ export function DealerEarningsSummaryCard({
         <span aria-hidden="true" className="text-emerald-700">+</span>
         <span>{t("Installation & services")}: <strong className={serviceProfit == null ? "text-amber-800" : serviceProfit < 0 ? "text-red-700" : undefined}>{serviceProfit == null ? t("Pending") : formatMoney(serviceProfit)}</strong></span>
       </div>}
+      {!pendingChanges && <MaterialProfitProvisionalLabel locale={locale} reason={earnings?.materialProvisionalReason} />}
       {combined && amount == null && <p className="mt-2 text-xs text-amber-800">{pendingMessage}</p>}
       <p className="mt-2 text-xs text-emerald-800">{combined ? t("Sales tax excluded. Installation & services shown before card processing fees.") : t("Sales tax, installation and services excluded.")}</p>
     </section>

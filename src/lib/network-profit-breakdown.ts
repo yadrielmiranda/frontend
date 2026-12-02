@@ -1,3 +1,5 @@
+import type { MaterialProfitProvisionalReason } from "./dealer-earnings";
+
 export type ProfitAmount = {
   amount: string | null;
   status: "CALCULATED" | "PENDING_REAL_COST" | "PENDING_COST" | "PENDING_REVIEW";
@@ -12,11 +14,13 @@ export type NetworkProfitBreakdown = {
     level: "DEALER" | "SUBDEALER" | "DISTRIBUTOR";
     mode: "INTERNAL" | "EXTERNAL";
     material: ProfitAmount;
+    materialProvisionalReason?: MaterialProfitProvisionalReason;
     services: ProfitAmount;
     total: ProfitAmount;
   }>;
   company: {
     materialExpected: ProfitAmount;
+    expectedMaterialProvisionalReason?: MaterialProfitProvisionalReason;
     materialReal: ProfitAmount;
     installation: ProfitAmount;
     expectedTotal: ProfitAmount;

@@ -24,7 +24,10 @@ export const earningsBasisDescriptions: Record<DealerEarningsBasis, string> = {
 };
 
 // Importes calculados por el backend; la interfaz solo los presenta.
+export type MaterialProfitProvisionalReason = "MATERIAL_BALANCE" | "PROCESSING_COST" | "MATERIAL_REVIEW";
+
 export interface DealerEarningsSummary {
+  materialProvisionalReason?: MaterialProfitProvisionalReason;
   planId: number | null;
   planName: string | null;
   basis: DealerEarningsBasis | "AVAILABLE_PROFIT";
@@ -35,6 +38,8 @@ export interface DealerEarningsSummary {
 }
 
 export interface MaterialProfitsSummary {
+  materialProvisionalReason?: MaterialProfitProvisionalReason;
+  expectedMaterialProvisionalReason?: MaterialProfitProvisionalReason;
   materialRefundCredit?: string;
   expectedProfit: string;
   realProfit: string | null;

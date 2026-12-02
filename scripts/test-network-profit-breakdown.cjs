@@ -30,6 +30,7 @@ const actualFiles = new Set([
   'lib/estimate-payment-language.ts',
   'lib/estimate-financial-language.ts', 'lib/rbac.ts', 'lib/dealer-service-earnings.ts', 'lib/customer-charge-additions.ts',
   'components/estimates/network-profit-breakdown-card.tsx',
+  'components/estimates/material-profit-provisional-label.tsx',
 ]);
 const cache = new Map();
 function load(relative) {
@@ -99,6 +100,19 @@ test('admin card shows each saved participant in server order and separate compa
   assert.ok(html.indexOf('Subdealer Two') < html.indexOf('Dealer One'));
   assert.match(html, /before card processing fees/);
   assert.match(html, /other service margins are not included/);
+});
+
+test('the order network report marks only the affected material rows provisional', () => {
+  const value = structuredClone(breakdown);
+  value.members[1].materialProvisionalReason = 'MATERIAL_BALANCE';
+  value.company.expectedMaterialProvisionalReason = 'MATERIAL_BALANCE';
+  const html = render(Orders, { ...orderProps, order: { ...orderProps.order, networkProfitBreakdown: value } });
+  const rows = html.split('<tr');
+  const notice = /Provisional: material balance outstanding/;
+  assert.match(rows.find(row => row.includes('Subdealer Two')), notice);
+  assert.match(rows.find(row => row.includes('Company')), notice);
+  assert.doesNotMatch(rows.find(row => row.includes('Dealer One')), notice);
+  assert.doesNotMatch(rows.find(row => row.includes('Distributor Three')), notice);
 });
 
 test('pending amount is distinct from a calculated zero and cannot display a stale value', () => {

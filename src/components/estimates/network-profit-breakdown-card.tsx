@@ -3,6 +3,8 @@ import { summaryText } from "@/lib/estimate-financial-language";
 import { formatMoney } from "@/lib/formatters";
 import type { NetworkProfitBreakdown, ProfitAmount } from "@/lib/network-profit-breakdown";
 
+import { MaterialProfitProvisionalLabel } from "./material-profit-provisional-label";
+
 const levelLabels = {
   DISTRIBUTOR: "Distributor",
   SUBDEALER: "Subdealer",
@@ -59,14 +61,14 @@ export function NetworkProfitBreakdownCard({
                   <span className="block font-semibold text-slate-900">{t(levelLabels[member.level])}</span>
                   <span className="block break-words text-xs text-slate-600">{member.username}</span>
                 </th>
-                <td className="px-4 py-3 text-right"><ProfitValue locale={locale} value={member.material} pendingChanges={pendingChanges} /></td>
+                <td className="px-4 py-3 text-right"><ProfitValue locale={locale} value={member.material} pendingChanges={pendingChanges} />{!pendingChanges && <MaterialProfitProvisionalLabel locale={locale} reason={member.materialProvisionalReason} />}</td>
                 <td className="px-4 py-3 text-right"><ProfitValue locale={locale} value={member.services} pendingChanges={pendingChanges} /></td>
                 <td className="px-4 py-3 text-right"><ProfitValue locale={locale} value={member.total} pendingChanges={pendingChanges} /></td>
               </tr>
             ))}
             <tr className="break-inside-avoid border-t border-emerald-200 bg-emerald-100/50">
               <th scope="row" className="px-4 py-3 text-left font-semibold text-emerald-950">{t("Company")} <span className="font-normal">{t("(estimated)")}</span></th>
-              <td className="px-4 py-3 text-right"><ProfitValue locale={locale} value={breakdown.company.materialExpected} pendingChanges={pendingChanges} /></td>
+              <td className="px-4 py-3 text-right"><ProfitValue locale={locale} value={breakdown.company.materialExpected} pendingChanges={pendingChanges} />{!pendingChanges && <MaterialProfitProvisionalLabel locale={locale} reason={breakdown.company.expectedMaterialProvisionalReason} />}</td>
               <td className="px-4 py-3 text-right"><ProfitValue locale={locale} value={breakdown.company.installation} pendingChanges={pendingChanges} /></td>
               <td className="px-4 py-3 text-right"><ProfitValue locale={locale} value={breakdown.company.expectedTotal} pendingChanges={pendingChanges} /></td>
             </tr>
