@@ -14,6 +14,7 @@ interface FixedWindowArtworkProps {
   railFacePx: number;
   unitsPerPixel: number;
   frameColorHex: string;
+  lineColors?: { joint: string; gasket: string };
   glassTintHex?: string | null;
   hasCoating?: boolean;
   hasPrivacy?: boolean;
@@ -23,7 +24,7 @@ interface FixedWindowArtworkProps {
 
 export function FixedWindowArtwork({
   shape, width, height, secondaryHeight, frameFacePx, railFacePx, unitsPerPixel, frameColorHex, glassTintHex,
-  hasCoating, hasPrivacy, muntin, idPrefix,
+  hasCoating, hasPrivacy, muntin, idPrefix, lineColors,
 }: FixedWindowArtworkProps) {
   const outerHeight = Math.max(height, secondaryHeight ?? 0);
   const isPicture = shape === "PICTURE_WINDOW";
@@ -44,7 +45,7 @@ export function FixedWindowArtwork({
   const outerFace = seamEdge - glazingJoint;
   const [r, g, b] = [1, 3, 5].map(start => parseInt(frameColorHex.slice(start, start + 2), 16));
   const nearBlack = 0.2126 * r + 0.7152 * g + 0.0722 * b < 35;
-  const jointColor = shadeDoorColor(frameColorHex, nearBlack ? 0.22 : -0.52);
+  const jointColor = lineColors?.joint ?? shadeDoorColor(frameColorHex, nearBlack ? 0.22 : -0.52);
   const glass = {
     x: face, y: verticalFace,
     width: width - 2 * face, height: outerHeight - 2 * verticalFace,
@@ -72,7 +73,7 @@ export function FixedWindowArtwork({
       <g clipPath={`url(#${outerClipId})`} data-layer="STRUCTURAL_BASE"
         data-part={isPicture ? "picture-window-frame" : undefined}
         data-width={width} data-height={outerHeight} data-units-per-inch={1}>
-        <use href={`#${outlineId}`} fill="#17191A" data-part="fixed-rubber-gasket" />
+        <use href={`#${outlineId}`} fill={lineColors?.gasket ?? "#17191A"} data-part="fixed-rubber-gasket" />
         <g transform={profileTransform} fill="none" strokeLinejoin="miter" data-layer="WINDOW_FRAME_FINISH">
           <use href={`#${profileId}`} stroke={frameColorHex} strokeWidth={2 * aluminumWidth}
             data-part="fixed-glazing-bead" />

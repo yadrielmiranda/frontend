@@ -45,7 +45,7 @@ module.exports = function register({ test, load, render, tags, PieceDiagram, Pie
     }
   });
 
-  test('Frame and glazing share the selected finish with only a fine joint and a dark rubber lip', async () => {
+  test('Frame and glazing share the selected finish with a fine joint and a visible rubber lip', async () => {
     const sharp = require('sharp');
     const pixelsPerCssPixel = 4; // Resolve the two subpixel outlines separately.
     const cases = [
@@ -78,8 +78,10 @@ module.exports = function register({ test, load, render, tags, PieceDiagram, Pie
             const bead = pixels.findIndex((rgb, x) => x > joint && isFinish(rgb));
             assert.ok(face >= 0 && face <= pixelsPerCssPixel && joint - face >= 2 * pixelsPerCssPixel, `${context}: main frame uses selected finish`);
             assert.ok(bead > joint && bead - joint <= pixelsPerCssPixel, `${context}: a fine joint separates two areas of the same finish`);
+            const rubberRgb = frameColorHex === '#FFFFFF' && extra.dimensionMode !== 'WINDOW_WALL'
+              ? [133, 143, 144] : [23, 25, 26];
             const rubber = pixels.slice(bead + 1, jamb).filter(rgb =>
-              !isFinish(rgb) && Math.max(...rgb) < 50 && Math.max(...rgb) - Math.min(...rgb) < 12);
+              !isFinish(rgb) && rgb.every((channel, i) => Math.abs(channel - rubberRgb[i]) <= 22));
             assert.ok(rubber.length >= 1 && rubber.length <= pixelsPerCssPixel, `${context}: rubber stays visible within one CSS pixel`);
             assert.ok(pixels[jamb + 1].every(channel => channel > 160), `${context}: glass begins at the series sightline`);
           }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useId, useLayoutEffect, useState } from "react";
+import React, { useId } from "react";
 import { halfEyebrowHeightError } from "@/lib/half-eyebrow";
 import { pieceFormMessage } from "@/lib/piece-form-language";
 import { DIMENSION_COLOR, dimensionMetrics, expandedViewBox } from "../dimension-style";
@@ -13,6 +13,8 @@ import {
 } from "../dimension-text";
 import type { ResolvedMuntin } from "../muntin-layer";
 import { FixedWindowArtwork } from "./fixed-window-artwork";
+import { whiteWindowLines } from "../window-frame-lines";
+import { useDrawingScale } from "../use-drawing-scale";
 
 type Side = "LEFT" | "RIGHT";
 type Axis = "W" | "H" | "H1" | "H2";
@@ -96,31 +98,6 @@ const seriesProfiles: Readonly<Record<string, {
 // Unidentified legacy pieces retain the lateral face of the original 48″ Picture Window sample.
 const referenceFace = ((341 * 1254 / 2048 - 161) / (867 - 161)) * 48;
 const referenceProfile = { face: referenceFace, verticalFace: referenceFace, drawingFacePx: 14 };
-
-function useFixedDrawingScale(viewBox: string, longestSide: number) {
-  const [svg, setSvg] = useState<SVGSVGElement | null>(null);
-  const [unitsPerPixel, setUnitsPerPixel] = useState<number | null>(null);
-  useLayoutEffect(() => {
-    if (!svg) return;
-    const measure = () => {
-      const matrix = svg.getScreenCTM();
-      if (!matrix) return;
-      // xMidYMid meet gives both axes the same scale.
-      const scale = Math.hypot(matrix.a, matrix.b);
-      if (Number.isFinite(scale) && scale > 0) setUnitsPerPixel(1 / scale);
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", measure);
-      return () => window.removeEventListener("resize", measure);
-    }
-    const observer = new ResizeObserver(measure);
-    observer.observe(svg);
-    return () => observer.disconnect();
-  }, [svg, viewBox]);
-  // Server markup previews the unit with its longest side at 180 CSS pixels.
-  return { svgRef: setSvg, unitsPerPixel: unitsPerPixel ?? longestSide / 180 };
-}
 
 interface DimensionGeometry {
   axis: Axis;
@@ -350,7 +327,7 @@ export function FixedWindowShapeDiagram(props: FixedWindowShapeDiagramProps) {
     left: pad + (left ? gap : 0), right: pad + (right ? gap : 0),
     top: pad, bottom: pad + (dimensions.length ? gap : 0),
   });
-  const { svgRef, unitsPerPixel } = useFixedDrawingScale(viewBox, size);
+  const { svgRef, unitsPerPixel } = useDrawingScale(viewBox, size);
 
   const heightError = secondaryHeight === null ? null : halfEyebrowHeightError(
     props.shape,
@@ -414,6 +391,7 @@ export function FixedWindowShapeDiagram(props: FixedWindowShapeDiagramProps) {
             secondaryHeight={secondaryHeight} frameFacePx={profile.drawingFacePx}
             railFacePx={profile.drawingRailPx ?? profile.drawingFacePx}
             unitsPerPixel={unitsPerPixel} frameColorHex={frameColorHex}
+            lineColors={frameColorHex === "#FFFFFF" && props.panelCount === undefined ? whiteWindowLines : undefined}
             glassTintHex={props.glassTintHex} hasCoating={props.hasCoating} hasPrivacy={props.hasPrivacy}
             muntin={muntin} idPrefix={`${id}-panel-${index + 1}`} />
         </g>)}

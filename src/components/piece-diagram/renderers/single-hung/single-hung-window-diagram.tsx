@@ -17,6 +17,8 @@ import {
 } from "../dimension-text";
 import { CatalogFrameFilter } from "../catalog-frame-filter";
 import { CatalogGlassPanes, GlassAppearanceLayer } from "../glass-appearance";
+import { useDrawingScale } from "../use-drawing-scale";
+import { SingleHungVectorFrame, singleHungVectorGeometry } from "./single-hung-vector-frame";
 import {
   MuntinLayer,
   type MuntinGlassPanel,
@@ -31,6 +33,7 @@ export type SingleHungDimension = number | string;
 
 interface SingleHungCommonProps {
   locale?: "en" | "es";
+  seriesCode?: string;
   width: SingleHungDimension;
   height: SingleHungDimension;
   sashHeight?: SingleHungDimension | null;
@@ -746,7 +749,9 @@ function MovementIndicators({ geometry, color, idPrefix }: { geometry: LayoutGeo
   );
 }
 
-function ScreenLayer({ geometry, frameColor, idPrefix }: { geometry: LayoutGeometry; frameColor: string; idPrefix: string }) {
+function ScreenLayer({ geometry, frameColor, idPrefix, detailScale = 1 }: {
+  geometry: LayoutGeometry; frameColor: string; idPrefix: string; detailScale?: number;
+}) {
   const shadow = mixHex(frameColor, "#000000", 0.28);
   const edge = mixHex(frameColor, "#000000", 0.38);
   const outerRight = geometry.screenOuter.x + geometry.screenOuter.width;
@@ -767,11 +772,11 @@ function ScreenLayer({ geometry, frameColor, idPrefix }: { geometry: LayoutGeome
   ].join(" ");
   const pattern = `${idPrefix}-mesh`;
   const clip = `${idPrefix}-screen-pocket`;
-  const latchY = outerBottom - 22;
+  const latchY = outerBottom - 22 * detailScale;
   return (
     <g data-layer="SCREEN" data-screen="ON" data-screen-layer-order="ABOVE_INDICATORS" data-frame-color={frameColor} data-screen-frame-color={frameColor}>
       <defs>
-        <pattern id={pattern} width={7} height={7} patternUnits="userSpaceOnUse">
+        <pattern id={pattern} width={7} height={7} patternUnits="userSpaceOnUse" patternTransform={`scale(${detailScale})`}>
           <path d="M 0 3.5 H 7 M 3.5 0 V 7" fill="none" stroke="#000000" strokeWidth={1} strokeOpacity={0.34} shapeRendering="crispEdges" />
         </pattern>
         <clipPath id={clip}><rect {...geometry.screenOuter} /></clipPath>
@@ -779,11 +784,13 @@ function ScreenLayer({ geometry, frameColor, idPrefix }: { geometry: LayoutGeome
       <g clipPath={`url(#${clip})`} data-screen-style="C064_APPROVED_SOFT_BLACK_FINE_MESH_FULL_WIDTH_THIN_EQUAL_RAIL_VISIBLE_FRAME">
         <rect {...geometry.screenMesh} fill={`url(#${pattern})`} data-screen-part="MESH" data-screen-thread-color="#000000" />
         <path d={ring} fill={frameColor} fillRule="evenodd" clipRule="evenodd" data-screen-part="FRAME_FULL_WIDTH_THIN_EQUAL_RAILS" />
-        <rect x={geometry.screenOuter.x + 1} y={geometry.screenOuter.y + 1} width={geometry.screenOuter.width - 2} height={geometry.screenOuter.height - 2} fill="none" stroke={edge} strokeWidth={2} opacity={0.62} />
-        <rect {...geometry.screenMesh} fill="none" stroke={shadow} strokeWidth={2} opacity={0.72} />
+        <rect x={geometry.screenOuter.x + detailScale} y={geometry.screenOuter.y + detailScale}
+          width={geometry.screenOuter.width - 2 * detailScale} height={geometry.screenOuter.height - 2 * detailScale}
+          fill="none" stroke={edge} strokeWidth={2 * detailScale} opacity={0.62} />
+        <rect {...geometry.screenMesh} fill="none" stroke={shadow} strokeWidth={2 * detailScale} opacity={0.72} />
         <g fill={frameColor} stroke={edge} strokeWidth={1}>
-          <path d={`M ${geometry.screenOuter.x + 18} ${latchY} h 24 v 10 h -7 v -4 h -17 z`} />
-          <path d={`M ${outerRight - 42} ${latchY} h 24 v 10 h -17 v 4 h -7 z`} />
+          <path transform={`translate(${geometry.screenOuter.x} ${latchY}) scale(${detailScale})`} d="M 18 0 h 24 v 10 h -7 v -4 h -17 z" />
+          <path transform={`translate(${outerRight} ${latchY}) scale(${detailScale})`} d="M -42 0 h 24 v 10 h -17 v 4 h -7 z" />
         </g>
       </g>
     </g>
@@ -819,7 +826,6 @@ export function SingleHungWindowDiagram(props: SingleHungWindowDiagramProps) {
   const assetBasePath = normalizeAssetBasePath(props.assetBasePath ?? DEFAULT_ASSET_BASE_PATH);
   const idPrefix = safeId(props.idNamespace ?? `ae-sh-${reactId}`);
   if (!idPrefix) throw new Error("idNamespace must contain at least one letter, number, underscore, or hyphen");
-  const geometry = geometryForLayout(layout);
   const productScale = Math.min(
     PRODUCT_REGION.width / resolvedWidth,
     PRODUCT_REGION.height / resolvedHeight,
@@ -839,7 +845,21 @@ export function SingleHungWindowDiagram(props: SingleHungWindowDiagramProps) {
     `scale(${targetFrame.width / OUTER_FRAME.width} ${targetFrame.height / OUTER_FRAME.height})`,
     `translate(${-OUTER_FRAME.x} ${-OUTER_FRAME.y})`,
   ].join(" ");
-  const targetGeometry = transformGeometryToFrame(geometry, targetFrame);
+  const showDimensions = props.showDimensions ?? true;
+  const viewportPadding = DIMENSIONS.fontSize * 0.3;
+  const viewBox = expandedViewBox(targetFrame, {
+    top: viewportPadding, left: viewportPadding,
+    right: viewportPadding + (showDimensions ? 105 : 0),
+    bottom: viewportPadding + (showDimensions ? 105 : 0),
+  });
+  const { svgRef, unitsPerPixel } = useDrawingScale(viewBox, Math.max(targetFrame.width, targetFrame.height));
+  const usesVectorFrame = layout.kind === "OVER_FIX"
+    ? props.seriesCode === "155"
+    : ["50", "100", "150", "175"].includes(props.seriesCode ?? "");
+  const vectorGeometry = usesVectorFrame
+    ? singleHungVectorGeometry(targetFrame, unitsPerPixel, layout.sectionRatios[1], layout.sectionRatios[2])
+    : null;
+  const targetGeometry = vectorGeometry ?? transformGeometryToFrame(geometryForLayout(layout), targetFrame);
   const glassRects = targetGeometry.fixedGlass
     ? [
         targetGeometry.upperGlass,
@@ -881,29 +901,12 @@ export function SingleHungWindowDiagram(props: SingleHungWindowDiagramProps) {
       rect: targetGeometry.fixedGlass,
     });
   }
-  const showDimensions = props.showDimensions ?? true;
-  const viewportPadding = DIMENSIONS.fontSize * 0.3;
-  const viewBox = expandedViewBox(
-    targetFrame,
-    showDimensions
-      ? {
-          top: viewportPadding,
-          right: 105 + viewportPadding,
-          bottom: 105 + viewportPadding,
-          left: viewportPadding,
-        }
-      : {
-          top: viewportPadding,
-          right: viewportPadding,
-          bottom: viewportPadding,
-          left: viewportPadding,
-        },
-  );
   const sectionRatios = layout.sectionRatios
     .map((ratio) => Number(ratio.toFixed(6)))
     .join("-");
   return (
     <svg
+      ref={vectorGeometry ? svgRef : undefined}
       xmlns="http://www.w3.org/2000/svg"
       width="100%"
       height="100%"
@@ -936,14 +939,16 @@ export function SingleHungWindowDiagram(props: SingleHungWindowDiagramProps) {
       data-height={resolvedHeight}
     >
       <title>{`Single Hung ${layout.configuration}`}</title>
-      <defs><CatalogFrameFilter id={`${idPrefix}-frame`} frameColorHex={frameColor} /></defs>
-      <g
-        transform={productTransform}
-        filter={`url(#${idPrefix}-frame)`}
-        data-layer="DIMENSIONALLY_SCALED_PRODUCT"
-      >
-        <StructuralBase layout={layout} assetBasePath={assetBasePath} />
-      </g>
+      {vectorGeometry ? (
+        <SingleHungVectorFrame geometry={vectorGeometry} frameColor={frameColor} idPrefix={idPrefix} />
+      ) : (
+        <>
+          <defs><CatalogFrameFilter id={`${idPrefix}-frame`} frameColorHex={frameColor} /></defs>
+          <g transform={productTransform} filter={`url(#${idPrefix}-frame)`} data-layer="DIMENSIONALLY_SCALED_PRODUCT">
+            <StructuralBase layout={layout} assetBasePath={assetBasePath} />
+          </g>
+        </>
+      )}
       <CatalogGlassPanes id={`${idPrefix}-glass`} rects={glassRects} />
       <GlassAppearanceLayer
         rects={glassRects}
@@ -971,6 +976,7 @@ export function SingleHungWindowDiagram(props: SingleHungWindowDiagramProps) {
           geometry={targetGeometry}
           frameColor={frameColor}
           idPrefix={`${idPrefix}-screen`}
+          detailScale={vectorGeometry?.screenDetailScale}
         />
       ) : null}
     </svg>

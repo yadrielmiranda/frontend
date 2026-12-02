@@ -695,13 +695,14 @@ export function PieceDiagram({
     className: rendererClasses,
   } as const;
 
+  const seriesCode = systemName?.trim().replace(/^series?\s+/i, "");
   let renderedDiagram: React.ReactNode = null;
 
   if (resolvedSpec.renderer === "FIXED_WINDOW_SHAPE") {
     const dimensions = fixedDimensions!;
     const commonFixedProps = {
       locale,
-      seriesCode: systemName?.trim().replace(/^series?\s+/i, ""),
+      seriesCode,
       width: dimensions.width,
       height: dimensions.height,
       panelCount: resolvedSpec.shape === "PICTURE_WINDOW" && dimensionMode === "WINDOW_WALL"
@@ -769,6 +770,7 @@ export function PieceDiagram({
     renderedDiagram = (
       <SingleHungWindowDiagram
         {...sharedProps}
+        seriesCode={seriesCode}
         configuration={resolvedSpec.configuration}
         sashHeight={normalizedPiece?.sashHeight}
         windowHeight={normalizedPiece?.windowHeight}

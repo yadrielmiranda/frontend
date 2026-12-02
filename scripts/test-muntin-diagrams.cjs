@@ -69,6 +69,8 @@ const hrPanels = () => [panel(1, 2, 3), panel(2, 4, 2)];
 const defaults = { width: 48, height: 60, screenEnabled: false, showDimensions: false, frameColorHex: '#2468AC' };
 const hr = (overrides = {}) => render(HorizontalRollingWindowDiagram, { ...defaults, configuration: 'XO', muntin: resolved(hrPanels()), ...overrides });
 const sh = (overrides = {}) => render(SingleHungWindowDiagram, { ...defaults, configuration: 'EQUAL_LITES', muntin: resolved(hrPanels()), ...overrides });
+const shOverFix = overrides => sh({ seriesCode: '155', configuration: 'SH_OVER_FIX_EQUAL_LITES',
+  width: 38, height: 70, windowHeight: 50, ...overrides });
 const attrs = source => Object.fromEntries([...source.matchAll(/([\w:-]+)="([^"]*)"/g)].map(match => [match[1], match[2]]));
 const tags = (html, tag) => [...html.matchAll(new RegExp(`<${tag}\\b([^>]*)>`, 'g'))].map(match => attrs(match[1]));
 const bars = html => tags(html, 'rect').filter(rect => rect['data-part'] === 'muntin-bar');
@@ -273,7 +275,7 @@ for (const configuration of ['EQUAL_LITES', 'UNEQUAL_LITES']) test(`SH ${configu
 });
 
 test('SH over fixed distinguishes the extra fixed light from the upper fixed sash', () => {
-  const html = sh({ configuration: 'SH_OVER_FIX_EQUAL_LITES', height: 90, windowHeight: 60,
+  const html = shOverFix({ height: 90, windowHeight: 60,
     muntin: resolved([panel(3, 4, 4, 'Fixed', 'O'), panel(1, 2, 3, 'Top', 'O'), panel(2, 3, 2, 'Bottom', 'X')]),
   });
   const groups = panels(html);
@@ -294,6 +296,199 @@ test('SH doubles physical size with the same proportion and halves its one-inch 
     const thickness = bar['data-axis'] === 'vertical' ? 'width' : 'height';
     nearly(Number(large[index][thickness]), Number(bar[thickness]) / 2);
   });
+});
+
+for (const configuration of ['Equal Lites', 'Unequal Lites']) test(`Serie 150 ${configuration} preview uses the approved vector profiles, grids and optional screen`, () => {
+  let referenceProfile;
+  for (const [width, height, screenEnabled] of [[30, 50, false], [48, 60, true], [40, 40, false]]) {
+    const html = render(PieceDiagram, {
+      diagramFamily: 'SINGLE_HUNG', brandName: 'Eco Windows Systems', systemName: 'Serie 150',
+      configuration, piece: { width, height, sashHeight: height / 4 }, frameColorHex: '#45403E',
+      muntin: resolved(hrPanels()), glassTintHex: '#99AABB', screenEnabled, showDimensions: true,
+    });
+    assert.match(html, /data-layer="SINGLE_HUNG_VECTOR_FRAME"/);
+    assert.equal(tags(html, 'image').length, 0);
+    const structure = tags(html, 'g').find(group => group['data-layer'] === 'SINGLE_HUNG_VECTOR_FRAME');
+    assert.equal(structure.fill, '#45403E');
+    assert.match(html, /data-arrow-direction="up"/);
+    assert.match(html, /data-glass-effect="TINT"/);
+    assert.ok(html.includes('data-dimensions="VISIBLE"'));
+    assert.equal(html.includes('data-screen="ON"'), screenEnabled);
+    const groups = panels(html);
+    const top = groups.find(group => group['data-glass-position'] === 'Top');
+    const bottom = groups.find(group => group['data-glass-position'] === 'Bottom');
+    assertPanel(top, 'Top', 2, 3);
+    assertPanel(bottom, 'Bottom', 4, 2);
+    const topGlass = clipFor(html, top), bottomGlass = clipFor(html, bottom);
+    assert.ok(topGlass.y + topGlass.height < bottomGlass.y);
+    if (configuration === 'Equal Lites') nearly(topGlass.height, bottomGlass.height);
+    else assert.ok(topGlass.height > bottomGlass.height);
+    nearly(topGlass.width, bottomGlass.width);
+    assertClippedBars(html);
+
+    const beads = [...html.matchAll(/<g data-part="glazing-bead">([\s\S]*?)<\/g>/g)];
+    assert.equal(beads.length, 2);
+    for (const [i, [, bead]] of beads.entries()) {
+      const glass = [topGlass, bottomGlass][i];
+      const [face, gasket] = tags(bead, 'rect');
+      const joints = tags(bead, 'path')[0];
+      assert.equal(joints['data-part'], 'bead-corner-joints');
+      assert.equal(gasket['data-part'], 'rubber-gasket');
+      const lip = Number(gasket['stroke-width']);
+      if (i === 0) {
+        const segments = [...joints.d.matchAll(/M ([\d.e+-]+) ([\d.e+-]+) L ([\d.e+-]+) ([\d.e+-]+)/g)];
+        assert.equal(segments.length, 4);
+        segments.forEach((segment, corner) => {
+          const [, x1, y1, x2, y2] = segment;
+          const onLeft = corner % 2 === 0;
+          nearly(Number(x1), Number(face.x) + (onLeft ? 0 : Number(face.width)));
+          nearly(Number(x2), onLeft ? glass.x - lip : glass.x + glass.width + lip);
+          nearly(Number(y1), Number(y2));
+          nearly(Number(y2), corner < 2 ? glass.y - lip : glass.y + glass.height + lip);
+        });
+      }
+      assert.ok(Number(face.x) < Number(gasket.x) - lip / 2);
+      nearly(Number(gasket.x) + lip / 2, glass.x);
+      nearly(Number(gasket.y) + lip / 2, glass.y);
+      nearly(Number(gasket.width) - lip, glass.width);
+      nearly(Number(gasket.height) - lip, glass.height);
+    }
+
+    const rectangles = tags(html, 'rect');
+    const frame = rectangles.find(rect => rect['data-part'] === 'outer-frame');
+    const rail = rectangles.find(rect => rect['data-part'] === 'meeting-rail');
+    const sash = rectangles.find(rect => rect['data-part'] === 'operable-sash');
+    const railShadow = rectangles.find(rect => rect['data-part'] === 'meeting-rail-shadow');
+    const fixedBead = tags(beads[0][1], 'rect')[0];
+    const beadThickness = topGlass.x - Number(fixedBead.x);
+    const drawingPixel = Math.max(Number(frame.width), Number(frame.height)) / 180;
+    nearly(beadThickness, 6 * drawingPixel);
+    nearly(Number(rail.height), 9.5 * drawingPixel);
+    nearly(topGlass.y - Number(fixedBead.y), beadThickness);
+    nearly(Number(fixedBead.width) - topGlass.width, 2 * beadThickness);
+    nearly(Number(fixedBead.height) - topGlass.height, 2 * beadThickness);
+    nearly(Number(rail.y), Number(fixedBead.y) + Number(fixedBead.height));
+    nearly(Number(rail.x), Number(fixedBead.x));
+    nearly(Number(rail.width), Number(fixedBead.width));
+    assert.notEqual(rail.stroke ?? structure.stroke, 'none');
+    assert.ok(Number(rail.x) < Number(sash.x));
+    assert.ok(Number(rail.x) + Number(rail.width) > Number(sash.x) + Number(sash.width));
+    assert.ok(html.indexOf('data-part="meeting-rail"') > html.indexOf('data-part="operable-sash"'));
+    nearly(Number(railShadow.y), Number(rail.y) + Number(rail.height));
+    assert.ok(Number(railShadow.y) + Number(railShadow.height) <= bottomGlass.y);
+    assert.doesNotMatch(html, /data-part="sash-sill-gap"/);
+    assert.equal(sash.stroke, 'none');
+    const tracks = html.match(/<g\b[^>]*data-part="sash-tracks"[^>]*>([\s\S]*?)<\/g>/)[1];
+    const outerBottom = Number(frame.y) + Number(frame.height);
+    const sideFlange = Number(fixedBead.x) - Number(frame.x);
+    const bevel = tags(html, 'polygon').find(part => part['data-part'] === 'bottom-flange-bevel');
+    assert.equal(bevel.stroke, 'none');
+    assert.match(bevel.fill, /^url\(#.+\)$/);
+    const [topLeft, , bottomRight, bottomLeft] = bevel.points.split(' ').map(pair => pair.split(',').map(Number));
+    assert.ok(topLeft[1] < bottomLeft[1]);
+    nearly(bottomLeft[0], Number(fixedBead.x));
+    nearly(bottomRight[0], Number(fixedBead.x) + Number(fixedBead.width));
+    nearly(outerBottom - bottomLeft[1], sideFlange);
+    for (const track of tags(tracks, 'rect')) {
+      nearly(outerBottom - (Number(track.y) + Number(track.height)), sideFlange);
+    }
+    const span = Math.max(Number(frame.width), Number(frame.height));
+    // Compare visible jamb and rail at the same nominal capture size in the SSR preview.
+    const profile = [(topGlass.x - Number(frame.x)) / span, Number(rail.height) / span];
+    assert.ok(profile.every(thickness => thickness > 0));
+    if (referenceProfile) profile.forEach((thickness, i) => nearly(thickness, referenceProfile[i]));
+    else referenceProfile = profile;
+    if (screenEnabled) {
+      const mesh = rectangles.find(rect => rect['data-screen-part'] === 'MESH');
+      nearly(Number(mesh.y), bottomGlass.y);
+    }
+  }
+});
+
+test('Serie 150 Unequal Lites follows Sash Height continuously and preserves the half-height fallback', () => {
+  const dimensions = (configuration, sashHeight) => {
+    const html = render(PieceDiagram, {
+      diagramFamily: 'SINGLE_HUNG', systemName: 'Serie 150', brandName: 'Eco Windows Systems',
+      configuration, piece: { width: 36, height: 60, sashHeight }, muntin: resolved(hrPanels()),
+    });
+    const groups = panels(html);
+    const top = clipFor(html, groups.find(group => group['data-glass-position'] === 'Top'));
+    const bottom = clipFor(html, groups.find(group => group['data-glass-position'] === 'Bottom'));
+    const rail = tags(html, 'rect').find(rect => rect['data-part'] === 'meeting-rail');
+    assert.ok(rail);
+    return { top, bottom, rail };
+  };
+  const equal = dimensions('Equal Lites');
+  const daylight = equal.bottom.height + equal.top.height;
+  for (const sashHeight of [15, 20, 20.125, 24, 29.875]) {
+    const { top, bottom, rail } = dimensions('Unequal Lites', sashHeight);
+    nearly(bottom.height, daylight * sashHeight / 60);
+    nearly(top.height, daylight - bottom.height);
+    nearly(top.y, equal.top.y);
+    nearly(bottom.y + bottom.height, equal.bottom.y + equal.bottom.height);
+    nearly(Number(rail.y) - Number(equal.rail.y), top.height - equal.top.height);
+    nearly(Number(rail.height), Number(equal.rail.height));
+  }
+  for (const sashHeight of [30, undefined, 31]) {
+    assert.deepEqual(dimensions('Unequal Lites', sashHeight), equal);
+  }
+});
+
+const standardShCatalog = [
+  { label: 'Equal Lites', configuration: 'EQUAL_LITES', series: [50, 100, 150, 175] },
+  { label: 'Unequal Lites', configuration: 'UNEQUAL_LITES', series: [100, 150, 175] },
+];
+for (const { label, configuration, series } of standardShCatalog) test(`Catalog SH ${label} shares the approved vector drawing and screen support`, () => {
+  for (const [width, height, screenEnabled] of [[38, 50, true], [48, 60, false]]) {
+    const props = {
+      diagramFamily: 'SINGLE_HUNG', configuration: label,
+      piece: { width, height, sashHeight: 20 }, frameColorHex: '#45403E', screenEnabled,
+      muntin: resolved(hrPanels()),
+    };
+    const html = render(PieceDiagram, { ...props, systemName: 'Serie 150' });
+    const svg = markup => markup.match(/<svg\b[\s\S]*<\/svg>/)[0];
+    for (const number of series.filter(number => number !== 150)) {
+      const preview = render(PieceDiagram, { ...props, systemName: `Serie ${number}`,
+        brandName: number === 175 ? 'Eco Novo Systems' : 'Eco Windows Systems' });
+      assert.equal(svg(preview), svg(html), `Serie ${number} ${label}`);
+    }
+    assert.match(html, /data-layer="SINGLE_HUNG_VECTOR_FRAME"/);
+    assert.equal(tags(html, 'image').length, 0);
+    const [top, bottom] = panels(html);
+    assertPanel(top, 'Top', 2, 3);
+    assertPanel(bottom, 'Bottom', 4, 2);
+    const fixed = clipFor(html, top);
+    const operable = clipFor(html, bottom);
+    const lowerFraction = configuration === 'EQUAL_LITES' ? 0.5 : props.piece.sashHeight / height;
+    nearly(operable.height, (fixed.height + operable.height) * lowerFraction);
+    assert.ok(operable.width > 0);
+    nearly(operable.width, fixed.width);
+    nearly(operable.x, fixed.x);
+    const glassLayer = html.match(/<g\b[^>]*data-layer="CATALOG_GLASS_BASE"[^>]*>([\s\S]*?)<\/g>/)[1];
+    const glassRects = tags(glassLayer, 'rect');
+    assert.equal(glassRects.length, 2);
+    [fixed, operable].forEach((glass, index) => {
+      for (const key of Object.keys(glass)) nearly(Number(glassRects[index][key]), glass[key]);
+    });
+    assertClippedBars(html);
+    const groups = tags(html, 'g');
+    const indicator = groups.find(group => group['data-indicator-panel'] === 'X');
+    assert.deepEqual(clipFor(html, indicator), operable);
+    const mesh = tags(html, 'rect').find(rect => rect['data-screen-part'] === 'MESH');
+    assert.equal(Boolean(mesh), screenEnabled);
+    if (mesh) {
+      const screen = clipFor(html, groups.find(group => group['data-screen-style']));
+      const sash = tags(html, 'rect').find(rect => rect['data-part'] === 'operable-sash');
+      nearly(screen.y + screen.height, Number(sash.y) + Number(sash.height));
+      assert.ok(screen.y >= fixed.y + fixed.height);
+      nearly(Number(mesh.y), operable.y);
+      assert.ok(screen.x < Number(mesh.x));
+      nearly(Number(mesh.x), operable.x);
+      nearly(Number(mesh.width), operable.width);
+      assert.ok(Number(mesh.y) + Number(mesh.height) >= operable.y + operable.height);
+      assert.ok(Number(mesh.y) + Number(mesh.height) <= screen.y + screen.height);
+    }
+  }
 });
 
 const diagramProps = {
@@ -355,17 +550,30 @@ test('Real saved PieceReportCard includes the grid and preserves the PDF capture
   assert.doesNotMatch(html, /Unit Price/);
 });
 
-test('Real saved SH report sends the persisted top and bottom grids to its renderer', () => {
-  const piece = { ...reportPiece(), prod: { name: 'Single Hung', diagramFamily: 'SINGLE_HUNG' },
-    conf: { conf: 'Equal Lites', diagramSpec: { renderer: 'SINGLE_HUNG_WINDOW', configuration: 'EQUAL_LITES' } },
-    pieceMuntin: saved([panel(1, 2, 3, 'Top', 'O'), panel(2, 4, 2, 'Bottom', 'X')]),
-  };
-  const html = render(PieceReportCard, { piece, displayMark: 'S1', showPrices: false });
-  assert.equal(bars(html).length, 7);
-  assertPanel(panels(html).find(group => group['data-glass-position'] === 'Top'), 'Top', 2, 3);
-  assertPanel(panels(html).find(group => group['data-glass-position'] === 'Bottom'), 'Bottom', 4, 2);
-  assert.match(html, /data-piece-diagram-id="123"/);
-});
+for (const { label, configuration, series } of standardShCatalog) {
+  for (const number of series) test(`Saved Serie ${number} ${label} report uses its vector profile and persisted grids`, () => {
+    const piece = { ...reportPiece(), prod: { name: 'Single Hung', diagramFamily: 'SINGLE_HUNG' },
+      syst: { name: `Serie ${number}` }, bran: { name: number === 175 ? 'Eco Novo Systems' : 'Eco Windows Systems' },
+      sashHeight: '20.125',
+      conf: { conf: label, diagramSpec: { renderer: 'SINGLE_HUNG_WINDOW', configuration } },
+      pieceMuntin: saved([panel(1, 2, 3, 'Top', 'O'), panel(2, 4, 2, 'Bottom', 'X')]),
+    };
+    const html = render(PieceReportCard, { piece, displayMark: 'S1', showPrices: false });
+    assert.match(html, /data-layer="SINGLE_HUNG_VECTOR_FRAME"/);
+    assert.equal(tags(html, 'image').length, 0);
+    assert.equal(bars(html).length, 7);
+    const top = panels(html).find(group => group['data-glass-position'] === 'Top');
+    const bottom = panels(html).find(group => group['data-glass-position'] === 'Bottom');
+    assertPanel(top, 'Top', 2, 3);
+    assertPanel(bottom, 'Bottom', 4, 2);
+    nearly(clipFor(html, bottom).width, clipFor(html, top).width);
+    if (configuration === 'UNEQUAL_LITES') {
+      assert.match(html, /data-sash-height="20\.125"/);
+      assert.ok(clipFor(html, top).height > clipFor(html, bottom).height);
+    }
+    assert.match(html, /data-piece-diagram-id="123"/);
+  });
+}
 
 test('Saved report Full View or no grid remains unobstructed for public and PDF rendering', () => {
   for (const pieceMuntin of [null, saved(hrPanels(), { pattern: patterns[0] })]) {
@@ -406,9 +614,69 @@ function assertShFixGrid(html, counts) {
   assert.ok(clips[1].y + clips[1].height <= clips[2].y + 1e-7, 'Center grid must precede bottom fixed glass');
   assertClippedBars(html);
 }
+test('Serie 155 vectors keep the center sash and both rails between three framed lights as Window Height changes', () => {
+  for (const [windowHeight, upperModuleHeight] of [[50, 50], ['52 1/8', 52.125], [undefined, 70 * 2 / 3], [70, 70 * 2 / 3]]) {
+    const html = render(PieceDiagram, {
+      diagramFamily: 'SINGLE_HUNG', brandName: 'Eco Windows Systems', systemName: 'Serie 155',
+      configuration: 'SH/FIX Equal Lites', piece: { width: 38, height: 70, windowHeight },
+      frameColorHex: '#FFFFFF', muntin: resolved(shFixPanels(['T', 'C', 'B'])), screenEnabled: false,
+    });
+    assert.match(html, /data-layer="SINGLE_HUNG_VECTOR_FRAME"/);
+    assert.equal(tags(html, 'image').length, 0);
+    assert.doesNotMatch(html, /data-screen="ON"/);
+    const groups = tags(html, 'g');
+    const rects = tags(html, 'rect');
+    const part = name => rects.find(rect => rect['data-part'] === name);
+    const frame = part('outer-frame');
+    const [top, center, bottom] = panels(html).map(group => clipFor(html, group));
+    const lights = [top, center, bottom];
+    const daylight = lights.reduce((sum, glass) => sum + glass.height, 0);
+    nearly(top.height, daylight * upperModuleHeight / 70 / 2);
+    nearly(center.height, top.height);
+    nearly(bottom.height, daylight * (1 - upperModuleHeight / 70));
+    const gaskets = rects.filter(rect => rect['data-part'] === 'rubber-gasket');
+    assert.equal(gaskets.length, 3);
+    for (const [index, glass] of lights.entries()) {
+      assert.ok(glass.height > 0 && glass.width > 0);
+      const gasket = gaskets.find(rect => Math.abs(Number(rect.y) + Number(rect['stroke-width']) / 2 - glass.y) < 1e-7);
+      assert.ok(gasket, 'Each light must meet its own rubber gasket');
+      nearly(Number(gasket.width) - Number(gasket['stroke-width']), glass.width);
+      nearly(Number(gasket.height) - Number(gasket['stroke-width']), glass.height);
+      const label = ['O', 'X', 'O_FIXED_LOWER'][index];
+      const indicator = groups.find(group => group['data-indicator-panel'] === label);
+      assert.deepEqual(clipFor(html, indicator), glass);
+      if (label === 'X') assert.equal(indicator['data-arrow-direction'], 'up');
+    }
+    const fixedBottom = bottom.y + bottom.height;
+    assert.ok(Number(frame.y) < top.y && fixedBottom < Number(frame.y) + Number(frame.height));
+    assert.ok(Number(frame.x) < bottom.x && bottom.x + bottom.width < Number(frame.x) + Number(frame.width));
+    const meeting = part('meeting-rail');
+    const divider = part('fixed-panel-divider');
+    for (const [rail, above, below] of [[meeting, top, center], [divider, center, bottom]]) {
+      assert.ok(rail && Number(rail.height) > 0);
+      assert.ok(Number(rail.y) >= above.y + above.height - 1e-7);
+      assert.ok(Number(rail.y) + Number(rail.height) <= below.y + 1e-7);
+    }
+    const sash = part('operable-sash');
+    const sashEnd = Number(sash.y) + Number(sash.height);
+    assert.ok(Number(sash.y) <= center.y && sashEnd >= center.y + center.height);
+    assert.ok(sashEnd <= bottom.y);
+  }
+});
+test('SH/FIX confines an explicitly requested screen to the center sash and its support', () => {
+  const html = shOverFix({ screenEnabled: true, muntin: resolved(shFixPanels(['O', 'X', 'O'])) });
+  const [, center, fixed] = panels(html).map(group => clipFor(html, group));
+  const rects = tags(html, 'rect');
+  const mesh = rects.find(rect => rect['data-screen-part'] === 'MESH');
+  const sash = rects.find(rect => rect['data-part'] === 'operable-sash');
+  const support = Number(sash.y) + Number(sash.height);
+  nearly(Number(mesh.y), center.y);
+  nearly(Number(mesh.width), center.width);
+  assert.ok(Number(mesh.y) + Number(mesh.height) <= support && support < fixed.y);
+});
 for (const codes of [['T', 'C', 'B'], ['O', 'X', 'O']]) {
   test(`SH/FIX 38x70 windowHeight50 draws Top/Center/Bottom Panel 2x2 with ${codes.join('/')}`, () => {
-    const html = sh({ configuration: 'SH_OVER_FIX_EQUAL_LITES', width: 38, height: 70, windowHeight: 50,
+    const html = shOverFix({
       muntin: resolved(shFixPanels(codes)),
     });
     assertShFixGrid(html, [[2, 2], [2, 2], [2, 2]]);
@@ -418,7 +686,7 @@ for (const codes of [['T', 'C', 'B'], ['O', 'X', 'O']]) {
 test('SH/FIX Top/Center/Bottom keeps distinct counts in physical order despite shuffled data', () => {
   const counts = [[2, 3], [3, 2], [4, 4]];
   const selection = shFixPanels(['T', 'C', 'B'], counts);
-  const html = sh({ configuration: 'SH_OVER_FIX_EQUAL_LITES', width: 38, height: 70, windowHeight: 50,
+  const html = shOverFix({
     muntin: resolved([selection[2], selection[0], selection[1]], 'ogee'),
   });
   assertShFixGrid(html, counts);
@@ -428,7 +696,7 @@ test('SH/FIX Top/Center/Bottom keeps distinct counts in physical order despite s
 test('SH/FIX Top Fixed and Bottom Fixed keep their qualified positions around Center Panel', () => {
   const counts = [[2, 3], [3, 2], [4, 4]];
   const selection = [panel(1, 2, 3, 'Top Fixed', 'O'), panel(2, 3, 2, 'Center Panel', 'X'), panel(3, 4, 4, 'Bottom Fixed', 'O')];
-  const html = sh({ configuration: 'SH_OVER_FIX_EQUAL_LITES', width: 38, height: 70, windowHeight: 50,
+  const html = shOverFix({
     muntin: resolved(selection),
   });
   assertShFixGrid(html, counts);
@@ -443,6 +711,8 @@ test('Saved Serie155 SH/FIX report renders Top/Center/Bottom grids and preserves
   const counts = [[2, 2], [3, 2], [2, 4]];
   const piece = shFixReportPiece(saved(shFixPanels(['O', 'X', 'O'], counts)));
   const html = render(PieceReportCard, { piece, displayMark: 'SH1', showPrices: false });
+  assert.match(html, /data-layer="SINGLE_HUNG_VECTOR_FRAME"/);
+  assert.equal(tags(html, 'image').length, 0);
   assertShFixGrid(html, counts);
   assert.equal(bars(html).length, 9);
   assert.match(html, /data-piece-diagram-id="123"/);
@@ -450,7 +720,7 @@ test('Saved Serie155 SH/FIX report renders Top/Center/Bottom grids and preserves
 test('SH/FIX Full View ignores leftover Top/Center/Bottom panels in preview and saved report', () => {
   const selection = shFixPanels(['T', 'C', 'B']);
   const fullView = saved(selection, { pattern: patterns[0] });
-  const preview = sh({ configuration: 'SH_OVER_FIX_EQUAL_LITES', width: 38, height: 70, windowHeight: 50,
+  const preview = shOverFix({
     muntin: resolveFormMuntinForDiagram({ idPattern: 41, idType: 56, panels: selection }, patterns, types),
   });
   const report = render(PieceReportCard, { piece: shFixReportPiece(fullView), displayMark: 'SH1', showPrices: false });
