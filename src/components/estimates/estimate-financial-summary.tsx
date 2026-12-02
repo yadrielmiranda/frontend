@@ -22,8 +22,8 @@ import { customerChargeAdditions } from "@/lib/customer-charge-additions";
 import { canSetCustomerOnEstimate } from "@/lib/rbac";
 import { DealerProfitSummary } from "./dealer-profit-summary";
 import { DealerEarningsSummaryCard } from "./dealer-earnings-summary";
-import { NetworkProfitBreakdownCard } from "./network-profit-breakdown-card";
-import type { NetworkProfitBreakdown } from "@/lib/network-profit-breakdown";
+import { DealerCompanyMaterialSummary, NetworkProfitBreakdownCard } from "./network-profit-breakdown-card";
+import type { DealerCompanyMaterialProfit, NetworkProfitBreakdown } from "@/lib/network-profit-breakdown";
 import type { DealerEarningsSummary } from "@/lib/dealer-earnings";
 import { internalDealerServiceEarnings } from "@/lib/dealer-service-earnings";
 import {
@@ -199,7 +199,9 @@ function DealerServiceSummary({
 export function EstimateFinancialSummary({
   locale = "en",
   isAdmin = false,
+  isDealer = false,
   networkProfitBreakdown,
+  dealerCompanyMaterialProfit,
   ownerRole,
   dealerMode,
   dealerEarnings,
@@ -218,7 +220,9 @@ export function EstimateFinancialSummary({
 }: {
   locale?: CompanyLocale;
   isAdmin?: boolean;
+  isDealer?: boolean;
   networkProfitBreakdown?: NetworkProfitBreakdown | null;
+  dealerCompanyMaterialProfit?: DealerCompanyMaterialProfit;
   manualDiscount?: EstimateDiscountSummary | null;
   discountEditor?: ReactNode;
   ownerRole: string;
@@ -236,7 +240,10 @@ export function EstimateFinancialSummary({
   customerChargesSummary: EstimateCustomerChargeSummary | null;
 }) {
   const t = summaryText(locale);
-  const showNetworkProfit = isAdmin && Boolean(networkProfitBreakdown);
+  const canShowPersonalProfit = !isDealer || dealerNetwork?.canAssist !== false;
+  const participantProfits = canShowPersonalProfit && isDealer ? dealerNetwork?.participantProfits : undefined;
+  const companyMaterial = canShowPersonalProfit && isDealer ? dealerCompanyMaterialProfit : undefined;
+  const showNetworkProfit = (isAdmin && Boolean(networkProfitBreakdown)) || (participantProfits?.length ?? 0) > 1;
   const isDealerEstimate = canSetCustomerOnEstimate(ownerRole);
   const isExternalDealer = isDealerEstimate && dealerMode === "EXTERNAL";
   const activeJob =
@@ -740,10 +747,10 @@ export function EstimateFinancialSummary({
         </div>
 
         {showNetworkProfit ? (
-          <NetworkProfitBreakdownCard locale={locale} breakdown={networkProfitBreakdown} isAdmin={isAdmin} pendingChanges={earningsPending || serviceEarningsPending || Boolean(revisionTotals)} />
-        ) : isDealerEstimate && (dealerMode === "INTERNAL" || dealerEarnings) ? (
+          <NetworkProfitBreakdownCard locale={locale} breakdown={networkProfitBreakdown} isAdmin={isAdmin} participantProfits={participantProfits} dealerCompanyMaterialProfit={companyMaterial} pendingChanges={earningsPending || serviceEarningsPending || Boolean(revisionTotals)} />
+        ) : canShowPersonalProfit && isDealerEstimate && (dealerMode === "INTERNAL" || dealerEarnings) ? (
           <DealerEarningsSummaryCard locale={locale} earnings={dealerEarnings} pendingChanges={earningsPending || Boolean(revisionTotals)} serviceProfit={serviceEarnings.dealer} />
-        ) : isDealerEstimate && (
+        ) : canShowPersonalProfit && isDealerEstimate && (
           <DealerProfitSummary
             locale={locale}
             materialProfit={dealerNetwork?.materialProfit != null ? Number(dealerNetwork.materialProfit) : dealerProfit}
@@ -751,7 +758,8 @@ export function EstimateFinancialSummary({
           />
         )}
 
-        {!showNetworkProfit && subdealerEarnings && <DealerEarningsSummaryCard locale={locale} label={serviceEarnings.subdealer === undefined ? t("Subdealer material earnings") : t("Subdealer Profit")} earnings={subdealerEarnings} pendingChanges={earningsPending || Boolean(revisionTotals)} serviceProfit={serviceEarnings.subdealer} />}
+        {!showNetworkProfit && companyMaterial && <DealerCompanyMaterialSummary locale={locale} profit={companyMaterial} pendingChanges={earningsPending || Boolean(revisionTotals)} />}
+        {!showNetworkProfit && !isDealer && subdealerEarnings && <DealerEarningsSummaryCard locale={locale} label={serviceEarnings.subdealer === undefined ? t("Subdealer material earnings") : t("Subdealer Profit")} earnings={subdealerEarnings} pendingChanges={earningsPending || Boolean(revisionTotals)} serviceProfit={serviceEarnings.subdealer} />}
 
         {activeJob && !activeJob.paymentSchedule && (
           <div className="rounded-lg border px-4 py-3">

@@ -16,7 +16,7 @@ import { OrderExtraChargesPanel } from "@/components/orders/order-extra-charges-
 import { OrderMaterialPanel } from "@/components/orders/order-material-panel";
 import { OrderDeliveryPanel } from "@/components/orders/order-delivery-panel";
 import { DealerEarningsSummaryCard } from "@/components/estimates/dealer-earnings-summary";
-import { NetworkProfitBreakdownCard } from "@/components/estimates/network-profit-breakdown-card";
+import { DealerCompanyMaterialSummary, NetworkProfitBreakdownCard } from "@/components/estimates/network-profit-breakdown-card";
 import { MaterialProfitAdjustments } from "@/components/estimates/material-profit-adjustments";
 import { internalDealerServiceEarnings } from "@/lib/dealer-service-earnings";
 
@@ -27,6 +27,7 @@ export function OrderDetails({
   currentUserId,
   isPrivileged,
   isAdmin,
+  isDealer,
   canEdit,
   canViewFinancials,
   cardSurchargeFraction,
@@ -38,6 +39,7 @@ export function OrderDetails({
   currentUserId: number;
   isPrivileged: boolean;
   isAdmin: boolean;
+  isDealer: boolean;
   canEdit: boolean;
   canViewFinancials: boolean;
   cardSurchargeFraction: number;
@@ -48,7 +50,12 @@ export function OrderDetails({
   const t = summaryText(locale);
   const formatDate = es ? formatDateEs : formatDateEn;
   const [paymentTarget, setPaymentTarget] = useState<HTMLDivElement | null>(null);
-  const showNetworkProfit = isAdmin && Boolean(order.networkProfitBreakdown);
+  const dealerNetwork = order.dealerNetwork ?? order.estimate?.dealerNetwork;
+  const canShowPersonalProfit = !isDealer || dealerNetwork?.canAssist !== false;
+  const participantProfits = canShowPersonalProfit && isDealer ? dealerNetwork?.participantProfits : undefined;
+  const companyMaterial = canShowPersonalProfit && isDealer ? order.dealerCompanyMaterialProfit : undefined;
+  const showNetworkProfit = (isAdmin && Boolean(order.networkProfitBreakdown))
+    || (participantProfits?.length ?? 0) > (order.dealerEarnings ? 1 : 0);
   const serviceEarnings = internalDealerServiceEarnings({
     dealerMode: order.estimate?.dealerModeSnapshot ?? order.dealerModeSnapshot, network: order.estimate?.dealerNetwork,
     summary: order.estimate?.customerChargesSummary,
@@ -186,11 +193,12 @@ export function OrderDetails({
       )}
 
       {showNetworkProfit ? (
-        <NetworkProfitBreakdownCard locale={locale} breakdown={order.networkProfitBreakdown} isAdmin={isAdmin} />
-      ) : order.dealerEarnings && (
+        <NetworkProfitBreakdownCard locale={locale} breakdown={order.networkProfitBreakdown} isAdmin={isAdmin} participantProfits={participantProfits} dealerCompanyMaterialProfit={companyMaterial} />
+      ) : canShowPersonalProfit && order.dealerEarnings && (
         <DealerEarningsSummaryCard locale={locale} earnings={order.dealerEarnings} serviceProfit={serviceEarnings.dealer} />
       )}
 
+      {!showNetworkProfit && companyMaterial && <DealerCompanyMaterialSummary locale={locale} profit={companyMaterial} />}
       {!showNetworkProfit && isPrivileged && order.subdealerEarnings && <DealerEarningsSummaryCard locale={locale} label={t(serviceEarnings.subdealer === undefined ? "Subdealer material earnings" : "Subdealer Profit")} earnings={order.subdealerEarnings} serviceProfit={serviceEarnings.subdealer} />}
 
       {/* Privileged info (solo admin/operator) */}

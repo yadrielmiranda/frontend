@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { getOrder } from "@/app/api/orders.api";
 import { isApiError } from "@/app/api/_base";
 import { getCurrentUser } from "@/lib/session";
-import { canEditOrders, canViewOrderFinancials, isAdminRole } from "@/lib/rbac";
+import { canEditOrders, canViewOrderFinancials, isAdminRole, isDealerRole } from "@/lib/rbac";
 import { OrderDetails } from "./order-details";
 import { getEstimateInstallation } from "@/app/api/installations.api";
 import { getGlobalParameters } from "@/app/api/global-parameters.api";
@@ -54,6 +54,7 @@ export default async function OrderDetailsPage({
         isOwner={user.id === order.userId}
         isPrivileged={canEdit}
         isAdmin={isAdminRole(role)}
+        isDealer={isDealerRole(role)}
         canEdit={canEdit}
         canViewFinancials={canViewFinancials}
         cardSurchargeFraction={cardSurchargeFraction}

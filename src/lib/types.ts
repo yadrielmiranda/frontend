@@ -16,6 +16,7 @@ export type DealerMode = "EXTERNAL" | "INTERNAL";
 
 export type DealerLevel = 'DEALER' | 'SUBDEALER' | 'DISTRIBUTOR';
 export type EstimateDealerNetwork = {
+  participantProfits?: import("./network-profit-breakdown").NetworkProfitBreakdown["members"];
   level: DealerLevel; parentDealerId: number; rootDealerId: number;
   rootMode: DealerMode; billingAccountId: number; billingAccountName: string;
   payerType: 'ACCOUNT_OWNER' | 'CUSTOMER'; canPay: boolean; canAssist: boolean;
@@ -444,6 +445,7 @@ export interface EstimatePayment {
 }
 
 export interface Estimate {
+  dealerCompanyMaterialProfit?: import("./network-profit-breakdown").DealerCompanyMaterialProfit;
   earningsReview?: import("./dealer-earnings").EarningsReview;
   networkProfitBreakdown?: import("./network-profit-breakdown").NetworkProfitBreakdown | null;
   referralCosts?: import("./dealer-earnings").ReferralCostsSummary | null;
@@ -1074,6 +1076,8 @@ export interface OrderStatus {
 }
 
 export interface Order {
+  dealerCompanyMaterialProfit?: import("./network-profit-breakdown").DealerCompanyMaterialProfit;
+  dealerNetwork?: EstimateDealerNetwork | null;
   earningsReview?: import("./dealer-earnings").EarningsReview;
   networkProfitBreakdown?: import("./network-profit-breakdown").NetworkProfitBreakdown | null;
   referralCosts?: import("./dealer-earnings").ReferralCostsSummary | null;

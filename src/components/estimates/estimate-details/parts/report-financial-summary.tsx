@@ -6,7 +6,7 @@ import { ManualDiscountSummary } from "../../manual-discount-summary";
 import type { ReactNode } from "react";
 import { DealerProfitSummary } from "../../dealer-profit-summary";
 import { DealerEarningsSummaryCard } from "../../dealer-earnings-summary";
-import { NetworkProfitBreakdownCard } from "../../network-profit-breakdown-card";
+import { DealerCompanyMaterialSummary, NetworkProfitBreakdownCard } from "../../network-profit-breakdown-card";
 import { internalDealerServiceEarnings } from "@/lib/dealer-service-earnings";
 import { MaterialProfitAdjustments } from "../../material-profit-adjustments";
 import { OriginalPrice } from "@/components/promotions/promotion-price";
@@ -654,6 +654,7 @@ function AdminProfitability({
 export function ReportFinancialSummary({
   locale = "en",
   isAdmin = false,
+  isDealer = false,
   estimate,
   reportKind,
   installationSummary = estimate.installationSummary ?? null,
@@ -663,11 +664,17 @@ export function ReportFinancialSummary({
   estimate: EstimateWithRelations;
   reportKind: EstimateReportKind;
   isAdmin?: boolean;
+  isDealer?: boolean;
   installationSummary?: EstimateInstallationReportSummary | null;
   showPaymentSchedule?: boolean;
 }) {
   const t = summaryText(locale);
-  const showNetworkProfit = isAdmin && reportKind === "admin" && Boolean(estimate.networkProfitBreakdown);
+  const canShowPersonalProfit = !isDealer || estimate.dealerNetwork?.canAssist !== false;
+  const privateDealerView = canShowPersonalProfit && isDealer && reportKind === "dealer";
+  const participantProfits = privateDealerView ? estimate.dealerNetwork?.participantProfits : undefined;
+  const companyMaterial = privateDealerView ? estimate.dealerCompanyMaterialProfit : undefined;
+  const showNetworkProfit = (isAdmin && reportKind === "admin" && Boolean(estimate.networkProfitBreakdown))
+    || (participantProfits?.length ?? 0) > 1;
   const hideDealerPromotions =
     (reportKind === "dealer-customer" ||
       reportKind === "dealer-customer-total") &&
@@ -872,10 +879,10 @@ export function ReportFinancialSummary({
       </div>
 
       {showNetworkProfit ? (
-        <NetworkProfitBreakdownCard locale={locale} breakdown={estimate.networkProfitBreakdown} isAdmin={isAdmin} />
-      ) : comparisonView && (estimate.dealerModeSnapshot === "INTERNAL" || estimate.dealerEarnings) ? (
+        <NetworkProfitBreakdownCard locale={locale} breakdown={estimate.networkProfitBreakdown} isAdmin={isAdmin && reportKind === "admin"} participantProfits={participantProfits} dealerCompanyMaterialProfit={companyMaterial} />
+      ) : canShowPersonalProfit && comparisonView && (estimate.dealerModeSnapshot === "INTERNAL" || estimate.dealerEarnings) ? (
         <DealerEarningsSummaryCard locale={locale} earnings={estimate.dealerEarnings} serviceProfit={serviceEarnings.dealer} />
-      ) : comparisonView && (
+      ) : canShowPersonalProfit && comparisonView && (
         <DealerProfitSummary
           locale={locale}
           materialProfit={estimate.dealerNetwork?.materialProfit != null ? Number(estimate.dealerNetwork.materialProfit) : dealerMaterialProfit}
@@ -883,6 +890,7 @@ export function ReportFinancialSummary({
         />
       )}
 
+      {!showNetworkProfit && companyMaterial && <DealerCompanyMaterialSummary locale={locale} profit={companyMaterial} />}
       {!showNetworkProfit && reportKind === "admin" && estimate.subdealerEarnings && <DealerEarningsSummaryCard locale={locale} label={serviceEarnings.subdealer === undefined ? t("Subdealer material earnings") : t("Subdealer Profit")} earnings={estimate.subdealerEarnings} serviceProfit={serviceEarnings.subdealer} />}
 
       {reportKind === "admin" && (

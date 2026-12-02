@@ -216,6 +216,7 @@ export function EstimateForm({
     dealerEarnings: estimate?.dealerEarnings ?? null,
     subdealerEarnings: estimate?.subdealerEarnings,
     networkProfitBreakdown: estimate?.networkProfitBreakdown,
+    dealerCompanyMaterialProfit: estimate?.dealerCompanyMaterialProfit,
     dealerNetwork: estimate?.dealerNetwork,
     paymentSchedule: initialInstallation?.paymentSchedule ?? estimate?.paymentSchedule ?? null,
   });
@@ -597,6 +598,7 @@ export function EstimateForm({
       dealerEarnings: updated.dealerEarnings ?? null,
       subdealerEarnings: updated.subdealerEarnings,
       networkProfitBreakdown: updated.networkProfitBreakdown,
+      dealerCompanyMaterialProfit: updated.dealerCompanyMaterialProfit,
       dealerNetwork: updated.dealerNetwork,
       paymentSchedule: updated.paymentSchedule ?? null,
     });
@@ -985,6 +987,7 @@ export function EstimateForm({
       dealerEarnings: updated.dealerEarnings ?? null,
       subdealerEarnings: updated.subdealerEarnings,
       networkProfitBreakdown: updated.networkProfitBreakdown,
+      dealerCompanyMaterialProfit: updated.dealerCompanyMaterialProfit,
       dealerNetwork: updated.dealerNetwork,
       paymentSchedule: updated.paymentSchedule ?? null,
     });
@@ -1784,7 +1787,9 @@ export function EstimateForm({
         <EstimateFinancialSummary
           locale={locale}
           isAdmin={isAdminRole(role)}
+          isDealer={isDealerRole(role)}
           networkProfitBreakdown={discountData.networkProfitBreakdown}
+          dealerCompanyMaterialProfit={discountData.dealerCompanyMaterialProfit}
           manualDiscount={discountData.summary}
           discountEditor={role === "admin" && estimate ? <ManualDiscountEditor
             estimateId={estimate.id} config={discountData.config} summary={discountData.summary}

@@ -115,6 +115,29 @@ test('the order network report marks only the affected material rows provisional
   assert.doesNotMatch(rows.find(row => row.includes('Distributor Three')), notice);
 });
 
+test('View Details shows the company amounts and settlement notice selected by the API', () => {
+  const value = structuredClone(breakdown);
+  value.company.materialExpected = amount(-74.54);
+  value.company.expectedTotal = amount(-14.54);
+  value.company.expectedMaterialProvisionalReason = 'MATERIAL_BALANCE';
+  value.members[2].materialProvisionalReason = 'MATERIAL_BALANCE';
+  for (const [material, total, reason, notice] of [
+    [74.53, 134.53, 'MATERIAL_BALANCE', 'Provisional: material balance outstanding'],
+    [-80, -20, 'PROCESSING_COST', 'Provisional: processing fee pending'],
+    [0, 60, null, null],
+  ]) {
+    Object.assign(value.company, { material: amount(material), total: amount(total), materialProvisionalReason: reason });
+    const html = render(Report, { estimate: { ...estimate, networkProfitBreakdown: value }, reportKind: 'admin', isAdmin: true });
+    const section = html.split('aria-label="Profit by participant"')[1].split('</section>')[0];
+    const rows = section.match(/<tr\b[\s\S]*?<\/tr>/g);
+    const companyRow = rows.find(row => row.includes('Company'));
+    const cells = [...companyRow.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map(match => match[1].replace(/<[^>]+>/g, ''));
+    assert.deepEqual(cells, [money(material) + (notice ?? ''), money(60), money(total)]);
+    assert.match(rows.find(row => row.includes('Dealer One')), /Provisional: material balance outstanding/);
+    assert.doesNotMatch(rows.find(row => row.includes('Subdealer Two')), /Provisional:/);
+  }
+});
+
 test('pending amount is distinct from a calculated zero and cannot display a stale value', () => {
   const value = structuredClone(breakdown);
   value.members[0].material = { amount: '999', status: 'PENDING_REAL_COST' };
@@ -184,6 +207,119 @@ test('order details require admin; privileged operators preserve their prior car
   assert.match(operator, /Legacy earnings/);
 });
 
+test('the private editor, report and order use only the dealer rows selected by the server', () => {
+  const participantProfits = [
+    { ...breakdown.members[0], mode: 'EXTERNAL', material: pending, total: pending },
+    { ...breakdown.members[1], materialProvisionalReason: 'MATERIAL_BALANCE' },
+  ];
+  const dealerNetwork = { participantProfits };
+  const dealerEstimate = { ...estimate, dealerNetwork };
+  const dealerOrder = { ...orderProps.order, estimate, dealerNetwork };
+  const views = [
+    render(Financial, { ...financialProps, isDealer: true, dealerNetwork }),
+    render(Report, { estimate: dealerEstimate, isDealer: true, reportKind: 'dealer' }),
+    render(Orders, { ...orderProps, isAdmin: false, isDealer: true, isPrivileged: false, order: dealerOrder }),
+  ];
+  for (const html of views) {
+    const section = html.split('aria-label="Profit by participant"')[1]?.split('</section>')[0];
+    assert.ok(section);
+    assert.match(section, /Distributor Three/);
+    assert.match(section, /Subdealer Two/);
+    assert.match(section, /\$72\.00/);
+    assert.match(section, /Provisional: material balance outstanding/);
+    assert.match(section, /Pending confirmation/);
+    assert.doesNotMatch(section, /Dealer One|Company|other service margins|Pending real cost/);
+  }
+  const dirty = render(Financial, { ...financialProps, isDealer: true, dealerNetwork, serviceEarningsPending: true });
+  const section = dirty.split('aria-label="Profit by participant"')[1].split('</section>')[0];
+  assert.match(section, /Pending update/);
+  assert.doesNotMatch(section, /\$72\.00|Provisional:/);
+  for (const reportKind of ['client', 'dealer-customer', 'dealer-customer-total']) {
+    const html = render(Report, { estimate: dealerEstimate, isDealer: true, reportKind });
+    assert.doesNotMatch(html, /Profit by participant|Distributor Three|Subdealer Two/);
+  }
+  assert.doesNotMatch(render(Financial, { ...financialProps, isDealer: false, dealerNetwork }), /Profit by participant/);
+  assert.doesNotMatch(render(Orders, { ...orderProps, isAdmin: false, isDealer: false, order: dealerOrder }), /Profit by participant/);
+  assert.doesNotMatch(render(Report, { estimate: dealerEstimate, reportKind: 'dealer' }), /Profit by participant/);
+});
+
+test('one participating account keeps the personal summary or sees its own external margin in Orders', () => {
+  const dealerNetwork = { participantProfits: [breakdown.members[0]] };
+  const dealerEstimate = { ...estimate, dealerNetwork };
+  const props = { ...orderProps, isAdmin: false, isDealer: true, isPrivileged: false };
+  const order = { ...orderProps.order, dealerNetwork };
+  for (const html of [
+    render(Financial, { ...financialProps, dealerNetwork, isDealer: true }),
+    render(Report, { estimate: dealerEstimate, isDealer: true, reportKind: 'dealer' }),
+    render(Orders, { ...props, order }),
+  ]) {
+    assert.match(html, /Legacy earnings/);
+    assert.doesNotMatch(html, /Profit by participant/);
+  }
+  const external = render(Orders, { ...props, order: { ...order, dealerEarnings: null } });
+  assert.match(external, /Distributor Three/);
+  assert.doesNotMatch(external, /Subdealer Two|Dealer One|other service margins/);
+});
+
+test('an ancestor outside the saved participants never sees the owner margin as their own', () => {
+  const dealerNetwork = { canAssist: false, viewerIsOwner: false, materialProfit: null };
+  const dealerEstimate = { ...estimate, dealerModeSnapshot: 'EXTERNAL', dealerEarnings: null, dealerNetwork };
+  for (const html of [
+    render(Financial, { ...financialProps, isDealer: true, dealerMode: 'EXTERNAL', dealerEarnings: null, dealerNetwork }),
+    render(Report, { estimate: dealerEstimate, isDealer: true, reportKind: 'dealer' }),
+    render(Orders, { ...orderProps, isAdmin: false, isDealer: true, isPrivileged: false, order: { ...orderProps.order, dealerNetwork } }),
+  ]) assert.doesNotMatch(html, /Legacy profit|Legacy earnings|Profit by participant/);
+});
+
+test('private network views show the authorized company material share without company service margins', () => {
+  const dealerNetwork = { participantProfits: breakdown.members.slice(1) };
+  const dealerCompanyMaterialProfit = { material: amount(74.53), materialProvisionalReason: 'MATERIAL_BALANCE' };
+  const record = { ...estimate, dealerNetwork, dealerCompanyMaterialProfit };
+  for (const html of [
+    render(Financial, { ...financialProps, isDealer: true, dealerNetwork, dealerCompanyMaterialProfit }),
+    render(Report, { estimate: record, reportKind: 'dealer', isDealer: true }),
+    render(Orders, { ...orderProps, isAdmin: false, isPrivileged: false, isDealer: true, order: {
+      ...orderProps.order, dealerNetwork, dealerCompanyMaterialProfit,
+    } }),
+  ]) {
+    const section = html.split('aria-label="Profit by participant"')[1].split('</section>')[0];
+    const row = section.match(/<tr\b[^>]*>(?:(?!<\/tr>)[\s\S])*?Company \(material\)[\s\S]*?<\/tr>/)[0];
+    assert.deepEqual([...row.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map(match => match[1].replace(/<[^>]+>/g, '')),
+      ['$74.53Provisional: material balance outstanding', '—', '$74.53']);
+    assert.doesNotMatch(section, /other service margins|\$60\.00|\$230\.00/);
+  }
+  for (const reportKind of ['client', 'dealer-customer', 'dealer-customer-total']) {
+    assert.doesNotMatch(render(Report, { estimate: record, reportKind, isDealer: true }), /Company \(material\)|Company material profit|\$74\.53/);
+  }
+  assert.doesNotMatch(render(Report, { estimate: record, reportKind: 'dealer', isDealer: false }), /Company \(material\)|Company material profit/);
+});
+
+test('direct real-profit sales show the company material share beside personal earnings, including pending and zero', () => {
+  const dealerCompanyMaterialProfit = { material: amount(74.53) };
+  const record = { ...estimate, dealerCompanyMaterialProfit };
+  for (const html of [
+    render(Financial, { ...financialProps, isDealer: true, dealerCompanyMaterialProfit }),
+    render(Report, { estimate: record, isDealer: true, reportKind: 'dealer' }),
+    render(Orders, { ...orderProps, isAdmin: false, isDealer: true, isPrivileged: false, order: { ...orderProps.order, dealerCompanyMaterialProfit } }),
+  ]) {
+    assert.match(html, /Legacy earnings/);
+    assert.match(html, /Company material profit/);
+    assert.match(html, /\$74\.53/);
+    assert.doesNotMatch(html, /Profit by participant/);
+  }
+  const direct = material => render(Report, { estimate: { ...estimate, dealerCompanyMaterialProfit: { material } }, isDealer: true, reportKind: 'dealer', locale: 'es' });
+  assert.match(direct(amount(0)), /Ganancia de la empresa por materiales[\s\S]+?\$0\.00/);
+  assert.match(direct(pending), /Ganancia de la empresa por materiales[\s\S]+?Pendiente de confirmación/);
+  const dirty = render(Financial, { ...financialProps, isDealer: true, earningsPending: true, dealerCompanyMaterialProfit });
+  assert.doesNotMatch(dirty, /\$74\.53/);
+  for (const isDealer of [true, false]) {
+    assert.doesNotMatch(render(Report, { estimate: record, isDealer, reportKind: 'dealer-customer' }), /Company material profit/);
+  }
+  const old = render(Report, { estimate, isDealer: true, reportKind: 'dealer' });
+  assert.match(old, /Legacy earnings/);
+  assert.doesNotMatch(old, /Company material profit/);
+});
+
 // Execute the actual editor callbacks with API stubs; assertions concern user-visible saved state.
 const editorFile = path.join(root, 'components/estimates/estimate-form.tsx');
 const editorAst = ts.createSourceFile(editorFile, fs.readFileSync(editorFile, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -204,12 +340,14 @@ function callback(name, scope) {
 test('saving a discount and approving an installation quote replace the complete profit snapshot', async () => {
   for (const name of ['onDiscountSaved', 'refreshAfterQuoteApproval']) {
     let state;
-    const updated = { ...estimate, networkProfitBreakdown: { ...breakdown, company: { ...breakdown.company, expectedTotal: amount(999) } }, pieces: [] };
+    const updated = { ...estimate, networkProfitBreakdown: { ...breakdown, company: { ...breakdown.company, expectedTotal: amount(999) } },
+      dealerCompanyMaterialProfit: { material: amount(66.73) }, pieces: [] };
     const scope = { estimate, getEstimate: async () => updated, replace() {}, mapEstimatePieceToForm: x => x,
       setPromotionEstimate() {}, setCustomerChargesSummary() {}, setDiscountDirty() {}, router: { refresh() {} },
       setDiscountData: value => { state = value; } };
     await callback(name, scope)(updated);
     assert.equal(state.networkProfitBreakdown.company.expectedTotal.amount, '999');
+    assert.equal(state.dealerCompanyMaterialProfit, updated.dealerCompanyMaterialProfit);
     assert.equal(state.dealerEarnings, updated.dealerEarnings);
   }
 });

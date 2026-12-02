@@ -5,6 +5,11 @@ export type ProfitAmount = {
   status: "CALCULATED" | "PENDING_REAL_COST" | "PENDING_COST" | "PENDING_REVIEW";
 };
 
+export type DealerCompanyMaterialProfit = {
+  material: ProfitAmount;
+  materialProvisionalReason?: MaterialProfitProvisionalReason | null;
+};
+
 // Amounts and participant order come from the server's saved pricing hierarchy.
 export type NetworkProfitBreakdown = {
   version: 1;
@@ -19,6 +24,9 @@ export type NetworkProfitBreakdown = {
     total: ProfitAmount;
   }>;
   company: {
+    material?: ProfitAmount;
+    total?: ProfitAmount;
+    materialProvisionalReason?: MaterialProfitProvisionalReason | null;
     materialExpected: ProfitAmount;
     expectedMaterialProvisionalReason?: MaterialProfitProvisionalReason;
     materialReal: ProfitAmount;

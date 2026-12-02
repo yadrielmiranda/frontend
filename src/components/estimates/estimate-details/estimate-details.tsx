@@ -439,11 +439,11 @@ export function EstimateDetails({
     }
 
     if (reportMode === "dealer") {
-      return <EstimateViewDealerInternal estimate={estimate} locale={locale} />;
+      return <EstimateViewDealerInternal estimate={estimate} locale={locale} isDealer={currentUserIsDealer} />;
     }
 
     return <EstimateViewAdmin locale={locale} estimate={estimate} isAdmin={isAdminRole(userRole)} />;
-  }, [customerPricingMode, estimate, ownerIsDealer, reportMode, userRole, locale]);
+  }, [customerPricingMode, estimate, ownerIsDealer, reportMode, userRole, currentUserIsDealer, locale]);
 
   const pdfView = useMemo<PdfView>(() => {
     if (reportMode === "admin") return "admin";

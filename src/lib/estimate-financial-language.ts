@@ -104,6 +104,8 @@ const summarySpanish = {
   "Dealer": "Distribuidor",
   "Subdealer": "Subdistribuidor",
   "Company": "Empresa",
+  "Company (material)": "Empresa (materiales)",
+  "Company material profit": "Ganancia de la empresa por materiales",
   "(estimated)": "(estimada)",
   "Company totals include material and installation margin; other service margins are not included.": "Los totales de la empresa incluyen únicamente los márgenes de materiales e instalación.",
   "Pending processing cost confirmation": "Pendiente de confirmar el costo de procesamiento",
