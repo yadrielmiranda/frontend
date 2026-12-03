@@ -214,6 +214,10 @@ export function getEstimate(id: number) {
   return apiFetch<EstimateWithRelations>(`/api/estimates/${id}`);
 }
 
+export function getEstimateOwnerReport(id: number) {
+  return apiFetch<EstimateWithRelations>(`/api/estimates/${id}/owner-report`);
+}
+
 export type EstimateInternalNoteResponse = {
   internalNote: {
     text: string;
@@ -423,6 +427,7 @@ export function deleteEstimateCustomerCharge(
 
 export function getEstimateDiscount(id: number) {
   return apiFetch<{
+    materialPricing?: import('@/lib/material-pricing').MaterialPricingColumn[];
     networkProfitBreakdown?: import('@/lib/network-profit-breakdown').NetworkProfitBreakdown | null;
     dealerCompanyMaterialProfit?: import('@/lib/network-profit-breakdown').DealerCompanyMaterialProfit;
     dealerNetwork?: import('@/lib/types').EstimateDealerNetwork | null;

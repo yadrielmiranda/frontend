@@ -2,6 +2,7 @@
 import type { CompanyLocale } from "@/components/company/company-content";
 import { financialChargeDescription, summaryText } from "@/lib/estimate-financial-language";
 import { PaymentScheduleView } from "@/components/payments/payment-schedule";
+import { MaterialPricingTable, materialProjectCostLabel } from "@/components/estimates/material-pricing-table";
 import { ManualDiscountSummary } from "../../manual-discount-summary";
 import type { ReactNode } from "react";
 import { DealerProfitSummary } from "../../dealer-profit-summary";
@@ -655,6 +656,7 @@ export function ReportFinancialSummary({
   locale = "en",
   isAdmin = false,
   isDealer = false,
+  showYourCost,
   estimate,
   reportKind,
   installationSummary = estimate.installationSummary ?? null,
@@ -665,6 +667,7 @@ export function ReportFinancialSummary({
   reportKind: EstimateReportKind;
   isAdmin?: boolean;
   isDealer?: boolean;
+  showYourCost?: boolean;
   installationSummary?: EstimateInstallationReportSummary | null;
   showPaymentSchedule?: boolean;
 }) {
@@ -714,6 +717,9 @@ export function ReportFinancialSummary({
   const selectedMaterial = customerFacing ? customerMaterial : internalMaterial;
   const comparisonView =
     reportKind === "dealer" || (reportKind === "admin" && ownerIsDealer);
+  const materialPricing = privateDealerView || (reportKind === "admin" && isAdmin && ownerIsDealer)
+    ? estimate.materialPricing : undefined;
+  const ownerPricing = materialPricing?.find(column => column.level === (estimate.dealerNetwork?.level ?? "DEALER"));
   const externalDealerCharges = ownerIsDealer
     ? (estimate.customerChargesSummary ?? null)
     : null;
@@ -738,6 +744,8 @@ export function ReportFinancialSummary({
   const internalProjectTotal = roundMoney(
     internalMaterial.total + internalCharges,
   );
+  const ownerProjectTotal = ownerPricing?.total == null ? null
+    : roundMoney(numberValue(ownerPricing.total) + internalCharges);
   const customerProjectTotal = roundMoney(
     customerMaterial.total + customerServiceCharges,
   );
@@ -795,8 +803,10 @@ export function ReportFinancialSummary({
         )
       ) : (
         <div className="grid min-w-0 items-start gap-4 xl:grid-cols-2 print:grid-cols-2">
-          <div className="min-w-0 break-inside-avoid">
-            {comparisonView ? (
+          <div className={`min-w-0 break-inside-avoid ${(materialPricing?.length ?? 0) > 2 ? "xl:col-span-2 print:col-span-2" : ""}`}>
+            {materialPricing?.length ? (
+              <MaterialPricingTable locale={locale} columns={materialPricing} showYourCost={showYourCost} />
+            ) : comparisonView ? (
               <ComparativeMaterialSummary
                 locale={locale}
                 internal={internalMaterial}
@@ -839,11 +849,12 @@ export function ReportFinancialSummary({
               value={formatMoney(customerProjectTotal)}
               strong
             />
-            <MoneyRow
-              label={t("Your Project Cost")}
-              value={formatMoney(internalProjectTotal)}
-              strong
-            />
+            {ownerPricing ? (
+              <MoneyRow label={materialProjectCostLabel(locale, ownerPricing)}
+                value={ownerProjectTotal == null ? t("Pending") : formatMoney(ownerProjectTotal)} strong />
+            ) : (
+              <MoneyRow label={t("Your Project Cost")} value={formatMoney(internalProjectTotal)} strong />
+            )}
           </>
         ) : (
           <MoneyRow

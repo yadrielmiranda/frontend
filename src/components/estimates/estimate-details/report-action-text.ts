@@ -1,6 +1,9 @@
 import type { CompanyLocale } from "@/components/company/company-content";
 
 const spanish = {
+  "Loading the owner's report…": "Cargando el informe del propietario…",
+  "Could not load the owner's report.": "No se pudo cargar el informe del propietario.",
+  "Try again": "Volver a intentar",
   "Admin Report": "Informe del administrador",
   "Dealer Report": "Informe del distribuidor",
   "Customer Report": "Informe del cliente",

@@ -216,6 +216,7 @@ export function EstimateForm({
     dealerEarnings: estimate?.dealerEarnings ?? null,
     subdealerEarnings: estimate?.subdealerEarnings,
     networkProfitBreakdown: estimate?.networkProfitBreakdown,
+    materialPricing: estimate?.materialPricing,
     dealerCompanyMaterialProfit: estimate?.dealerCompanyMaterialProfit,
     dealerNetwork: estimate?.dealerNetwork,
     paymentSchedule: initialInstallation?.paymentSchedule ?? estimate?.paymentSchedule ?? null,
@@ -598,6 +599,7 @@ export function EstimateForm({
       dealerEarnings: updated.dealerEarnings ?? null,
       subdealerEarnings: updated.subdealerEarnings,
       networkProfitBreakdown: updated.networkProfitBreakdown,
+      materialPricing: updated.materialPricing,
       dealerCompanyMaterialProfit: updated.dealerCompanyMaterialProfit,
       dealerNetwork: updated.dealerNetwork,
       paymentSchedule: updated.paymentSchedule ?? null,
@@ -987,6 +989,7 @@ export function EstimateForm({
       dealerEarnings: updated.dealerEarnings ?? null,
       subdealerEarnings: updated.subdealerEarnings,
       networkProfitBreakdown: updated.networkProfitBreakdown,
+      materialPricing: updated.materialPricing,
       dealerCompanyMaterialProfit: updated.dealerCompanyMaterialProfit,
       dealerNetwork: updated.dealerNetwork,
       paymentSchedule: updated.paymentSchedule ?? null,
@@ -1789,6 +1792,8 @@ export function EstimateForm({
           isAdmin={isAdminRole(role)}
           isDealer={isDealerRole(role)}
           networkProfitBreakdown={discountData.networkProfitBreakdown}
+          materialPricing={discountData.materialPricing}
+          materialPricingPending={headerSaveState !== "idle" && headerSaveState !== "saved"}
           dealerCompanyMaterialProfit={discountData.dealerCompanyMaterialProfit}
           manualDiscount={discountData.summary}
           discountEditor={role === "admin" && estimate ? <ManualDiscountEditor

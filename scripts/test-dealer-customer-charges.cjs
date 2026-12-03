@@ -21,6 +21,9 @@ const baseMocks = {
   '@/lib/estimate-customer-promotions': { customerCanSeePromotions: () => true },
   '@/components/promotions/promotion-price': { OriginalPrice: 'OriginalPrice' },
   '@/components/payments/payment-schedule': { PaymentScheduleView: 'PaymentScheduleView' },
+  '@/components/estimates/material-pricing-table': {
+    MaterialPricingTable: 'MaterialPricingTable', materialProjectCostLabel: () => 'Your Project Cost',
+  },
   './manual-discount-summary': { ManualDiscountSummary: 'ManualDiscountSummary' },
   '../../manual-discount-summary': { ManualDiscountSummary: 'ManualDiscountSummary' },
   './dealer-profit-summary': { DealerProfitSummary: 'DealerProfitSummary' },

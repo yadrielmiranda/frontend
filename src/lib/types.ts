@@ -445,6 +445,7 @@ export interface EstimatePayment {
 }
 
 export interface Estimate {
+  materialPricing?: import("./material-pricing").MaterialPricingColumn[];
   dealerCompanyMaterialProfit?: import("./network-profit-breakdown").DealerCompanyMaterialProfit;
   earningsReview?: import("./dealer-earnings").EarningsReview;
   networkProfitBreakdown?: import("./network-profit-breakdown").NetworkProfitBreakdown | null;

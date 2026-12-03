@@ -23,6 +23,8 @@ import { canSetCustomerOnEstimate } from "@/lib/rbac";
 import { DealerProfitSummary } from "./dealer-profit-summary";
 import { DealerEarningsSummaryCard } from "./dealer-earnings-summary";
 import { DealerCompanyMaterialSummary, NetworkProfitBreakdownCard } from "./network-profit-breakdown-card";
+import { MaterialPricingTable, materialProjectCostLabel } from "@/components/estimates/material-pricing-table";
+import type { MaterialPricingColumn } from "@/lib/material-pricing";
 import type { DealerCompanyMaterialProfit, NetworkProfitBreakdown } from "@/lib/network-profit-breakdown";
 import type { DealerEarningsSummary } from "@/lib/dealer-earnings";
 import { internalDealerServiceEarnings } from "@/lib/dealer-service-earnings";
@@ -79,6 +81,25 @@ function pendingRevisionTotals(
   return revision && pendingRevisionStatuses.has(revision.status)
     ? revision.revisedTotals
     : null;
+}
+
+function proposedMaterialPricing(columns: MaterialPricingColumn[], ownerLevel: MaterialPricingColumn["level"], revised: EstimateRevisionTotals) {
+  return columns.map(({ level, name, isYourCost }): MaterialPricingColumn => {
+    const identity = { level, name, isYourCost };
+    if (level !== "CUSTOMER" && level !== ownerLevel) {
+      return { ...identity, subtotal: null, taxRate: null, taxAmount: null, total: null };
+    }
+    const customer = level === "CUSTOMER";
+    return {
+      ...identity,
+      subtotal: String(customer ? revised.customerPriceT : revised.priceT),
+      taxRate: String(customer ? revised.customerTaxRate : revised.taxRate),
+      taxAmount: String(customer ? revised.customerTaxAmount : revised.taxAmount),
+      total: String(customer ? revised.customerTotalPayable : revised.totalPayable),
+      beforePromotion: customer ? revised.originalCustomerPriceT : revised.originalPriceT,
+      promotionDiscount: customer ? revised.customerDiscountAmount : revised.discountAmount,
+    };
+  });
 }
 
 function SummaryRow({
@@ -201,6 +222,8 @@ export function EstimateFinancialSummary({
   isAdmin = false,
   isDealer = false,
   networkProfitBreakdown,
+  materialPricing,
+  materialPricingPending = false,
   dealerCompanyMaterialProfit,
   ownerRole,
   dealerMode,
@@ -222,6 +245,8 @@ export function EstimateFinancialSummary({
   isAdmin?: boolean;
   isDealer?: boolean;
   networkProfitBreakdown?: NetworkProfitBreakdown | null;
+  materialPricing?: MaterialPricingColumn[];
+  materialPricingPending?: boolean;
   dealerCompanyMaterialProfit?: DealerCompanyMaterialProfit;
   manualDiscount?: EstimateDiscountSummary | null;
   discountEditor?: ReactNode;
@@ -279,6 +304,12 @@ export function EstimateFinancialSummary({
     activeJob?.quotes.find((candidate) => candidate.status !== "REJECTED") ??
     null;
   const revisionTotals = pendingRevisionTotals(activeJob, quote);
+  const ownerLevel = dealerNetwork?.level ?? "DEALER";
+  const privateColumns = isAdmin || (isDealer && canShowPersonalProfit) ? materialPricing : undefined;
+  const displayColumns = revisionTotals && privateColumns ? proposedMaterialPricing(privateColumns, ownerLevel, revisionTotals) : privateColumns;
+  const ownerColumn = displayColumns?.find(column => column.level === ownerLevel);
+  const customerColumn = displayColumns?.find(column => column.level === "CUSTOMER");
+  const pricingPending = Boolean(displayColumns?.length) && (materialPricingPending || earningsPending);
   const serviceEarnings = internalDealerServiceEarnings({
     dealerMode, network: dealerNetwork, summary: customerChargesSummary,
     pending: serviceEarningsPending || Boolean(revisionTotals),
@@ -386,10 +417,10 @@ export function EstimateFinancialSummary({
           ? numberValue(customerChargesSummary.customerTotal) - numberValue(customerChargesSummary.systemTotal)
           : 0));
   const internalProjectTotal = roundMoney(
-    internalMaterial.total + internalServiceTotal,
+    (ownerColumn?.total != null ? Number(ownerColumn.total) : internalMaterial.total) + internalServiceTotal,
   );
   const customerProjectTotal = roundMoney(
-    customerMaterial.total + customerChargesTotal,
+    (customerColumn?.total != null ? Number(customerColumn.total) : customerMaterial.total) + customerChargesTotal,
   );
   const dealerProfit = roundMoney(
     customerMaterial.subtotal - internalMaterial.subtotal + (manualDiscount?.payer === "ACCOUNT_OWNER" ? numberValue(manualDiscount.material.netDiscount) : -numberValue(manualDiscount?.material.netDiscount)), 
@@ -437,7 +468,9 @@ export function EstimateFinancialSummary({
         <div
           className="grid min-w-0 grid-cols-1 items-start gap-5 xl:grid-cols-2"
         >
-          {isDealerEstimate ? (
+          {isDealerEstimate && displayColumns?.length ? (
+            <MaterialPricingTable locale={locale} columns={displayColumns} pending={pricingPending} showYourCost={isDealer} />
+          ) : isDealerEstimate ? (
             <div className="min-w-0 overflow-x-auto rounded-lg border">
               <div className="grid min-w-[520px] grid-cols-[minmax(0,1fr)_minmax(120px,0.45fr)_minmax(120px,0.45fr)] gap-3 bg-slate-50 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-600">
                 <span>{t("Material pricing")}</span>
@@ -707,12 +740,12 @@ export function EstimateFinancialSummary({
             <>
               <SummaryRow
                 label={t("Customer Project Total")}
-                value={formatMoney(customerProjectTotal)}
+                value={pricingPending ? t("Pending") : customerColumn?.total === null ? t("Not recorded") : formatMoney(customerProjectTotal)}
                 strong
               />
               <SummaryRow
-                label={t("Your Project Cost")}
-                value={formatMoney(internalProjectTotal)}
+                label={ownerColumn ? materialProjectCostLabel(locale, ownerColumn) : t("Your Project Cost")}
+                value={pricingPending ? t("Pending") : ownerColumn?.total === null ? t("Not recorded") : formatMoney(internalProjectTotal)}
                 strong
               />
             </>

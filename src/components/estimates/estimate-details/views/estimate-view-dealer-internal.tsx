@@ -10,10 +10,12 @@ type Piece = EstimateWithRelations["pieces"][number];
 export function EstimateViewDealerInternal({
   estimate,
   isDealer,
+  showYourCost,
   locale = "en",
 }: {
   estimate: EstimateWithRelations;
   isDealer: boolean;
+  showYourCost?: boolean;
   locale?: CompanyLocale;
 }) {
   return (
@@ -31,7 +33,7 @@ export function EstimateViewDealerInternal({
         getSubtotal={(p: Piece) => Number(p.subtotal) || 0}
       />
 
-      <ReportFinancialSummary estimate={estimate} locale={locale} reportKind="dealer" isDealer={isDealer} />
+      <ReportFinancialSummary estimate={estimate} locale={locale} reportKind="dealer" isDealer={isDealer} showYourCost={showYourCost} />
     </>
   );
 }

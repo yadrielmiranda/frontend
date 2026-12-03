@@ -21,6 +21,7 @@ import { BackLink } from "@/components/navigation/back-link";
 import { EstimateReportShell } from "./parts/estimate-report-shell";
 import { EstimateViewClient } from "./views/estimate-view-client";
 import { EstimateViewDealerInternal } from "./views/estimate-view-dealer-internal";
+import { OwnerDealerReport } from "./views/owner-dealer-report";
 import { EstimateViewAdmin } from "./views/estimate-view-admin";
 import { EstimateViewDealerPublic } from "./views/estimate-view-dealer-public";
 import { isAdminRole, isDealerRole, isOperatorRole } from "@/lib/rbac";
@@ -439,7 +440,7 @@ export function EstimateDetails({
     }
 
     if (reportMode === "dealer") {
-      return <EstimateViewDealerInternal estimate={estimate} locale={locale} isDealer={currentUserIsDealer} />;
+      return <EstimateViewDealerInternal estimate={estimate} locale={locale} isDealer={currentUserIsDealer} showYourCost={currentUserIsDealer} />;
     }
 
     return <EstimateViewAdmin locale={locale} estimate={estimate} isAdmin={isAdminRole(userRole)} />;
@@ -670,16 +671,20 @@ export function EstimateDetails({
           </div>
         )}
 
-        <EstimateReportShell
-          estimate={estimate}
-          locale={locale}
-          showExternalDealerPresentation
-          reportLabel={t(REPORT_LABELS[reportMode])}
-          internal={reportMode !== "customer"}
-        >
-          {viewContent}
-          {ownerIsDealer && reportMode === "customer" && <DealerAgreementPanel locale={locale} estimateId={estimate.id} pricingMode={customerPricingMode} refreshKey={agreementRefresh} onStatusChange={setAgreementStatus} canShare={canShareCustomerReport} />}
-        </EstimateReportShell>
+        {reportMode === "dealer" && isAdminRole(userRole) ? (
+          <OwnerDealerReport key={estimate.id} estimateId={estimate.id} locale={locale} />
+        ) : (
+          <EstimateReportShell
+            estimate={estimate}
+            locale={locale}
+            showExternalDealerPresentation
+            reportLabel={t(REPORT_LABELS[reportMode])}
+            internal={reportMode !== "customer"}
+          >
+            {viewContent}
+            {ownerIsDealer && reportMode === "customer" && <DealerAgreementPanel locale={locale} estimateId={estimate.id} pricingMode={customerPricingMode} refreshKey={agreementRefresh} onStatusChange={setAgreementStatus} canShare={canShareCustomerReport} />}
+          </EstimateReportShell>
+        )}
       </div>
     </div>
   );

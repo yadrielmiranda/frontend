@@ -89,6 +89,7 @@ function fixture(overrides = {}, locale = "en") {
     "../estimate-product-approvals": { EstimateProductApprovals: "EstimateProductApprovals" },
     "@/components/navigation/back-link": { BackLink: "BackLink" },
     "./parts/estimate-report-shell": { EstimateReportShell: "EstimateReportShell" },
+    "./views/owner-dealer-report": { OwnerDealerReport: "OwnerDealerReport" },
     "./estimate-email-recipients": load("components/estimates/estimate-details/estimate-email-recipients.ts", {}),
     "./estimate-send-result": load("components/estimates/estimate-details/estimate-send-result.ts", {}),
     "@/lib/validators-phone": load("lib/validators-phone.ts", { "libphonenumber-js/max": require("libphonenumber-js/max") }),
@@ -139,6 +140,73 @@ function fixture(overrides = {}, locale = "en") {
 }
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
+test("the admin Dealer Report previews the owner, while the Admin Report retains the full estimate", () => {
+  const f = fixture({ userRole: "admin", currentUserId: 99, initialPublicView: false });
+  const view = type => f.render().find(node => node.type === type);
+  assert.equal(view("EstimateViewAdmin").props.estimate, f.props.estimate);
+  f.button("Dealer Report").props.onClick();
+  assert.equal(view("OwnerDealerReport").props.estimateId, f.props.estimate.id);
+  assert.equal(view("EstimateReportShell"), undefined);
+  assert.equal(view("EstimateViewDealerInternal"), undefined);
+  f.button("Admin Report").props.onClick();
+  assert.equal(view("OwnerDealerReport"), undefined);
+  assert.equal(view("EstimateViewAdmin").props.estimate, f.props.estimate);
+
+  const owner = fixture({ initialPublicView: false });
+  const ownReport = owner.render().find(node => node.type === "EstimateViewDealerInternal");
+  assert.equal(ownReport.props.estimate, owner.props.estimate);
+  assert.equal(ownReport.props.isDealer, true);
+  assert.equal(ownReport.props.showYourCost, true);
+
+  const ancestor = fixture({ currentUserId: 8, initialPublicView: false });
+  ancestor.props.estimate.dealerNetwork.canAssist = true;
+  const ancestorReport = ancestor.render().find(node => node.type === "EstimateViewDealerInternal");
+  assert.equal(ancestorReport.props.showYourCost, true);
+
+  const operator = fixture({ userRole: "operator", currentUserId: 98, initialPublicView: false });
+  operator.button("Dealer Report").props.onClick();
+  const operatorNodes = operator.render();
+  assert.ok(!operatorNodes.some(node => node.type === "OwnerDealerReport"));
+  const operatorReport = operatorNodes.find(node => node.type === "EstimateViewDealerInternal");
+  assert.equal(operatorReport.props.estimate, operator.props.estimate);
+  assert.equal(operatorReport.props.isDealer, false);
+  assert.ok(!operatorReport.props.showYourCost);
+});
+test("the owner preview renders only the fetched owner report, including its header, and can retry a failed read", async () => {
+  const react = hooks();
+  const owner = { id: 12, user: { username: "Raul Sample" } };
+  const reads = [];
+  const { OwnerDealerReport } = load("components/estimates/estimate-details/views/owner-dealer-report.tsx", {
+    ...ui, react: react.react,
+    "@/app/api/estimates.api": { getEstimateOwnerReport: async id => {
+      reads.push(id);
+      if (reads.length === 1) throw new Error("Unavailable");
+      return owner;
+    } },
+    "../parts/estimate-report-shell": { EstimateReportShell: "EstimateReportShell" },
+    "../report-action-text": load("components/estimates/estimate-details/report-action-text.ts", {}),
+    "./estimate-view-dealer-internal": { EstimateViewDealerInternal: "EstimateViewDealerInternal" },
+  });
+  const render = () => react.render(() => OwnerDealerReport({ estimateId: owner.id, locale: "en" }));
+  assert.equal(render().props.role, "status");
+  await flush();
+  const error = render();
+  assert.equal(error.props.role, "alert");
+  assert.ok(!nodes(error).some(node => node.type === "EstimateViewDealerInternal"));
+  nodes(error).find(node => node.type === "Button").props.onClick();
+  assert.equal(render().props.role, "status");
+  await flush();
+  const shell = render();
+  assert.equal(shell.type, "EstimateReportShell");
+  assert.equal(shell.props.estimate, owner);
+  assert.match(shell.props.reportLabel, /Raul Sample/);
+  const dealer = nodes(shell).find(node => node.type === "EstimateViewDealerInternal");
+  assert.equal(dealer.props.estimate, owner);
+  assert.equal(dealer.props.isDealer, true);
+  assert.ok(!dealer.props.showYourCost);
+  assert.deepEqual(reads, [owner.id, owner.id]);
+  react.unmount();
+});
 test("Spanish payment controls share the English public payment message and the original URL", async () => {
   const react = hooks();
   let shared;
