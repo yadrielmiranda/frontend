@@ -18,6 +18,7 @@ import {
 import { CatalogFrameFilter } from "../catalog-frame-filter";
 import { CatalogGlassPanes, GlassAppearanceLayer } from "../glass-appearance";
 import { useDrawingScale } from "../use-drawing-scale";
+import { HorizontalRollingScreenLayer as WindowScreenLayer } from "../horizontal-rolling/screen-layer";
 import { SingleHungVectorFrame, singleHungVectorGeometry } from "./single-hung-vector-frame";
 import {
   MuntinLayer,
@@ -749,54 +750,6 @@ function MovementIndicators({ geometry, color, idPrefix }: { geometry: LayoutGeo
   );
 }
 
-function ScreenLayer({ geometry, frameColor, idPrefix, detailScale = 1 }: {
-  geometry: LayoutGeometry; frameColor: string; idPrefix: string; detailScale?: number;
-}) {
-  const shadow = mixHex(frameColor, "#000000", 0.28);
-  const edge = mixHex(frameColor, "#000000", 0.38);
-  const outerRight = geometry.screenOuter.x + geometry.screenOuter.width;
-  const outerBottom = geometry.screenOuter.y + geometry.screenOuter.height;
-  const meshRight = geometry.screenMesh.x + geometry.screenMesh.width;
-  const meshBottom = geometry.screenMesh.y + geometry.screenMesh.height;
-  const ring = [
-    `M ${geometry.screenOuter.x} ${geometry.screenOuter.y}`,
-    `H ${outerRight}`,
-    `V ${outerBottom}`,
-    `H ${geometry.screenOuter.x}`,
-    "Z",
-    `M ${geometry.screenMesh.x} ${geometry.screenMesh.y}`,
-    `H ${meshRight}`,
-    `V ${meshBottom}`,
-    `H ${geometry.screenMesh.x}`,
-    "Z",
-  ].join(" ");
-  const pattern = `${idPrefix}-mesh`;
-  const clip = `${idPrefix}-screen-pocket`;
-  const latchY = outerBottom - 22 * detailScale;
-  return (
-    <g data-layer="SCREEN" data-screen="ON" data-screen-layer-order="ABOVE_INDICATORS" data-frame-color={frameColor} data-screen-frame-color={frameColor}>
-      <defs>
-        <pattern id={pattern} width={7} height={7} patternUnits="userSpaceOnUse" patternTransform={`scale(${detailScale})`}>
-          <path d="M 0 3.5 H 7 M 3.5 0 V 7" fill="none" stroke="#000000" strokeWidth={1} strokeOpacity={0.34} shapeRendering="crispEdges" />
-        </pattern>
-        <clipPath id={clip}><rect {...geometry.screenOuter} /></clipPath>
-      </defs>
-      <g clipPath={`url(#${clip})`} data-screen-style="C064_APPROVED_SOFT_BLACK_FINE_MESH_FULL_WIDTH_THIN_EQUAL_RAIL_VISIBLE_FRAME">
-        <rect {...geometry.screenMesh} fill={`url(#${pattern})`} data-screen-part="MESH" data-screen-thread-color="#000000" />
-        <path d={ring} fill={frameColor} fillRule="evenodd" clipRule="evenodd" data-screen-part="FRAME_FULL_WIDTH_THIN_EQUAL_RAILS" />
-        <rect x={geometry.screenOuter.x + detailScale} y={geometry.screenOuter.y + detailScale}
-          width={geometry.screenOuter.width - 2 * detailScale} height={geometry.screenOuter.height - 2 * detailScale}
-          fill="none" stroke={edge} strokeWidth={2 * detailScale} opacity={0.62} />
-        <rect {...geometry.screenMesh} fill="none" stroke={shadow} strokeWidth={2 * detailScale} opacity={0.72} />
-        <g fill={frameColor} stroke={edge} strokeWidth={1}>
-          <path transform={`translate(${geometry.screenOuter.x} ${latchY}) scale(${detailScale})`} d="M 18 0 h 24 v 10 h -7 v -4 h -17 z" />
-          <path transform={`translate(${outerRight} ${latchY}) scale(${detailScale})`} d="M -42 0 h 24 v 10 h -17 v 4 h -7 z" />
-        </g>
-      </g>
-    </g>
-  );
-}
-
 export function SingleHungWindowDiagram(props: SingleHungWindowDiagramProps) {
   const reactId = useId();
   if (typeof props.screenEnabled !== "boolean") throw new Error("screenEnabled must be boolean");
@@ -906,7 +859,7 @@ export function SingleHungWindowDiagram(props: SingleHungWindowDiagramProps) {
     .join("-");
   return (
     <svg
-      ref={vectorGeometry ? svgRef : undefined}
+      ref={usesVectorFrame || props.screenEnabled ? svgRef : undefined}
       xmlns="http://www.w3.org/2000/svg"
       width="100%"
       height="100%"
@@ -972,11 +925,17 @@ export function SingleHungWindowDiagram(props: SingleHungWindowDiagramProps) {
         idPrefix={`${idPrefix}-indicator`}
       />
       {props.screenEnabled ? (
-        <ScreenLayer
-          geometry={targetGeometry}
-          frameColor={frameColor}
-          idPrefix={`${idPrefix}-screen`}
-          detailScale={vectorGeometry?.screenDetailScale}
+        <WindowScreenLayer
+          panels={[{
+            outer: targetGeometry.screenOuter,
+            mesh: targetGeometry.screenMesh,
+            scaleX: vectorGeometry?.screenDetailScale ?? 1,
+            scaleY: vectorGeometry?.screenDetailScale ?? 1,
+            pullTabs: { side: "bottom", unitsPerInch: productScale },
+          }]}
+          frameColorHex={frameColor}
+          idNamespace={`${idPrefix}-screen`}
+          meshUnitsPerPixel={unitsPerPixel}
         />
       ) : null}
     </svg>

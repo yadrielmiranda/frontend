@@ -17,7 +17,7 @@ import {
   VERTICAL_DIMENSION_RESERVE_PX,
   VerticalDimensionText,
 } from "../dimension-text";
-import { CatalogFrameFilter } from "../catalog-frame-filter";
+import { useDrawingScale } from "../use-drawing-scale";
 import { CatalogGlassPanes, GlassAppearanceLayer } from "../glass-appearance";
 import {
   MuntinLayer,
@@ -28,14 +28,9 @@ import {
   DEFAULT_MOVEMENT_INDICATOR_COLOR,
   HorizontalRollerMovementIndicators,
   normalizeMovementIndicatorColor,
-  type HorizontalRollerMovementPanel,
-  type MovementIndicatorRect,
 } from "./movement-indicators";
-import {
-  HorizontalRollingScreenLayer,
-  type HorizontalRollingScreenPanelGeometry,
-  type HorizontalRollingScreenRect,
-} from "./screen-layer";
+import { HorizontalRollingScreenLayer } from "./screen-layer";
+import { HorizontalRollingVectorFrame, horizontalRollingGeometry } from "./horizontal-rolling-vector-frame";
 
 export type HorizontalRollingWindowConfiguration = "OX" | "XO" | "XOX";
 export type HorizontalRollingWindowTwoLiteSplit =
@@ -101,139 +96,11 @@ const FAMILY_PRODUCT_REGION = {
 } as const;
 const DIMENSIONS = dimensionMetrics(VIEWBOX.width);
 export const DEFAULT_FRAME_COLOR = "#FFFFFF";
-const DEFAULT_ASSET_BASE_PATH =
-  "/product-visuals/horizontal-rolling-window/c148";
-
-const ASSET_FILENAMES = {
-  XO_1_2_1_2:
-    "horizontal-rolling-window-xo-1-2-1-2-white-clear-clear-pvb-clear-screen-off-c148-sh-glass-visible-final.png",
-  XO_1_3_2_3:
-    "horizontal-rolling-window-xo-1-3-2-3-white-clear-clear-pvb-clear-screen-off-c148-sh-glass-visible-final.png",
-  XOX_1_3_1_3_1_3:
-    "horizontal-rolling-window-xox-1-3-1-3-1-3-white-clear-clear-pvb-clear-screen-off-c148-sh-glass-visible-final.png",
-  XOX_1_4_1_2_1_4:
-    "horizontal-rolling-window-xox-1-4-1-2-1-4-white-clear-clear-pvb-clear-screen-off-c148-sh-glass-visible-final.png",
-} as const;
-
-type AssetKey = keyof typeof ASSET_FILENAMES;
 type Panel = "O" | "X";
-
-type AssetPanel =
-  | {
-      kind: "O";
-      glass: MovementIndicatorRect;
-      dlo: HorizontalRollingScreenRect;
-    }
-  | {
-      kind: "X";
-      side: "left" | "right";
-      glass: MovementIndicatorRect;
-      dlo: HorizontalRollingScreenRect;
-    };
-
-interface AssetIndicatorProfile {
-  width: number;
-  height: number;
-  centerY: number;
-  panels: readonly AssetPanel[];
-}
-
-/*
- * Geometry is measured from the immutable structural provenance and carried
- * into C148. Runtime maps it into the current product rectangle, so dimensions remain fully dynamic.
- * OX uses the same canonical XO geometry inside the existing mirror group.
- */
-const ASSET_INDICATOR_PROFILES: Record<AssetKey, AssetIndicatorProfile> = {
-  XO_1_2_1_2: {
-    width: 1400,
-    height: 1120,
-    centerY: 581.216,
-    panels: [
-      {
-        kind: "X",
-        side: "left",
-        glass: { x: 55, y: 14, width: 604, height: 1090.8 },
-        dlo: { x: 57, y: 108, width: 600, height: 904 },
-      },
-      {
-        kind: "O",
-        glass: { x: 741, y: 14, width: 604, height: 1090.8 },
-        dlo: { x: 741, y: 100, width: 604, height: 917 },
-      },
-    ],
-  },
-  XO_1_3_2_3: {
-    width: 1400,
-    height: 933,
-    centerY: 484.35,
-    panels: [
-      {
-        kind: "X",
-        side: "left",
-        glass: { x: 45.7663, y: 66, width: 387.1383, height: 792 },
-        dlo: { x: 46, y: 87, width: 387, height: 758 },
-      },
-      {
-        kind: "O",
-        glass: { x: 505.9307, y: 66, width: 849.3033, height: 792 },
-        dlo: { x: 506, y: 87, width: 849, height: 758 },
-      },
-    ],
-  },
-  XOX_1_3_1_3_1_3: {
-    width: 1400,
-    height: 933,
-    centerY: 484.35,
-    panels: [
-      {
-        kind: "X",
-        side: "left",
-        glass: { x: 45.7663, y: 66, width: 387.1383, height: 792 },
-        dlo: { x: 46, y: 87, width: 387, height: 758 },
-      },
-      {
-        kind: "O",
-        glass: { x: 505.9307, y: 66, width: 389.139, height: 792 },
-        dlo: { x: 506, y: 87, width: 389, height: 758 },
-      },
-      {
-        kind: "X",
-        side: "right",
-        glass: { x: 967.0954, y: 66, width: 388.1386, height: 792 },
-        dlo: { x: 967, y: 87, width: 388, height: 758 },
-      },
-    ],
-  },
-  XOX_1_4_1_2_1_4: {
-    width: 1400,
-    height: 933,
-    centerY: 484.35,
-    panels: [
-      {
-        kind: "X",
-        side: "left",
-        glass: { x: 45.7663, y: 66, width: 271.0968, height: 792 },
-        dlo: { x: 46, y: 87, width: 271, height: 758 },
-      },
-      {
-        kind: "O",
-        glass: { x: 389.8892, y: 66, width: 621.2219, height: 792 },
-        dlo: { x: 390, y: 87, width: 621, height: 758 },
-      },
-      {
-        kind: "X",
-        side: "right",
-        glass: { x: 1084.1372, y: 66, width: 271.0968, height: 792 },
-        dlo: { x: 1084, y: 87, width: 271, height: 758 },
-      },
-    ],
-  },
-};
 
 interface LayoutSpec {
   configuration: HorizontalRollingWindowConfiguration;
   split: HorizontalRollingWindowSplit;
-  assetKey: AssetKey;
   mirrorProduct: boolean;
   ratios: readonly number[];
   panels: readonly Panel[];
@@ -247,7 +114,6 @@ function resolveLayout(configuration: unknown, split: unknown): LayoutSpec {
       return {
         configuration,
         split: resolvedSplit,
-        assetKey: "XO_1_2_1_2",
         mirrorProduct: true,
         ratios: [1 / 2, 1 / 2],
         panels: ["O", "X"],
@@ -258,7 +124,6 @@ function resolveLayout(configuration: unknown, split: unknown): LayoutSpec {
       return {
         configuration,
         split: resolvedSplit,
-        assetKey: "XO_1_3_2_3",
         mirrorProduct: true,
         ratios: [2 / 3, 1 / 3],
         panels: ["O", "X"],
@@ -276,7 +141,6 @@ function resolveLayout(configuration: unknown, split: unknown): LayoutSpec {
       return {
         configuration,
         split: resolvedSplit,
-        assetKey: "XO_1_2_1_2",
         mirrorProduct: false,
         ratios: [1 / 2, 1 / 2],
         panels: ["X", "O"],
@@ -287,7 +151,6 @@ function resolveLayout(configuration: unknown, split: unknown): LayoutSpec {
       return {
         configuration,
         split: resolvedSplit,
-        assetKey: "XO_1_3_2_3",
         mirrorProduct: false,
         ratios: [1 / 3, 2 / 3],
         panels: ["X", "O"],
@@ -304,7 +167,6 @@ function resolveLayout(configuration: unknown, split: unknown): LayoutSpec {
       return {
         configuration,
         split,
-        assetKey: "XOX_1_3_1_3_1_3",
         mirrorProduct: false,
         ratios: [1 / 3, 1 / 3, 1 / 3],
         panels: ["X", "O", "X"],
@@ -315,7 +177,6 @@ function resolveLayout(configuration: unknown, split: unknown): LayoutSpec {
       return {
         configuration,
         split,
-        assetKey: "XOX_1_4_1_2_1_4",
         mirrorProduct: false,
         ratios: [1 / 4, 1 / 2, 1 / 4],
         panels: ["X", "O", "X"],
@@ -397,10 +258,6 @@ function formatDimension(value: number): string {
   return whole > 0 ? `${whole} ${fraction}` : fraction;
 }
 
-function joinAssetPath(basePath: string, filename: string): string {
-  return `${basePath.replace(/\/+$/, "")}/${filename}`;
-}
-
 function safeId(value: string): string {
   const normalized = value.replace(/[^A-Za-z0-9_-]/g, "");
   return normalized || "hrw-c148";
@@ -422,7 +279,6 @@ export function HorizontalRollingWindowDiagram(
     hasPrivacy = false,
     muntin,
     showDimensions = true,
-    assetBasePath = DEFAULT_ASSET_BASE_PATH,
     idNamespace,
     className,
   } = props;
@@ -457,74 +313,27 @@ export function HorizontalRollingWindowDiagram(
   const titleId = `${namespace}-title`;
   const arrowStartId = `${namespace}-arrow-start`;
   const arrowEndId = `${namespace}-arrow-end`;
-  const assetHref = joinAssetPath(
-    assetBasePath,
-    ASSET_FILENAMES[layout.assetKey],
-  );
-  const indicatorProfile = ASSET_INDICATOR_PROFILES[layout.assetKey];
-  const mapRect = (rect: MovementIndicatorRect): MovementIndicatorRect => ({
-    x: productX + (rect.x / indicatorProfile.width) * productWidth,
-    y: productY + (rect.y / indicatorProfile.height) * productHeight,
-    width: (rect.width / indicatorProfile.width) * productWidth,
-    height: (rect.height / indicatorProfile.height) * productHeight,
+  const frame = { x: productX, y: productY, width: productWidth, height: productHeight };
+  const canonicalRatios = layout.mirrorProduct ? [...layout.ratios].reverse() : layout.ratios;
+  const geometry = horizontalRollingGeometry(frame, scale, canonicalRatios);
+  const { panels, screenScale } = geometry;
+  const glassAppearanceRects = panels.map(panel => panel.glass);
+  // Muntin selections are numbered from the exterior left, also on mirrored OX.
+  const muntinGlassPanels: MuntinGlassPanel[] = panels.map((panel, index) => {
+    const visualIndex = layout.mirrorProduct ? panels.length - 1 - index : index;
+    return {
+      panelIndex: visualIndex + 1,
+      panelCode: panel.kind,
+      panelLabel: visualIndex === 0 ? "Left" : visualIndex === panels.length - 1 ? "Right" : "Center",
+      rect: panel.glass,
+    };
   });
-  const canonicalMovementPanels: HorizontalRollerMovementPanel[] =
-    indicatorProfile.panels.map((panel) =>
-      panel.kind === "O"
-        ? { kind: "O", glass: mapRect(panel.glass) }
-        : {
-            kind: "X",
-            side: panel.side,
-            glass: mapRect(panel.glass),
-          },
-    );
-  const glassAppearanceRects = indicatorProfile.panels.map((panel) =>
-    mapRect(panel.dlo),
-  );
-  // Indices describe the exterior view. OX keeps source coordinates and uses
-  // the existing product mirror exactly once, including its muntin layer.
-  const muntinGlassPanels: MuntinGlassPanel[] = indicatorProfile.panels.map(
-    (panel, sourceIndex) => {
-      const visualIndex = layout.mirrorProduct
-        ? indicatorProfile.panels.length - 1 - sourceIndex
-        : sourceIndex;
-      return {
-        panelIndex: visualIndex + 1,
-        panelCode: panel.kind,
-        panelLabel:
-          visualIndex === 0
-            ? "Left"
-            : visualIndex === indicatorProfile.panels.length - 1
-              ? "Right"
-              : "Center",
-        rect: mapRect(panel.dlo),
-      };
-    },
-  );
-  const sourceScaleX = productWidth / indicatorProfile.width;
-  const sourceScaleY = productHeight / indicatorProfile.height;
-  const screenPanels: HorizontalRollingScreenPanelGeometry[] =
-    indicatorProfile.panels
-      .filter(
-        (panel): panel is Extract<AssetPanel, { kind: "X" }> =>
-          panel.kind === "X",
-      )
-      .map((panel) => {
-        const mesh = mapRect(panel.dlo);
-        const outer = mapRect({
-          x: panel.dlo.x - 26,
-          y: panel.dlo.y - 17,
-          width: panel.dlo.width + 52,
-          height: panel.dlo.height + 34,
-        });
-        return { outer, mesh, scaleX: sourceScaleX, scaleY: sourceScaleY };
-      });
-  const movementPanels = layout.mirrorProduct
-    ? [...canonicalMovementPanels].reverse()
-    : canonicalMovementPanels;
-  const movementCenterY =
-    productY +
-    (indicatorProfile.centerY / indicatorProfile.height) * productHeight;
+  const screenPanels = panels.flatMap(panel => panel.kind === "X" ? [{
+    outer: panel.bead, mesh: panel.glass, scaleX: screenScale, scaleY: screenScale,
+    pullTabs: { side: panel.side, unitsPerInch: scale },
+  }] : []);
+  const movementPanels = layout.mirrorProduct ? [...panels].reverse() : panels;
+  const movementCenterY = panels[0].glass.y + panels[0].glass.height / 2;
   const horizontalY =
     productY +
     productHeight +
@@ -556,24 +365,14 @@ export function HorizontalRollingWindowDiagram(
           left: viewportPadding,
         },
   );
+  const { svgRef, unitsPerPixel } = useDrawingScale(viewBox, Math.max(productWidth, productHeight));
   const mirrorTransform = `translate(${2 * productX + productWidth} 0) scale(-1 1)`;
   const productLayers = (
     <g
       data-part="c148-product-layers"
-      data-screen-composition-order="C148_BASE__CATALOG_GLASS_BASE__GLASS_APPEARANCE__MUNTIN__INDICATORS__PROCEDURAL_SCREEN"
+      data-screen-composition-order="VECTOR_FRAME__CATALOG_GLASS_BASE__GLASS_APPEARANCE__MUNTIN__INDICATORS__PROCEDURAL_SCREEN"
     >
-      <defs><CatalogFrameFilter id={`${namespace}-frame`} frameColorHex={normalizedFrameColor} /></defs>
-      <image
-        href={assetHref}
-        filter={`url(#${namespace}-frame)`}
-        x={productX}
-        y={productY}
-        width={productWidth}
-        height={productHeight}
-        preserveAspectRatio="none"
-        data-part="c148-screen-off-master-with-visible-glass"
-        data-standalone-public-glass="VISIBLE"
-      />
+      <HorizontalRollingVectorFrame geometry={geometry} frameColor={normalizedFrameColor} idPrefix={namespace} />
       <CatalogGlassPanes id={`${namespace}-glass`} rects={glassAppearanceRects} />
       <GlassAppearanceLayer
         rects={glassAppearanceRects}
@@ -600,6 +399,7 @@ export function HorizontalRollingWindowDiagram(
           panels={screenPanels}
           frameColorHex={normalizedFrameColor}
           idNamespace={`${namespace}-screen`}
+          meshUnitsPerPixel={unitsPerPixel}
         />
       ) : null}
     </g>
@@ -625,6 +425,7 @@ export function HorizontalRollingWindowDiagram(
 
   return (
     <svg
+      ref={screenEnabled ? svgRef : undefined}
       xmlns="http://www.w3.org/2000/svg"
       width="100%"
       height="100%"
