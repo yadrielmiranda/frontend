@@ -1,37 +1,47 @@
 import React from "react";
 import { shadeDoorColor } from "../door-finish";
-import { GlazingBead } from "../glazing-bead";
+import { GlazingBead, WINDOW_GLAZING_BEAD_WIDTH_IN } from "../glazing-bead";
 import { whiteWindowLines } from "../window-frame-lines";
 import type { GlassOverlayRect as Rect } from "../glass-appearance";
 
 export function singleHungVectorGeometry(
-  frame: Rect, unitsPerPixel: number, lowerLiteRatio: number, fixedLiteRatio = 0,
+  frame: Rect, unitsPerPixel: number, unitsPerInch: number, lowerLiteRatio: number, fixedLiteRatio = 0,
 ) {
   const hasFixedBelow = fixedLiteRatio > 0;
   // Reserve daylight in thumbnails smaller than the representative profiles.
   const px = Math.min(unitsPerPixel, frame.width / 34, frame.height / (hasFixedBelow ? 98 : 69));
-  const jamb = 15 * px;
-  const head = 16 * px;
-  const sill = 25 * px;
-  // Glass-to-glass spacing includes both beads and the 9.5 px exposed rail face.
-  const meeting = 20 * px;
+  const sideFlange = 9 * px;
+  const track = 3.8 * px;
+  const headFace = 10 * px;
+  const sillFace = 19 * px;
+  const meetingFace = 10.5 * px; // 9.5 px rail and 1 px clearance above the sash.
+  const bottomFace = hasFixedBelow ? headFace : sillFace;
+  const availableHeight = frame.height - headFace - meetingFace - bottomFace - (hasFixedBelow ? sillFace : 0);
+  const sashWidth = frame.width - 2 * (sideFlange + track);
+  const liteCount = hasFixedBelow ? 3 : 2;
+  const bead = Math.min(
+    WINDOW_GLAZING_BEAD_WIDTH_IN * unitsPerInch,
+    sashWidth / 4,
+    availableHeight / (4 * liteCount),
+  );
+  const head = headFace + bead;
+  const meeting = meetingFace + 2 * bead;
   // Apply the sash proportion to the daylight openings after reserving the profiles.
   // With a fixed lite below, the sash sill sits above its glazing bead.
-  const fixedBeadDepth = 6 * px;
-  const lowerSeparation = hasFixedBelow ? sill + fixedBeadDepth : 0;
-  const bottomInset = hasFixedBelow ? head : sill;
-  const clearHeight = frame.height - head - bottomInset - meeting - lowerSeparation;
+  const lowerSeparation = hasFixedBelow ? sillFace + 2 * bead : 0;
+  const clearHeight = availableHeight - 2 * liteCount * bead;
   const lowerGlassHeight = clearHeight * lowerLiteRatio;
   const fixedGlassHeight = clearHeight * fixedLiteRatio;
   const upperGlass = {
-    x: frame.x + jamb,
+    x: frame.x + sideFlange + bead,
     y: frame.y + head,
-    width: frame.width - 2 * jamb,
+    width: frame.width - 2 * (sideFlange + bead),
     height: clearHeight - lowerGlassHeight - fixedGlassHeight,
   };
   const lowerGlass = {
-    ...upperGlass,
+    x: upperGlass.x + track,
     y: upperGlass.y + upperGlass.height + meeting,
+    width: sashWidth - 2 * bead,
     height: lowerGlassHeight,
   };
   const fixedGlass = hasFixedBelow ? {
@@ -39,16 +49,18 @@ export function singleHungVectorGeometry(
     y: lowerGlass.y + lowerGlass.height + lowerSeparation,
     height: fixedGlassHeight,
   } : null;
-  const moduleBottom = fixedGlass ? fixedGlass.y - fixedBeadDepth : frame.y + frame.height;
+  const moduleBottom = fixedGlass ? fixedGlass.y - bead : frame.y + frame.height;
   const screenSupportY = moduleBottom - 9 * px;
+  const screenSide = Math.min(5 * px, bead);
+  const screenRail = Math.min(3.5 * px, bead);
   const screenOuter = {
-    x: lowerGlass.x - 5 * px, y: lowerGlass.y - 3.5 * px,
-    width: lowerGlass.width + 10 * px, height: screenSupportY - lowerGlass.y + 3.5 * px,
+    x: lowerGlass.x - screenSide, y: lowerGlass.y - screenRail,
+    width: lowerGlass.width + 2 * screenSide, height: screenSupportY - lowerGlass.y + screenRail,
   };
-  const screenMesh = { ...lowerGlass, height: screenSupportY - lowerGlass.y - 3.5 * px };
-  // The screen rail outlines use 73 template units per jamb.
-  const screenDetailScale = jamb / 73;
-  return { frame, px, upperGlass, lowerGlass, fixedGlass, screenOuter, screenMesh, screenSupportY, screenDetailScale };
+  const screenMesh = { ...lowerGlass, height: screenSupportY - lowerGlass.y - screenRail };
+  // The screen rail artwork was drawn at 73 template units per 15 drawing pixels.
+  const screenDetailScale = 15 * px / 73;
+  return { frame, px, bead, track, upperGlass, lowerGlass, fixedGlass, screenOuter, screenMesh, screenSupportY, screenDetailScale };
 }
 
 export function SingleHungVectorFrame({ geometry, frameColor, idPrefix }: {
@@ -56,20 +68,18 @@ export function SingleHungVectorFrame({ geometry, frameColor, idPrefix }: {
   frameColor: string;
   idPrefix: string;
 }) {
-  const { frame, px, upperGlass, lowerGlass, fixedGlass } = geometry;
-  const side = 6 * px;
-  const railEdge = 3.5 * px;
-  const beadX = upperGlass.x - side;
-  const beadWidth = upperGlass.width + 2 * side;
+  const { frame, px, bead, track, upperGlass, lowerGlass, fixedGlass } = geometry;
+  const beadPx = bead / (6 * WINDOW_GLAZING_BEAD_WIDTH_IN);
+  const beadX = upperGlass.x - bead;
+  const beadWidth = upperGlass.width + 2 * bead;
   const upperBead = {
-    x: beadX, y: upperGlass.y - side,
-    width: beadWidth, height: upperGlass.height + 2 * side,
+    x: beadX, y: upperGlass.y - bead,
+    width: beadWidth, height: upperGlass.height + 2 * bead,
   };
   // The lower sash runs behind the meeting rail, between the jamb tracks.
-  const track = 3.8 * px;
   const lowerBead = {
-    x: beadX + track, y: lowerGlass.y - railEdge,
-    width: beadWidth - 2 * track, height: lowerGlass.height + railEdge + side,
+    x: beadX + track, y: lowerGlass.y - bead,
+    width: beadWidth - 2 * track, height: lowerGlass.height + 2 * bead,
   };
   const railTop = upperBead.y + upperBead.height;
   const railBottom = lowerBead.y - px;
@@ -106,7 +116,7 @@ export function SingleHungVectorFrame({ geometry, frameColor, idPrefix }: {
         </linearGradient>
       </defs>
       <rect {...frame} data-part="outer-frame" />
-      <GlazingBead glass={upperGlass} bead={upperBead} px={px} joint="butt" />
+      <GlazingBead glass={upperGlass} bead={upperBead} px={beadPx} joint="butt" />
       <g stroke="none" data-part="sash-tracks">
         <rect x={beadX} y={railTop} width={track} height={sashBottom - railTop}
           fill={`url(#${trackId})`} />
@@ -115,7 +125,7 @@ export function SingleHungVectorFrame({ geometry, frameColor, idPrefix }: {
       </g>
       <rect x={lowerBead.x} y={railTop} width={lowerBead.width} height={sashBottom - railTop}
         stroke="none" data-part="operable-sash" />
-      <GlazingBead glass={lowerGlass} bead={lowerBead} px={px} joint="miter" />
+      <GlazingBead glass={lowerGlass} bead={lowerBead} px={beadPx} joint="miter" />
       <polygon data-part="bottom-flange-bevel" fill={`url(#${sillBevelId})`} stroke="none" points={[
         `${lowerBead.x},${bevelTop}`, `${lowerBead.x + lowerBead.width},${bevelTop}`,
         `${beadX + beadWidth},${sashBottom}`, `${beadX},${sashBottom}`,
@@ -128,9 +138,9 @@ export function SingleHungVectorFrame({ geometry, frameColor, idPrefix }: {
       {fixedGlass && (
         <>
           <rect data-part="fixed-panel-divider" x={beadX} y={sashBottom}
-            width={beadWidth} height={fixedGlass.y - side - sashBottom} />
-          <GlazingBead glass={fixedGlass} px={px} joint="butt" closeBottom
-            bead={{ x: beadX, y: fixedGlass.y - side, width: beadWidth, height: fixedGlass.height + 2 * side }} />
+            width={beadWidth} height={fixedGlass.y - bead - sashBottom} />
+          <GlazingBead glass={fixedGlass} px={beadPx} joint="butt" closeBottom
+            bead={{ x: beadX, y: fixedGlass.y - bead, width: beadWidth, height: fixedGlass.height + 2 * bead }} />
         </>
       )}
     </g>

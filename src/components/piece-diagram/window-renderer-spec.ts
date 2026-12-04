@@ -1,5 +1,6 @@
 import type { DiagramFamily, DiagramSpec } from "@/lib/types";
 
+import type { CasementFixedWindowConfiguration, CasementWindowConfiguration } from "./renderers/casement/casement-window-diagram";
 import type { FixedWindowShape } from "./renderers/fixed/fixed-window-shape-diagram";
 
 type AuthenticSpecSource = {
@@ -34,7 +35,7 @@ export type AuthenticSingleHungSpec = AuthenticSpecSource & {
 
 export type AuthenticCasementSpec = AuthenticSpecSource & {
   renderer: "CASEMENT_WINDOW";
-  configuration: "XL" | "XR" | "O";
+  configuration: CasementWindowConfiguration | CasementFixedWindowConfiguration;
 };
 
 export type AuthenticFixedWindowSpec = AuthenticSpecSource & {
@@ -259,6 +260,7 @@ function casementConfigurationFromValue(
 
   if (compact === "XL") return "XL";
   if (compact === "XR") return "XR";
+  if (compact === "XP" || compact === "XPPROJECTED" || compact === "PROJECTED" || compact === "TOP") return "XP";
   if (isCasementFixedValue(value)) return "O";
 
   const hasLeft = /\bLEFT\b/.test(normalized);

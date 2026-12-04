@@ -506,8 +506,33 @@ test('SH doubles physical size with the same proportion and halves its one-inch 
   });
 });
 
+function glazingBeads(html) {
+  return [...html.matchAll(/<g data-part="glazing-bead">([\s\S]*?)<\/g>/g)].map(match => match[1]);
+}
+
+function assertSingleHungBeadWidths(html, width, height, glasses) {
+  const reference = hr({ width, height });
+  const hrFrame = tags(reference, 'rect').find(node => node['data-part'] === 'outer-frame');
+  const [hrBead, hrGasket] = tags(glazingBeads(reference)[0], 'rect');
+  const hrGlass = clipFor(reference, panels(reference)[0]);
+  const frame = tags(html, 'rect').find(node => node['data-part'] === 'outer-frame');
+  const scale = Number(frame.width) / Number(hrFrame.width);
+  const depth = (hrGlass.x - Number(hrBead.x)) * scale;
+  const lip = Number(hrGasket['stroke-width']) * scale;
+  const beads = glazingBeads(html);
+  assert.equal(beads.length, glasses.length);
+  beads.forEach((bead, index) => {
+    const [face, gasket] = tags(bead, 'rect');
+    const glass = glasses[index];
+    nearly(Number(gasket['stroke-width']), lip);
+    nearly(glass.x - Number(face.x), depth);
+    nearly(glass.y - Number(face.y), depth);
+    nearly(Number(face.x) + Number(face.width) - glass.x - glass.width, depth);
+    nearly(Number(face.y) + Number(face.height) - glass.y - glass.height, depth);
+  });
+}
+
 for (const configuration of ['Equal Lites', 'Unequal Lites']) test(`Serie 150 ${configuration} preview uses the approved vector profiles, grids and optional screen`, () => {
-  let referenceProfile;
   for (const [width, height, screenEnabled] of [[30, 50, false], [48, 60, true], [40, 40, false]]) {
     const html = render(PieceDiagram, {
       diagramFamily: 'SINGLE_HUNG', brandName: 'Eco Windows Systems', systemName: 'Serie 150',
@@ -531,12 +556,12 @@ for (const configuration of ['Equal Lites', 'Unequal Lites']) test(`Serie 150 ${
     assert.ok(topGlass.y + topGlass.height < bottomGlass.y);
     if (configuration === 'Equal Lites') nearly(topGlass.height, bottomGlass.height);
     else assert.ok(topGlass.height > bottomGlass.height);
-    nearly(topGlass.width, bottomGlass.width);
+    assertSingleHungBeadWidths(html, width, height, [topGlass, bottomGlass]);
     assertClippedBars(html);
 
-    const beads = [...html.matchAll(/<g data-part="glazing-bead">([\s\S]*?)<\/g>/g)];
+    const beads = glazingBeads(html);
     assert.equal(beads.length, 2);
-    for (const [i, [, bead]] of beads.entries()) {
+    for (const [i, bead] of beads.entries()) {
       const glass = [topGlass, bottomGlass][i];
       const [face, gasket] = tags(bead, 'rect');
       const joints = tags(bead, 'path')[0];
@@ -567,14 +592,11 @@ for (const configuration of ['Equal Lites', 'Unequal Lites']) test(`Serie 150 ${
     const rail = rectangles.find(rect => rect['data-part'] === 'meeting-rail');
     const sash = rectangles.find(rect => rect['data-part'] === 'operable-sash');
     const railShadow = rectangles.find(rect => rect['data-part'] === 'meeting-rail-shadow');
-    const fixedBead = tags(beads[0][1], 'rect')[0];
-    const beadThickness = topGlass.x - Number(fixedBead.x);
+    const fixedBead = tags(beads[0], 'rect')[0];
     const drawingPixel = Math.max(Number(frame.width), Number(frame.height)) / 180;
-    nearly(beadThickness, 6 * drawingPixel);
     nearly(Number(rail.height), 9.5 * drawingPixel);
-    nearly(topGlass.y - Number(fixedBead.y), beadThickness);
-    nearly(Number(fixedBead.width) - topGlass.width, 2 * beadThickness);
-    nearly(Number(fixedBead.height) - topGlass.height, 2 * beadThickness);
+    nearly(bottomGlass.x - topGlass.x, 3.8 * drawingPixel);
+    nearly(topGlass.width - bottomGlass.width, 2 * 3.8 * drawingPixel);
     nearly(Number(rail.y), Number(fixedBead.y) + Number(fixedBead.height));
     nearly(Number(rail.x), Number(fixedBead.x));
     nearly(Number(rail.width), Number(fixedBead.width));
@@ -589,6 +611,7 @@ for (const configuration of ['Equal Lites', 'Unequal Lites']) test(`Serie 150 ${
     const tracks = html.match(/<g\b[^>]*data-part="sash-tracks"[^>]*>([\s\S]*?)<\/g>/)[1];
     const outerBottom = Number(frame.y) + Number(frame.height);
     const sideFlange = Number(fixedBead.x) - Number(frame.x);
+    nearly(sideFlange, 9 * drawingPixel);
     const bevel = tags(html, 'polygon').find(part => part['data-part'] === 'bottom-flange-bevel');
     assert.equal(bevel.stroke, 'none');
     assert.match(bevel.fill, /^url\(#.+\)$/);
@@ -600,12 +623,6 @@ for (const configuration of ['Equal Lites', 'Unequal Lites']) test(`Serie 150 ${
     for (const track of tags(tracks, 'rect')) {
       nearly(outerBottom - (Number(track.y) + Number(track.height)), sideFlange);
     }
-    const span = Math.max(Number(frame.width), Number(frame.height));
-    // Compare visible jamb and rail at the same nominal capture size in the SSR preview.
-    const profile = [(topGlass.x - Number(frame.x)) / span, Number(rail.height) / span];
-    assert.ok(profile.every(thickness => thickness > 0));
-    if (referenceProfile) profile.forEach((thickness, i) => nearly(thickness, referenceProfile[i]));
-    else referenceProfile = profile;
     if (screenEnabled) {
       const mesh = rectangles.find(rect => rect['data-screen-part'] === 'MESH');
       nearly(Number(mesh.y), bottomGlass.y);
@@ -669,14 +686,27 @@ function assertSingleHungScreen(html, frame = tags(html, 'rect').find(rect => re
   }
 }
 
-test('Single Hung catalog and legacy frames fit the same bottom pulls and fine mesh at wide and tall sizes', () => {
+test('Single Hung uses catalog beads without a series and preserves legacy image sources and screens', () => {
   for (const [width, height] of [[54, 42], [36, 72]]) {
     for (const configuration of ['EQUAL_LITES', 'UNEQUAL_LITES', 'SH_OVER_FIX_EQUAL_LITES']) {
       const seriesCode = configuration === 'SH_OVER_FIX_EQUAL_LITES' ? '155' : '150';
       const props = { configuration, width, height, sashHeight: 15, windowHeight: 35, screenEnabled: true };
       const vector = sh({ ...props, seriesCode });
       const frame = tags(vector, 'rect').find(rect => rect['data-part'] === 'outer-frame');
-      for (const html of [vector, sh(props)]) assertSingleHungScreen(html, frame);
+      assert.equal(sh(props), vector);
+      assertSingleHungScreen(vector, frame);
+      for (const [legacyProps, path] of [
+        [{ assetBasePath: '/custom/sh' }, '/custom/sh/'],
+        [{ seriesCode: 'unknown' }, '/product-visuals/single-hung-window/c065/'],
+      ]) {
+        const html = sh({ ...props, ...legacyProps });
+        const source = tags(html, 'g').find(group => group['data-layer'] === 'STRUCTURAL_BASE');
+        assert.ok(source['data-structural-source'].endsWith('.png'));
+        const images = tags(html, 'image');
+        assert.ok(images.length > 0);
+        assert.ok(images.every(image => image.href === path + source['data-structural-source']));
+        assertSingleHungScreen(html, frame);
+      }
       const withoutScreen = sh({ ...props, seriesCode, screenEnabled: false });
       assert.doesNotMatch(withoutScreen, /data-screen-part="(?:MESH|BOTTOM_PULL_TABS|PULL_TAB)"/);
     }
@@ -707,8 +737,8 @@ for (const { label, configuration, series } of standardShCatalog) test(`Catalog 
     const lowerFraction = configuration === 'EQUAL_LITES' ? 0.5 : props.piece.sashHeight / height;
     nearly(operable.height, (fixed.height + operable.height) * lowerFraction);
     assert.ok(operable.width > 0);
-    nearly(operable.width, fixed.width);
-    nearly(operable.x, fixed.x);
+    assert.ok(operable.width < fixed.width);
+    nearly(operable.x + operable.width / 2, fixed.x + fixed.width / 2);
     const glassLayer = html.match(/<g\b[^>]*data-layer="CATALOG_GLASS_BASE"[^>]*>([\s\S]*?)<\/g>/)[1];
     const glassRects = tags(glassLayer, 'rect');
     assert.equal(glassRects.length, 2);
@@ -817,7 +847,7 @@ for (const { label, configuration, series } of standardShCatalog) {
     const bottom = panels(html).find(group => group['data-glass-position'] === 'Bottom');
     assertPanel(top, 'Top', 2, 3);
     assertPanel(bottom, 'Bottom', 4, 2);
-    nearly(clipFor(html, bottom).width, clipFor(html, top).width);
+    assertSingleHungBeadWidths(html, Number(piece.width), Number(piece.height), [clipFor(html, top), clipFor(html, bottom)]);
     if (configuration === 'UNEQUAL_LITES') {
       assert.match(html, /data-sash-height="20\.125"/);
       assert.ok(clipFor(html, top).height > clipFor(html, bottom).height);
@@ -881,6 +911,7 @@ test('Serie 155 vectors keep the center sash and both rails between three framed
     const frame = part('outer-frame');
     const [top, center, bottom] = panels(html).map(group => clipFor(html, group));
     const lights = [top, center, bottom];
+    assertSingleHungBeadWidths(html, 38, 70, lights);
     const daylight = lights.reduce((sum, glass) => sum + glass.height, 0);
     nearly(top.height, daylight * upperModuleHeight / 70 / 2);
     nearly(center.height, top.height);

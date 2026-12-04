@@ -21,8 +21,9 @@ import {
   VerticalDimensionText,
 } from "../dimension-text";
 import { MuntinLayer, type ResolvedMuntin } from "../muntin-layer";
+import { CasementVectorFrame, casementFrameGeometry } from "./casement-vector-frame";
 
-export const CASEMENT_WINDOW_CONFIGURATIONS = ["XL", "XR"] as const;
+export const CASEMENT_WINDOW_CONFIGURATIONS = ["XL", "XR", "XP"] as const;
 export type CasementWindowConfiguration =
   (typeof CASEMENT_WINDOW_CONFIGURATIONS)[number];
 export type CasementWindowDimension = number | string;
@@ -70,10 +71,7 @@ type Rect = GlassOverlayRect;
 const RELEASE = "C145_FINAL";
 const VIEWBOX = { width: 2048, height: 2048 } as const;
 const DIMENSIONS = dimensionMetrics(VIEWBOX.width);
-const DEFAULT_ASSET_BASE_PATH = "/product-visuals/casement-window/c145";
 const FIXED_RELEASE = "C145_FINAL";
-const DEFAULT_FIXED_ASSET_BASE_PATH =
-  "/product-visuals/casement-window/c145";
 const FIXED_ASSET_FILENAME =
   "01_Casement-Fixed-Window_O_White_Clear-Clear-PVB-White_C145_GLASS_VISIBLE_FINAL.png";
 export const DEFAULT_CASEMENT_FRAME_COLOR = "#FFFFFF";
@@ -94,10 +92,14 @@ const SOURCE = {
   glass: { x: 244, y: 164, width: 542, height: 865 },
 } as const;
 
-const ASSET_FILENAMES: Record<CasementWindowConfiguration, string> = {
-  XL: "01_Casement-Window_XL_Outswing_White_Clear-Clear-PVB-White_C145_STRUCTURAL_GLASS_VISIBLE_FINAL.png",
-  XR: "02_Casement-Window_XR_Outswing_White_Clear-Clear-PVB-White_C145_STRUCTURAL_GLASS_VISIBLE_FINAL.png",
-};
+const XR_ASSET_FILENAME =
+  "02_Casement-Window_XR_Outswing_White_Clear-Clear-PVB-White_C145_STRUCTURAL_GLASS_VISIBLE_FINAL.png";
+
+const CASEMENT_OPERATION = {
+  XL: { hinge: "LEFT", hingeEs: "izquierda", arrow: "LEFT" },
+  XR: { hinge: "RIGHT", hingeEs: "derecha", arrow: "RIGHT" },
+  XP: { hinge: "TOP", hingeEs: "superior", arrow: "UP" },
+} as const;
 
 function parsePositiveDimension(
   value: CasementWindowDimension,
@@ -201,17 +203,16 @@ function mapSourceRect(source: Rect, targetFrame: Rect): Rect {
   };
 }
 
-function StructuralBase({
-  href,
-  frame,
-  finishId,
-  frameColor,
-}: {
-  href: string;
-  frame: Rect;
-  finishId: string;
-  frameColor: string;
+function customAssetHref(basePath: string | undefined, filename: string) {
+  return basePath === undefined ? undefined : `${basePath.replace(/\/+$/, "")}/${filename}`;
+}
+
+function StructuralBase({ href, geometry, idPrefix, frameColor }: {
+  href?: string; geometry: ReturnType<typeof casementFrameGeometry>; idPrefix: string; frameColor: string;
 }) {
+  if (href === undefined) return <CasementVectorFrame geometry={geometry} frameColor={frameColor} idPrefix={idPrefix} />;
+  const { frame } = geometry;
+  const finishId = `${idPrefix}-frame`;
   return (
     <svg
       x={frame.x}
@@ -250,26 +251,31 @@ function MovementIndicator({
 }) {
   const centerX = glass.x + glass.width / 2;
   const centerY = glass.y + glass.height / 2;
-  const scale = Math.max(
+  const indicatorScale = Math.max(
     0.65,
     Math.min(
       glass.width / SOURCE.glass.width,
       glass.height / SOURCE.glass.height,
     ),
   );
-  const sign = configuration === "XL" ? -1 : 1;
+  const direction = CASEMENT_OPERATION[configuration].arrow;
+  const vertical = direction === "UP";
+  const axisCenter = vertical ? centerY : centerX;
+  const axisLength = vertical ? glass.height : glass.width;
+  const crossLength = vertical ? glass.width : glass.height;
+  const scale = Math.min(indicatorScale, axisLength / 200, crossLength / 26);
+  const sign = direction === "RIGHT" ? 1 : -1;
   const xHalfWidth = 6 * scale;
   const xHalfHeight = 9 * scale;
-  const arrowStart = centerX + sign * 22 * scale;
-  const arrowTip = centerX + sign * 98 * scale;
+  const arrowStart = axisCenter + sign * 22 * scale;
+  const arrowTip = axisCenter + sign * 98 * scale;
   const headLength = 18 * scale;
   const headHalfWidth = 12 * scale;
   const shaftEnd = arrowTip - sign * headLength * 0.72;
-  const arrowPoints = `${arrowTip},${centerY} ${
-    arrowTip - sign * headLength
-  },${centerY - headHalfWidth} ${arrowTip - sign * headLength},${
-    centerY + headHalfWidth
-  }`;
+  const arrowBase = arrowTip - sign * headLength;
+  const arrowPoints = vertical
+    ? `${centerX},${arrowTip} ${centerX - headHalfWidth},${arrowBase} ${centerX + headHalfWidth},${arrowBase}`
+    : `${arrowTip},${centerY} ${arrowBase},${centerY - headHalfWidth} ${arrowBase},${centerY + headHalfWidth}`;
 
   return (
     <g
@@ -280,7 +286,7 @@ function MovementIndicator({
       strokeLinejoin="round"
       opacity={0.86}
       data-layer="MOVEMENT_INDICATOR"
-      data-arrow-direction={configuration === "XL" ? "LEFT" : "RIGHT"}
+      data-arrow-direction={direction}
     >
       <line
         x1={centerX - xHalfWidth}
@@ -297,10 +303,10 @@ function MovementIndicator({
         strokeWidth={3.4 * scale}
       />
       <line
-        x1={arrowStart}
-        y1={centerY}
-        x2={shaftEnd}
-        y2={centerY}
+        x1={vertical ? centerX : arrowStart}
+        y1={vertical ? arrowStart : centerY}
+        x2={vertical ? centerX : shaftEnd}
+        y2={vertical ? shaftEnd : centerY}
         strokeWidth={6.2 * scale}
       />
       <polygon points={arrowPoints} stroke="none" />
@@ -398,7 +404,7 @@ export function CasementWindowDiagram(
 ): React.ReactElement {
   if (!CASEMENT_WINDOW_CONFIGURATIONS.includes(props.configuration)) {
     throw new Error(
-      `Casement Window configuration must be XL or XR; received ${String(
+      `Casement Window configuration must be XL, XR or XP; received ${String(
         props.configuration,
       )}`,
     );
@@ -429,7 +435,9 @@ export function CasementWindowDiagram(
     width: resolvedWidth * scale,
     height: resolvedHeight * scale,
   };
-  const glass = mapSourceRect(SOURCE.glass, frame);
+  const geometry = casementFrameGeometry(frame, scale, "operable");
+  const assetHref = props.configuration === "XR" ? customAssetHref(props.assetBasePath, XR_ASSET_FILENAME) : undefined;
+  const glass = assetHref === undefined ? geometry.glass : mapSourceRect(SOURCE.glass, frame);
   const frameColor = normalizeHexColor(
     props.frameColorHex ?? DEFAULT_CASEMENT_FRAME_COLOR,
     "frameColorHex",
@@ -442,14 +450,9 @@ export function CasementWindowDiagram(
   const idPrefix = safeId(props.idNamespace ?? `ae-casement-${generatedId}`);
   const titleId = `${idPrefix}-title`;
   const glassClipId = `${idPrefix}-glass-clip`;
-  const assetBasePath = (props.assetBasePath ?? DEFAULT_ASSET_BASE_PATH).replace(
-    /\/+$/,
-    "",
-  );
-  const assetHref = `${assetBasePath}/${ASSET_FILENAMES[props.configuration]}`;
   const widthLabel = formatDimension(resolvedWidth);
   const heightLabel = formatDimension(resolvedHeight);
-  const hingeSide = props.configuration === "XL" ? "LEFT" : "RIGHT";
+  const { hinge, hingeEs } = CASEMENT_OPERATION[props.configuration];
   const showDimensions = props.showDimensions ?? true;
 
   return (
@@ -473,7 +476,7 @@ export function CasementWindowDiagram(
       data-family="CASEMENT_WINDOW"
       data-release={RELEASE}
       data-configuration={props.configuration}
-      data-hinge-side-exterior={hingeSide}
+      data-hinge-side-exterior={hinge}
       data-swing="OUTSWING_ALWAYS"
       data-view="EXTERIOR"
       data-state="CLOSED"
@@ -483,14 +486,14 @@ export function CasementWindowDiagram(
       data-frame-color={frameColor}
     >
       <title id={titleId}>{props.locale === "es"
-        ? `Casement Window ${props.configuration}, bisagra ${hingeSide.toLowerCase() === "left" ? "izquierda" : "derecha"} desde el exterior, ${widthLabel} pulgadas de ancho y ${heightLabel} de alto`
-        : `Casement Window ${props.configuration}, exterior ${hingeSide.toLowerCase()} hinge, width ${widthLabel} inches, height ${heightLabel} inches`}</title>
+        ? `Casement Window ${props.configuration}, bisagra ${hingeEs} desde el exterior, ${widthLabel} pulgadas de ancho y ${heightLabel} de alto`
+        : `Casement Window ${props.configuration}, exterior ${hinge.toLowerCase()} hinge, width ${widthLabel} inches, height ${heightLabel} inches`}</title>
       <defs>
         <clipPath id={glassClipId}>
           <rect {...glass} />
         </clipPath>
       </defs>
-      <StructuralBase href={assetHref} frame={frame} finishId={`${idPrefix}-frame`} frameColor={frameColor} />
+      <StructuralBase href={assetHref} geometry={geometry} idPrefix={idPrefix} frameColor={frameColor} />
       <CatalogGlassPanes id={`${idPrefix}-glass`} rects={[glass]} />
       <GlassAppearanceLayer
         rects={[glass]}
@@ -551,7 +554,9 @@ export function CasementFixedWindowDiagram(
     width: resolvedWidth * scale,
     height: resolvedHeight * scale,
   };
-  const glass = mapSourceRect(SOURCE.glass, frame);
+  const geometry = casementFrameGeometry(frame, scale, "fixed");
+  const assetHref = customAssetHref(props.assetBasePath, FIXED_ASSET_FILENAME);
+  const glass = assetHref === undefined ? geometry.glass : mapSourceRect(SOURCE.glass, frame);
   const frameColor = normalizeHexColor(
     props.frameColorHex ?? DEFAULT_CASEMENT_FRAME_COLOR,
     "frameColorHex",
@@ -561,10 +566,6 @@ export function CasementFixedWindowDiagram(
     props.idNamespace ?? `ae-casement-fixed-${generatedId}`,
   );
   const titleId = `${idPrefix}-title`;
-  const assetBasePath = (
-    props.assetBasePath ?? DEFAULT_FIXED_ASSET_BASE_PATH
-  ).replace(/\/+$/, "");
-  const assetHref = `${assetBasePath}/${FIXED_ASSET_FILENAME}`;
   const widthLabel = formatDimension(resolvedWidth);
   const heightLabel = formatDimension(resolvedHeight);
   const showDimensions = props.showDimensions ?? true;
@@ -600,7 +601,7 @@ export function CasementFixedWindowDiagram(
       <title id={titleId}>{props.locale === "es"
         ? `Casement Fixed Window, fija, ${widthLabel} pulgadas de ancho y ${heightLabel} de alto`
         : `Casement Fixed Window, non-operable, width ${widthLabel} inches, height ${heightLabel} inches`}</title>
-      <StructuralBase href={assetHref} frame={frame} finishId={`${idPrefix}-frame`} frameColor={frameColor} />
+      <StructuralBase href={assetHref} geometry={geometry} idPrefix={idPrefix} frameColor={frameColor} />
       <CatalogGlassPanes id={`${idPrefix}-glass`} rects={[glass]} />
       <GlassAppearanceLayer
         rects={[glass]}

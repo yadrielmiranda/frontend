@@ -797,7 +797,7 @@ export function PieceDiagram({
     );
   } else if (
     resolvedSpec.renderer === "CASEMENT_WINDOW" &&
-    (resolvedSpec.configuration === "XL" || resolvedSpec.configuration === "XR")
+    resolvedSpec.configuration !== "O"
   ) {
     renderedDiagram = (
       <CasementWindowDiagram

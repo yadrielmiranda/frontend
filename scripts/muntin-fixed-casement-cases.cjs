@@ -11,6 +11,7 @@ module.exports = function register(ctx) {
   const {
     CasementWindowDiagram, CasementFixedWindowDiagram,
   } = load('components/piece-diagram/renderers/casement/casement-window-diagram.tsx');
+  const { HorizontalRollingWindowDiagram } = load('components/piece-diagram/renderers/horizontal-rolling/horizontal-rolling-window-diagram.tsx');
   const { matchMuntinPanels } = load('components/piece-diagram/renderers/muntin-layer.tsx');
   const { resolveMuntinForDiagram } = load('components/piece-diagram/muntin-data.ts');
   const base = {
@@ -27,6 +28,7 @@ module.exports = function register(ctx) {
   const fixedProps = shape => ({ ...base, shape, ...getFixedWindowShapeSpec(shape).sampleDimensionsInches });
   const casementComponent = configuration => configuration === 'O' ? CasementFixedWindowDiagram : CasementWindowDiagram;
   const casementProps = configuration => ({ ...base, configuration, width: 36, height: 60, screenEnabled: false });
+  const casementConfigurations = ['O', 'XL', 'XR', 'XP'];
 
   function assertGrid(html) {
     assert.equal(panels(html).length, 1, 'Exactly one physical glass light must receive the grid');
@@ -106,19 +108,27 @@ module.exports = function register(ctx) {
     });
   }
 
-  for (const configuration of ['O', 'XL', 'XR']) {
+  for (const configuration of casementConfigurations) {
     test(`Casement ${configuration} renders a clipped one-inch grid below indicators with unchanged Full View`, () => {
       const Component = casementComponent(configuration);
       const code = configuration === 'O' ? 'O' : 'X';
       const props = casementProps(configuration);
       const baseline = render(Component, props);
+      if (configuration !== 'O') {
+        const withScreen = render(Component, { ...props, screenEnabled: true });
+        assert.equal(withScreen, baseline.replace('data-screen-enabled="false"', 'data-screen-enabled="true"'),
+          'The interior screen only changes selection metadata in the exterior view');
+      }
       for (const muntin of [null, resolveMuntinForDiagram(fullView(code))]) {
         assert.equal(render(Component, { ...props, muntin }), baseline);
       }
-      for (const [width, height] of [[36, 60], [72, 120], [60, 36]]) {
-        const html = render(Component, { ...props, width, height, muntin: resolved(selection(code)) });
+      const sizes = [[36, 60], [72, 120], [60, 36]];
+      if (configuration !== 'O') sizes.push([12, 60]);
+      for (const [width, height] of sizes) {
+        const html = render(Component, { ...props, width, height, screenEnabled: true, muntin: resolved(selection(code)) });
         assertGrid(html);
-        const structural = tags(html, 'svg').find(item => item['data-layer'] === 'STRUCTURAL_BASE');
+        const structural = tags(html, 'rect').find(item => item['data-part'] === 'outer-frame');
+        assert.ok(structural, 'Missing casement frame');
         const scale = Number(structural.width) / width;
         nearly(scale, Number(structural.height) / height);
         for (const bar of bars(html)) nearly(Number(bar[bar['data-axis'] === 'vertical' ? 'width' : 'height']), scale);
@@ -127,16 +137,114 @@ module.exports = function register(ctx) {
         assert.deepEqual(glass, actualGlass, 'Muntin uses the existing glass appearance geometry');
         if (configuration !== 'O') {
           assert.ok(html.indexOf('data-layer="MOVEMENT_INDICATOR"') > html.indexOf('data-part="muntin-layer"'));
-          assert.match(html, new RegExp(`data-arrow-direction="${configuration === 'XL' ? 'LEFT' : 'RIGHT'}"`));
+          const side = { XL: 'LEFT', XR: 'RIGHT', XP: 'TOP' }[configuration];
+          assert.equal(tags(html, 'svg')[0]['data-hinge-side-exterior'], side);
+          const [, markup, content] = html.match(/<g\b([^>]*data-layer="MOVEMENT_INDICATOR"[^>]*)>([\s\S]*?)<\/g>/);
+          const indicator = attrs(markup);
+          assert.equal(indicator['data-arrow-direction'], side === 'TOP' ? 'UP' : side);
+          assert.deepEqual(clipFor(html, indicator), glass);
+          const points = tags(content, 'polygon')[0].points.split(' ').map(point => point.split(',').map(Number));
+          const axis = side === 'TOP' ? 1 : 0;
+          const tip = points[0][axis];
+          assert.ok(points.slice(1).every(base => side === 'RIGHT' ? tip > base[axis] : tip < base[axis]),
+            'The arrowhead points toward the exterior hinge');
+          assert.ok(points.every(([x, y]) => x > glass.x && x < glass.x + glass.width &&
+            y > glass.y && y < glass.y + glass.height), 'The complete arrowhead fits inside the glass clip');
+        } else {
+          assert.equal(tags(html, 'svg')[0]['data-state'], 'FIXED_NON_OPERABLE');
+          assert.doesNotMatch(html, /data-layer="MOVEMENT_INDICATOR"|data-arrow-direction=/);
         }
         assert.match(html, /data-screen-rendered="false"/);
+        assert.doesNotMatch(html, /data-layer="SCREEN"/);
       }
     });
   }
 
+  function profileDepths(outer, inner, inch) {
+    return [inner.x - outer.x, inner.y - outer.y,
+      outer.x + outer.width - inner.x - inner.width,
+      outer.y + outer.height - inner.y - inner.height].map(distance => distance / inch);
+  }
+
+  function readGlazing(html, width) {
+    const rects = tags(html, 'rect');
+    const frame = rect(rects.find(node => node['data-part'] === 'outer-frame'));
+    const glass = rect(rects.find(node => node['data-glass-effect'] === 'TINT'));
+    const group = html.match(/<g\b[^>]*data-part="glazing-bead"[^>]*>([\s\S]*?)<\/g>/);
+    assert.ok(group, 'Glazing bead is drawn around the glass');
+    const beadRects = tags(group[1], 'rect');
+    const bead = rect(beadRects[0]);
+    const gasket = beadRects.find(node => node['data-part'] === 'rubber-gasket');
+    const inch = frame.width / width;
+    return { frame, bead, glass, inch, beadDepths: profileDepths(bead, glass, inch),
+      gasketDepths: profileDepths(rect(gasket), glass, inch), gasketStroke: Number(gasket['stroke-width']) / inch };
+  }
+
+  function assertHorizontalBeadJoints(html, bead, glass, lip) {
+    const path = tags(html, 'path').find(node => node['data-part'] === 'bead-corner-joints');
+    assert.ok(path, 'The four glazing bead corners have visible seams');
+    const joints = [...path.d.matchAll(/M (\S+) (\S+) L (\S+) (\S+)/g)].map(match => {
+      const [x1, y1, x2, y2] = match.slice(1).map(Number);
+      nearly(y1, y2);
+      return [y1, Math.min(x1, x2), Math.max(x1, x2)];
+    }).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const spans = [glass.y - lip, glass.y + glass.height + lip].flatMap(y => [
+      [y, bead.x, glass.x - lip],
+      [y, glass.x + glass.width + lip, bead.x + bead.width],
+    ]);
+    assert.equal(joints.length, spans.length, 'Four horizontal seams must join the side beads to the head and sill');
+    spans.forEach((span, index) => span.forEach((value, axis) => nearly(joints[index][axis], value)));
+  }
+
+  for (const configuration of casementConfigurations) test(`Casement ${configuration} matches the HR glazing bead and gasket on all four sides`, () => {
+    const Component = casementComponent(configuration);
+    const hr = readGlazing(render(HorizontalRollingWindowDiagram, {
+      ...base, configuration: 'XO', width: 48, height: 42, screenEnabled: false,
+    }), 48);
+    let reference;
+    for (const [width, height] of [[36, 60], [24.125, 60], [60, 35.5], [28, 48]]) {
+      const html = render(Component, { ...casementProps(configuration), width, height });
+      assert.match(html, /data-layer="CASEMENT_VECTOR_FRAME"/);
+      assert.doesNotMatch(html, /<image\b/);
+      const { frame, bead, glass, inch, beadDepths, gasketDepths, gasketStroke } = readGlazing(html, width);
+      nearly(frame.height / height, inch);
+      beadDepths.forEach((depth, i) => {
+        nearly(depth, 0.95);
+        nearly(depth, hr.beadDepths[i]);
+        nearly(gasketDepths[i], hr.gasketDepths[i]);
+      });
+      nearly(gasketStroke, hr.gasketStroke);
+      assertHorizontalBeadJoints(html, bead, glass, gasketStroke * inch);
+      const sash = tags(html, 'rect').find(node => node['data-part'] === 'operable-sash');
+      assert.equal(Boolean(sash), configuration !== 'O', 'Only an operable casement has a sash');
+      const layers = sash ? [frame, rect(sash), bead, glass] : [frame, bead, glass];
+      if (configuration === 'XP') {
+        const xl = render(CasementWindowDiagram, { ...casementProps('XL'), width, height });
+        const xlGlazing = readGlazing(xl, width);
+        const xlSash = rect(tags(xl, 'rect').find(node => node['data-part'] === 'operable-sash'));
+        assert.deepEqual(layers, [xlGlazing.frame, xlSash, xlGlazing.bead, xlGlazing.glass]);
+      }
+      const depths = layers.slice(1).flatMap((inside, i) => profileDepths(layers[i], inside, inch));
+      assert.ok(depths.every(depth => depth > 0), 'Each profile surrounds the next on all four sides');
+      if (reference) depths.forEach((depth, i) => nearly(depth, reference[i]));
+      else reference = depths;
+    }
+  });
+
+  test('Casement XR and fixed O retain explicitly supplied catalog artwork paths', () => {
+    for (const configuration of ['XR', 'O']) {
+      const html = render(casementComponent(configuration), {
+        ...casementProps(configuration), assetBasePath: '/fixture/custom-casements/',
+      });
+      const image = tags(html, 'image').find(node => node.href?.startsWith('/fixture/custom-casements/'));
+      assert.ok(image, `Missing custom artwork for ${configuration}`);
+      assert.ok(image.href.includes(`_${configuration}_`));
+    }
+  });
+
   test('Fixed and all casement profiles share geometry while preserving distinct Flat and Ogee shading', () => {
     const cases = FIXED_WINDOW_SHAPE_KEYS.map(shape => [FixedWindowShapeDiagram, fixedProps(shape), 'O'])
-      .concat(['O', 'XL', 'XR'].map(configuration => [casementComponent(configuration), casementProps(configuration), configuration === 'O' ? 'O' : 'X']));
+      .concat(casementConfigurations.map(configuration => [casementComponent(configuration), casementProps(configuration), configuration === 'O' ? 'O' : 'X']));
     for (const [Component, props, code] of cases) {
       const flat = render(Component, { ...props, muntin: resolved(selection(code)) });
       const ogee = render(Component, { ...props, muntin: resolved(selection(code), 'ogee') });
@@ -152,10 +260,41 @@ module.exports = function register(ctx) {
   const fixtures = FIXED_WINDOW_SHAPE_KEYS.map(shape => ({
     configuration: shape, family: 'FIXED_SHAPE', renderer: 'FIXED_WINDOW_SHAPE',
     spec: { renderer: 'FIXED_WINDOW_SHAPE', shape }, piece: fixedPieceData(shape), code: 'O',
-  })).concat(['O', 'XL', 'XR'].map(configuration => ({
+  })).concat(casementConfigurations.map(configuration => ({
     configuration, family: 'CASEMENT', renderer: 'CASEMENT_WINDOW',
     spec: { renderer: 'CASEMENT_WINDOW', configuration }, piece: { width: 36, height: 60 }, code: configuration === 'O' ? 'O' : 'X',
   })));
+
+  test('Serie 560 and 585 XP at 40 by 60 resolve in the editor and in the saved diagram captured for PDF', () => {
+    const family = 'CASEMENT';
+    const cases = [
+      ['Serie 560', { conf: 'XP (Projected)', diagramSpec: null }],
+      ['Serie 585', { conf: 'XP (Projected)', diagramSpec: null }],
+      ['Serie 560', { conf: 'XP' }],
+      ['Serie 560', { conf: 'XP (Projected)', diagramSpec: { renderer: 'CASEMENT_WINDOW', configuration: 'XP' } }],
+    ];
+    for (const [systemName, conf] of cases) {
+      const piece = { ...reportPiece(), width: '40', height: '60', screen: true, conf,
+        prod: { name: 'Casement Window', diagramFamily: family }, bran: { name: 'Eco Windows Systems' },
+        syst: { name: systemName }, pieceMuntin: saved(selection('X')) };
+      const editor = render(PieceDiagram, { ...base, variant: 'editor', diagramFamily: family, systemName,
+        brandName: piece.bran.name, configuration: conf.conf, diagramSpec: conf.diagramSpec, piece,
+        screenEnabled: true, muntin: resolved(selection('X')), showDimensions: true });
+      const savedReport = render(PieceReportCard, { piece, displayMark: 'XP1', showPrices: false });
+      for (const html of [editor, savedReport]) {
+        const drawing = tags(html, 'svg').find(node => node['data-family'] === 'CASEMENT_WINDOW');
+        assert.equal(drawing?.['data-configuration'], 'XP');
+        assert.equal(drawing['data-hinge-side-exterior'], 'TOP');
+        assert.equal(drawing['data-screen-enabled'], 'true');
+        assert.equal(drawing['data-screen-rendered'], 'false');
+        assert.match(html, /data-arrow-direction="UP"/);
+        assert.equal(bars(html).length, 4);
+        const frame = rect(tags(html, 'rect').find(node => node['data-part'] === 'outer-frame'));
+        nearly(frame.width / frame.height, 40 / 60);
+      }
+      assert.match(savedReport, /data-piece-diagram-id="123"/);
+    }
+  });
 
   test('PieceDiagram forwards every fixed shape and casement grid through editor and report dispatch', () => {
     for (const fixture of fixtures) for (const variant of ['editor', 'report']) {
@@ -164,6 +303,7 @@ module.exports = function register(ctx) {
       const html = render(PieceDiagram, props);
       assert.equal(bars(html).length, 4, `${fixture.configuration} ${variant}`);
       assert.match(html, new RegExp(`data-diagram-renderer="${fixture.renderer}"`));
+      if (fixture.family === 'CASEMENT') assert.match(html, /data-part="glazing-bead"/);
       const cleared = render(PieceDiagram, { ...props,
         piece: { ...fixture.piece, pieceMuntin: saved(selection(fixture.code)) }, muntin: null });
       assert.equal(bars(cleared).length, 0, 'Cleared live selection must not revive a saved grid');
@@ -181,6 +321,7 @@ module.exports = function register(ctx) {
       const html = render(PieceReportCard, { piece, displayMark: 'F1', showPrices: false });
       assert.equal(bars(html).length, 4, fixture.configuration);
       assert.match(html, /data-piece-diagram-id="123"/);
+      if (fixture.family === 'CASEMENT') assert.match(html, /data-part="glazing-bead"/);
       assert.equal(JSON.stringify(piece), before);
       const cleared = render(PieceReportCard, { piece: { ...piece, pieceMuntin: fullView(fixture.code) }, displayMark: 'F1', showPrices: false });
       assert.equal(bars(cleared).length, 0, `${fixture.configuration} saved Full View ignores leftover panels`);

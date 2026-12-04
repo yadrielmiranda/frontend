@@ -806,11 +806,12 @@ export function SingleHungWindowDiagram(props: SingleHungWindowDiagramProps) {
     bottom: viewportPadding + (showDimensions ? 105 : 0),
   });
   const { svgRef, unitsPerPixel } = useDrawingScale(viewBox, Math.max(targetFrame.width, targetFrame.height));
-  const usesVectorFrame = layout.kind === "OVER_FIX"
+  const catalogVectorFrame = layout.kind === "OVER_FIX"
     ? props.seriesCode === "155"
     : ["50", "100", "150", "175"].includes(props.seriesCode ?? "");
+  const usesVectorFrame = catalogVectorFrame || (!props.seriesCode?.trim() && props.assetBasePath === undefined);
   const vectorGeometry = usesVectorFrame
-    ? singleHungVectorGeometry(targetFrame, unitsPerPixel, layout.sectionRatios[1], layout.sectionRatios[2])
+    ? singleHungVectorGeometry(targetFrame, unitsPerPixel, productScale, layout.sectionRatios[1], layout.sectionRatios[2])
     : null;
   const targetGeometry = vectorGeometry ?? transformGeometryToFrame(geometryForLayout(layout), targetFrame);
   const glassRects = targetGeometry.fixedGlass

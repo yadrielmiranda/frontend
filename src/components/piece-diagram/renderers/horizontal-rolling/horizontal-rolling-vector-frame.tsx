@@ -1,7 +1,7 @@
 import React from "react";
 import { shadeDoorColor } from "../door-finish";
 import type { GlassOverlayRect as Rect } from "../glass-appearance";
-import { GlazingBead } from "../glazing-bead";
+import { GlazingBead, WINDOW_GLAZING_BEAD_WIDTH_IN } from "../glazing-bead";
 import { whiteWindowLines } from "../window-frame-lines";
 
 function inset(rect: Rect, distance: number): Rect {
@@ -36,11 +36,11 @@ function sillCaps(frame: Rect, ratios: readonly number[], stiles: Rect[], unit: 
 // the track, hardware and glass overlays, around its outer frame.
 export function horizontalRollingGeometry(frame: Rect, unitsPerInch: number, ratios: readonly number[]) {
   const unit = Math.min(unitsPerInch, frame.width * Math.min(...ratios) / 7, frame.height / 13);
-  const jamb = 1.12 * unit;
+  const jamb = 1.3 * unit;
   const head = 3.1 * unit;
   const sill = 3.2 * unit;
   const trackDepth = 0.32 * unit;
-  const bead = 0.84 * unit;
+  const bead = WINDOW_GLAZING_BEAD_WIDTH_IN * unit;
   const stileWidth = 1.45 * unit;
   const y = frame.y + head;
   const height = frame.height - head - sill;

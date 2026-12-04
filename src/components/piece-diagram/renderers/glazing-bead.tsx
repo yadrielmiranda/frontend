@@ -1,6 +1,8 @@
 import React from "react";
 import type { GlassOverlayRect as Rect } from "./glass-appearance";
 
+export const WINDOW_GLAZING_BEAD_WIDTH_IN = 0.95;
+
 export function GlazingBead({ glass, bead, px, joint, closeBottom = false }: {
   glass: Rect; bead: Rect; px: number; joint: "butt" | "miter";
   closeBottom?: boolean;
