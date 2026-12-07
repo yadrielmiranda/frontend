@@ -9,8 +9,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { usePortalLanguage } from "@/contexts/PortalLanguageContext";
 import { newFactoryPaymentRequestId } from "@/lib/factory-payments";
-import { accountName, BalanceTable, DataTable, dateTime, dollars, EarningsSummary, type Locale, Pagination, PayoutTable, Section, StatementDetails, term } from "./statement";
+import { accountName, AccountExpenseTable, BalanceTable, DataTable, dateTime, dollars, EarningsSummary, type Locale, Pagination, PayoutTable, Section, StatementDetails, term } from "./statement";
 import { PlanPanel } from "./plan-panel";
+import { AdminExpenseHistory, RecordExpense } from "./expenses";
 
 function RecordPayment({ balances, locale }: { balances: ProfitBalance[]; locale: Locale }) {
   const router = useRouter();
@@ -60,21 +61,21 @@ function RecordPayment({ balances, locale }: { balances: ProfitBalance[]; locale
     retry: "Could not confirm the entry. Retry with the same details.",
   };
   return <Section title={es ? "Registrar un pago manual" : "Record a manual payment"}>
-    {accounts.length ? <form onSubmit={submit} className="space-y-4">
+    {accounts.length ? <form aria-label={es ? "Registrar un pago manual" : "Record a manual payment"} onSubmit={submit} className="space-y-4">
       <p className="text-sm text-muted-foreground">{es ? "Registra una transferencia o un pago ya realizado." : "Record a transfer or payment that has already been made."}</p>
       <fieldset disabled={busy} className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-[1.35fr_.7fr_1.3fr_auto]">
         <label className="grid gap-1 text-sm font-medium">{es ? "Beneficiario" : "Beneficiary"}
-          <select required className="h-9 rounded-md border bg-white px-2" value={account} onChange={e => setAccount(e.target.value)}>
+          <select name="payoutAccount" required className="h-9 rounded-md border bg-white px-2" value={account} onChange={e => setAccount(e.target.value)}>
             <option value="">{es ? "Selecciona una cuenta" : "Select an account"}</option>
             {accounts.map(a => { const key = a.beneficiary + "/" + a.userId;
               return <option key={key} value={key}>{accountName(a, locale)} · {dollars(a.balance, locale)}</option>; })}
           </select>
         </label>
         <label className="grid gap-1 text-sm font-medium">{es ? "Importe (USD)" : "Amount (USD)"}
-          <Input type="number" required min="0.01" step="0.01" max={selected?.balance} value={amount} onChange={e => setAmount(e.target.value)} />
+          <Input name="payoutAmount" type="number" required min="0.01" step="0.01" max={selected?.balance} value={amount} onChange={e => setAmount(e.target.value)} />
         </label>
         <label className="grid gap-1 text-sm font-medium">{es ? "Referencia del pago" : "Payment reference"}
-          <Input required maxLength={150} value={reference} onChange={e => setReference(e.target.value)} />
+          <Input name="payoutReference" required maxLength={150} value={reference} onChange={e => setReference(e.target.value)} />
         </label>
         <Button type="submit" disabled={!selected || !reference.trim() || busy}>{es ? "Registrar pago" : "Record payment"}</Button>
       </fieldset>
@@ -144,11 +145,12 @@ export function BeneficiaryPayments({ data, page }: { data: PayoutHistory; page:
       {es ? "Volver a saldos por cuenta" : "Back to account balances"}
     </Link>
     <header className="space-y-1">
-      <h1 className="text-3xl font-bold">{es ? "Historial de pagos" : "Payment history"}</h1>
+      <h1 className="text-3xl font-bold">{es ? "Historial de la cuenta" : "Account history"}</h1>
       <p className="text-muted-foreground">{fullName && <>{fullName} · </>}{accountName(data.account, locale)}</p>
     </header>
     {data.schemaPending ? <p>{es ? "El historial aún no está disponible." : "Payment history is not available yet."}</p> : <>
       <EarningsSummary admin rows={data.balances} locale={locale} />
+      {data.expensesAvailable && <AccountExpenseTable rows={data.expenses ?? []} locale={locale} />}
       <PayoutTable rows={data.payouts} locale={locale} admin />
       <Pagination page={page} hasMore={data.hasMore} locale={locale} pageLink={p => payoutHistoryLink(data.account, p)} />
     </>}
@@ -186,6 +188,9 @@ export function AdminProfits({ data, page, editor, asOf }: {
       <EarningsSummary rows={data.balances} locale={locale} admin />
       <BalanceTable rows={accountRows} locale={locale} accountLink={payoutHistoryLink} />
       <RecordPayment balances={data.balances} locale={locale} />
+      {data.expensesAvailable ? <RecordExpense asOf={asOf} locale={locale} missingAccounts={editor?.firstConfirmedPlanId === null} /> :
+        <p className="text-sm text-muted-foreground">{es ? "El registro de gastos aún no está disponible en esta base de datos." : "Expense recording is not yet available in this database."}</p>}
+      {data.expensesAvailable && <AdminExpenseHistory rows={data.expenses ?? []} locale={locale} />}
     </>}
     <StatementDetails title={es ? "Plan de reparto e historial de versiones" : "Profit-sharing plan and version history"} initiallyOpen={!activePlan || editor == null || editor.schemaPending}>
       <PlanPanel data={data} editor={editor} asOf={asOf} locale={locale} />
@@ -235,8 +240,8 @@ export function AdminProfits({ data, page, editor, asOf }: {
           <Evidence key="entry-evidence" value={e.evidence} locale={locale} />] }))} />
     </Section>
     <PayoutTable rows={data.payouts} locale={locale} admin />
-    <Pagination page={page} hasMore={data.hasMore} locale={locale} />
     </StatementDetails>
+    <Pagination page={page} hasMore={data.hasMore} locale={locale} />
     </>}
   </main>;
 }

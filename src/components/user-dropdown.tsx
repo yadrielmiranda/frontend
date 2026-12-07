@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -28,6 +28,7 @@ import {
 import { useAuth } from "@/contexts/AuthContext";
 import { useLoginDialog } from "@/contexts/LoginDialogContext";
 import { logoutUser } from "@/app/api/auth/me/auth.api";
+import { getMyEarningsAccess } from "@/app/api/company-profits.api";
 import { isDealerRole } from "@/lib/rbac";
 import { navigateAfterSessionChange } from "@/lib/auth-session";
 import { PortalInstallMenuItem } from "@/components/pwa/portal-install-button";
@@ -50,6 +51,27 @@ const spanishRoles = new Map([
   ["admin", "Administrador"], ["operator", "Operador"], ["dealer", "Distribuidor"],
   ["client", "Cliente"], ["technician", "Técnico"],
 ]);
+
+function MyEarningsMenuItem({ label, onSelect }: { label: string; onSelect: () => void }) {
+  const [allowed, setAllowed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    getMyEarningsAccess().then(({ canViewMyEarnings }) => {
+      if (active) setAllowed(canViewMyEarnings === true);
+    }).catch(() => { /* Keep the link hidden until access is confirmed. */ });
+    return () => { active = false; };
+  }, []);
+
+  if (!allowed) return null;
+  return (
+    <DropdownMenuItem asChild className="cursor-pointer gap-2 rounded-lg">
+      <Link href="/my-earnings" prefetch={false} onClick={onSelect}>
+        <Wallet className="h-4 w-4 text-slate-500" />
+        {label}
+      </Link>
+    </DropdownMenuItem>
+  );
+}
 
 export function UserDropdown({ locale }: { locale: CompanyLocale }) {
   const { isAuthenticated, user, isLoading } = useAuth();
@@ -189,13 +211,8 @@ export function UserDropdown({ locale }: { locale: CompanyLocale }) {
               {copy.profile}
             </DropdownMenuItem>
 
-            {roleName !== "technician" && (
-              <DropdownMenuItem asChild className="cursor-pointer gap-2 rounded-lg">
-                <Link href="/my-earnings" onClick={() => setIsDropdownOpen(false)}>
-                  <Wallet className="h-4 w-4 text-slate-500" />
-                  {copy.earnings}
-                </Link>
-              </DropdownMenuItem>
+            {isDropdownOpen && (
+              <MyEarningsMenuItem key={user.id} label={copy.earnings} onSelect={() => setIsDropdownOpen(false)} />
             )}
 
             <PortalInstallMenuItem locale={locale} onSelected={() => setIsDropdownOpen(false)} />

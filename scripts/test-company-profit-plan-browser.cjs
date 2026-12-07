@@ -30,6 +30,15 @@ function fixtureProject(dir) {
     'settings/(write)/company-profits/page', 'my-earnings/page']) {
     write('app/' + route + '.jsx', 'export { default } from ' + JSON.stringify('@/app/' + route) + ';');
   }
+  write('app/page.jsx', `
+    import { cookies } from 'next/headers';
+    import { LoginDialogProvider } from '@/contexts/LoginDialogContext';
+    import { AuthProvider } from '@/contexts/AuthContext';
+    import { UserDropdown } from '@/components/user-dropdown';
+    export default async function AccountMenuPage() {
+      const locale = (await cookies()).get('fixture-language')?.value === 'es' ? 'es' : 'en';
+      return <LoginDialogProvider><AuthProvider><UserDropdown locale={locale}/></AuthProvider></LoginDialogProvider>;
+    }`);
   write('app/ready.jsx', `'use client';
     import { usePathname } from 'next/navigation';
     import { useEffect } from 'react';
@@ -111,7 +120,7 @@ async function assertReadOnlyPlan(page, locale, users) {
   assert.match(state.cells[state.headers.indexOf(locale === 'es' ? 'Instalación neta' : 'Net installation')], /Impact Plus 100\s*%/);
 }
 
-async function exercise(page, origin, { db, users, createOrder, makeCharge, cutoff, run: reconcile }) {
+async function exercise(page, origin, { db, users, createOrder, makeCharge, cutoff, run: reconcile }, tokens) {
   assert.equal(cutoff.toISOString(), '2026-12-07T05:00:00.000Z');
   const order = await createOrder('SPLIT-BROWSER');
   assert(order.order.date < cutoff);
@@ -123,6 +132,9 @@ async function exercise(page, origin, { db, users, createOrder, makeCharge, cuto
   // The earlier handler persisted the first receipt without notifying the ledger.
   const previousDraft = await db.companyProfitPlanDraft.create({ data: { yadrielUserId: users.partnerB.id,
     anthonyUserId: users.partnerA.id, materialImpactBps: 7900, authenticYadrielBps: 800 } });
+  const { checkEarningsAccess } = require('./test-company-profit-access-browser.cjs');
+  await checkEarningsAccess(page, origin, users.partnerA, tokens.partnerA, 'es', false);
+  await page.setCookie({ name: 'fixture-session', value: tokens.admin, url: origin, httpOnly: true });
   const posts = [];
   page.on('request', req => {
     if (req.method() === 'POST' && new URL(req.url()).pathname.startsWith('/api/company-profits/plans/'))
@@ -178,7 +190,7 @@ async function exercise(page, origin, { db, users, createOrder, makeCharge, cuto
   assert.equal(await db.companyProfitEntry.count(), 2);
   await openProfitSettings(page, origin, 'en');
   await assertReadOnlyPlan(page, 'en', users);
-  assert.deepEqual(await page.$$eval('main dl dt', rows => rows.map(row => row.textContent)), ['Earned', 'To pay', 'Paid']);
+  assert.deepEqual(await page.$$eval('main dl dt', rows => rows.map(row => row.textContent)), ['Earned', 'Expenses', 'Paid', 'To pay']);
   const payout = await page.waitForSelector('form:has(select option[value="YADRIEL/' + users.partnerA.id + '"])', { visible: true });
   await (await payout.$('select')).select('YADRIEL/' + users.partnerA.id);
   const amountInput = await payout.waitForSelector('input[type="number"][max]');
@@ -194,7 +206,7 @@ async function exercise(page, origin, { db, users, createOrder, makeCharge, cuto
   await page.waitForFunction(ref => Array.from(document.querySelectorAll('td')).some(c => c.textContent === ref), {}, reference);
   const remaining = ((previousCents - 123) / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
   await page.waitForFunction((accountId, balance) => Array.from(document.querySelectorAll('tr')).some(r =>
-    r.cells[0]?.textContent === 'Yadriel · #' + accountId && r.cells[3]?.textContent === balance), {}, users.partnerA.id, remaining);
+    r.cells[0]?.textContent === 'Yadriel · #' + accountId && r.cells[4]?.textContent === balance), {}, users.partnerA.id, remaining);
   await openProfitSettings(page, origin, 'es');
   await assertReadOnlyPlan(page, 'es', users);
   await page.waitForFunction(() => document.body.innerText.includes('Planes y liquidaciones de Company'));
@@ -203,20 +215,30 @@ async function exercise(page, origin, { db, users, createOrder, makeCharge, cuto
     if (!summary.parentElement.open) summary.click();
   });
   await page.waitForFunction(ref => document.body.innerText.includes(ref), {}, reference);
-  const personal = await page.goto(origin + '/my-earnings', { waitUntil: 'domcontentloaded' });
-  assert.equal(personal.status(), 200);
-  await page.waitForFunction(() => document.documentElement.dataset.fixtureRoute === '/my-earnings');
-  assert.deepEqual(await page.$$eval('main dl dt', rows => rows.map(row => row.textContent)), ['Ganado', 'Por recibir', 'Pagado a ti']);
-  assert.equal(await page.$eval('main details', el => el.open), false);
+  for (const [actor, allowed, locale] of [
+    ['admin', false, 'en'], ['client', false, 'es'], ['externalDealer', false, 'en'],
+    ['externalSubdealer', false, 'es'], ['distributor', false, 'en'], ['operator', false, 'es'],
+    ['tech', false, 'en'], ['partnerA', true, 'es'], ['partnerB', true, 'en'], ['dealer', true, 'es'],
+    ['internalDealerZero', true, 'en'], ['internalSubdealer', true, 'es'],
+  ]) {
+    try {
+      await checkEarningsAccess(page, origin, users[actor], tokens[actor], locale, allowed,
+        ['internalDealerZero', 'internalSubdealer'].includes(actor));
+    } catch (error) {
+      throw new Error('Chrome access check failed for ' + actor + ' at ' + new URL(page.url()).pathname, { cause: error });
+    }
+  }
+  console.log('PASS Chrome authenticated account menu, direct personal page, zero-balance participants, role exclusions and independent My referrals link in EN/ES');
+  await page.setCookie({ name: 'fixture-session', value: tokens.admin, url: origin, httpOnly: true });
   await openProfitSettings(page, origin, 'en');
   const accountUrl = '/settings/company-profits?beneficiary=YADRIEL&userId=' + users.partnerA.id;
   const accountLink = await page.waitForSelector('a[href="' + accountUrl + '"]', { visible: true });
   await accountLink.click();
-  await page.waitForFunction(ref => document.querySelector('main h1')?.textContent === 'Payment history' &&
+  await page.waitForFunction(ref => document.querySelector('main h1')?.textContent === 'Account history' &&
     document.body.innerText.includes(ref), {}, reference);
   for (const [beneficiary, userId] of [['ANTHONY', users.partnerB.id], ['IMPACT_PLUS', null], ['DEALER', users.dealer.id]]) {
     await page.goto(origin + '/settings/company-profits?' + new URLSearchParams({ beneficiary, ...(userId ? { userId } : {}) }));
-    assert.equal(await page.$eval('main h1', el => el.textContent), 'Payment history');
+    assert.equal(await page.$eval('main h1', el => el.textContent), 'Account history');
     assert(!await page.evaluate(ref => document.body.innerText.includes(ref), reference));
   }
   const fixtureKey = require('node:crypto').randomUUID;
@@ -229,6 +251,8 @@ async function exercise(page, origin, { db, users, createOrder, makeCharge, cuto
   await page.waitForFunction(ref => document.body.innerText.includes(ref) &&
     document.body.innerText.includes('Paged payment 0') && !document.body.innerText.includes('Paged payment 40'), {}, reference);
   assert.equal(await page.$$eval('main tbody tr', rows => rows.length), 2);
+  await require('./test-company-profit-expenses-browser.cjs').run({ page, origin, db, users,
+    partnerToken: tokens.partnerA, openProfitSettings, action });
   assert.deepEqual(posts.map(p => p.route), [accountsPath]);
   assert.deepEqual(await db.companyProfitPlanAction.findMany({ orderBy: { id: 'asc' } }), savedPlanActions);
   assert.deepEqual(await db.companyProfitPlan.findMany(), [savedPlan]);
@@ -238,23 +262,27 @@ async function exercise(page, origin, { db, users, createOrder, makeCharge, cuto
 
 // Keep Next's compilers and watchers out of the API process. On Windows they can
 // retain cache files beyond next.close(); cleanup follows the child's exit.
-async function serve({ temp, token, admin, api }) {
+async function serve({ temp, sessions, api }) {
   let handler;
   const web = http.createServer(async (req, res) => {
       try {
         const url = new URL(req.url, 'http://127.0.0.1');
         if (!url.pathname.startsWith('/api/')) return await handler(req, res);
-        if (!(req.headers.cookie || '').split('; ').includes('fixture-session=' + token)) {
+        const cookie = (req.headers.cookie || '').split('; ').find(item => item.startsWith('fixture-session='));
+        const session = sessions.find(s => cookie === 'fixture-session=' + s.token);
+        if (!session) {
           res.writeHead(401).end(); return;
         }
         const json = data => { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
-        if (url.pathname === '/api/auth/me') return json({ user: { ...admin, role: { name: 'admin' } } });
+        if (url.pathname === '/api/auth/me') return json({ user: session.user });
+        if (url.pathname === '/api/auth/profile') return json(session.user);
+        if (url.pathname === '/api/notifications') return json([]);
         if (url.pathname === '/api/brandings/company/public') return json({ name: 'Test company' });
         if (!url.pathname.startsWith('/api/company-profits/')) { res.writeHead(404).end(); return; }
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
         const actual = await fetch(new URL(url.pathname.slice(4) + url.search, api), {
-          method: req.method, headers: { 'fixture-actor': 'admin', 'content-type': 'application/json' },
+          method: req.method, headers: { 'fixture-actor': session.actor, 'content-type': 'application/json' },
           ...(chunks.length ? { body: Buffer.concat(chunks) } : {}),
         });
         res.writeHead(actual.status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -288,7 +316,7 @@ exports.run = async function runBrowser(context) {
   assert.match(target.name, /^impact_split_test_[a-f0-9]{32}$/);
   fs.mkdirSync(scratch, { recursive: true });
   const temp = fs.mkdtempSync(path.join(scratch, 'profit-plan-browser-'));
-  const token = randomUUID();
+  const tokens = Object.fromEntries(Object.keys(users).map(actor => [actor, randomUUID()]));
   let server, browser;
   try {
     fixtureProject(temp);
@@ -299,7 +327,9 @@ exports.run = async function runBrowser(context) {
     const startup = Promise.race([once(server, 'message'), once(server, 'exit').then(() => {
       throw new Error('The Next fixture stopped during startup.');
     })]);
-    server.send({ api: api.origin, temp, token, admin: { id: users.admin.id, username: users.admin.username } });
+    const sessions = Object.entries(tokens).map(([actor, sessionToken]) => ({ actor, token: sessionToken,
+      user: { id: users[actor].id, username: users[actor].username, role: { name: users[actor].role.name } } }));
+    server.send({ api: api.origin, temp, sessions });
     const [{ origin, error }] = await startup;
     if (error) throw new Error(error);
     browser = await puppeteer.launch({ headless: true, pipe: true, userDataDir: path.join(temp, 'browser-profile'),
@@ -311,8 +341,8 @@ exports.run = async function runBrowser(context) {
     await page.setRequestInterception(true);
     page.on('request', request => new URL(request.url()).origin === origin ? request.continue() : request.abort());
     page.setDefaultTimeout(45000);
-    await page.setCookie({ name: 'fixture-session', value: token, url: origin, httpOnly: true });
-    try { await exercise(page, origin, context); }
+    await page.setCookie({ name: 'fixture-session', value: tokens.admin, url: origin, httpOnly: true });
+    try { await exercise(page, origin, context, tokens); }
     catch (error) {
       const excerpt = await page.evaluate(() => Array.from(document.querySelectorAll('form')).map(form => ({
         controls: Array.from(form.elements, el => ({ tag: el.tagName, type: el.type,

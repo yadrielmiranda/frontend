@@ -81,7 +81,7 @@ test('Profit sharing navigation follows account access and portal language', () 
     const components = loader({
       '@/components/ui/dropdown-menu': menu, '@/components/ui/button': { Button: 'button' },
       '@/contexts/AuthContext': { useAuth: () => auth }, '@/contexts/LoginDialogContext': { useLoginDialog: () => ({}) },
-      '@/app/api/auth/me/auth.api': {}, '@/lib/auth-session': {},
+      '@/app/api/auth/me/auth.api': {}, '@/app/api/company-profits.api': {}, '@/lib/auth-session': {},
       '@/components/pwa/portal-install-button': { PortalInstallMenuItem: () => null },
       '@/contexts/CompanyBrandingContext': { useCompanyBranding: () => ({ companyName: 'Fixture' }) },
       '@/contexts/PortalLanguageContext': { usePortalLanguage: () => ({ locale }) },
@@ -91,8 +91,9 @@ test('Profit sharing navigation follows account access and portal language', () 
     const { UserDropdown } = components(path.join(sourceRoot, 'components/user-dropdown.tsx'));
     const { SettingsHub } = components(path.join(sourceRoot, 'app/settings/settings-hub.tsx'));
     const { SettingsMenuItems } = components(path.join(sourceRoot, 'components/settings-menu-items.tsx'));
-    const own = links(UserDropdown, { locale }).find(item => item.attributes.href === ownPath);
-    assert.equal(own.text, locale === 'es' ? 'Mis ganancias' : 'My earnings');
+    // Before the account menu obtains a decision from the API it cannot expose
+    // a private link, even for a dealer. The interactive fixture opens the real menu.
+    assert(!links(UserDropdown, { locale }).some(item => item.attributes.href === ownPath));
     auth.user.role.name = 'technician';
     assert(!links(UserDropdown, { locale }).some(item => item.attributes.href === ownPath));
     auth.user.role.name = 'dealer';

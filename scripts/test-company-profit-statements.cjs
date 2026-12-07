@@ -10,7 +10,7 @@ const { renderToStaticMarkup } = require('react-dom/server');
 const at = '2026-12-07T17:00:00Z';
 const dealer = { beneficiary: 'DEALER', userId: 74, earned: '29.40', paid: '10.00', balance: '19.40' };
 const payout = { ...dealer, id: 1, createdAt: at, amount: '10.00', reference: 'receipt-10', recordedById: 77 };
-const personal = { balances: [dealer], entries: [{ ...dealer, id: 11, kind: 'REFUND', amount: '-0.60',
+const personal = { expensesAvailable: true, expenses: [], balances: [dealer], entries: [{ ...dealer, id: 11, kind: 'REFUND', amount: '-0.60',
   status: 'SETTLED', estimateId: 9, createdAt: at, effectiveAt: at }], payouts: [payout], hasMore: false };
 const shares = { material: '100.00', installation: '7.00', impactPlus: '57.00', yadriel: '25.00',
   anthony: '25.00', dealer: '29.40', subdealer: '0.00' };
@@ -20,7 +20,10 @@ const charge = { ...shares, stripeChargeId: 'ch_example', estimateId: 9, effecti
 const cutoff = '2026-12-07T05:00:00.000Z';
 const currentPlan = { id: 1, version: 1, effectiveAt: cutoff, validatedAt: at, enabled: true,
   yadrielUserId: 92, anthonyUserId: 93, materialImpactBps: 5000, authenticYadrielBps: 5000, installationImpactBps: 10000 };
-const admin = { cutoffAt: cutoff, recoveryIncomplete: true, pendingCount: 1, pendingCaptures: [{
+const expense = { id: 23, scope: 'SHARED', date: '2026-12-07', concept: 'Fixture mileage', amount: '20.01', recordedById: 77,
+  allocations: [{ beneficiary: 'IMPACT_PLUS', userId: null, amount: '5.00' }, { beneficiary: 'YADRIEL', userId: 92, amount: '7.51' },
+    { beneficiary: 'ANTHONY', userId: 93, amount: '7.50' }] };
+const admin = { expensesAvailable: true, expenses: [expense], cutoffAt: cutoff, recoveryIncomplete: true, pendingCount: 1, pendingCaptures: [{
   stripeChargeId: 'ch_waiting', estimateId: 51, effectiveAt: cutoff, estimate: { number: 'EST51', order: null } }],
   receiptReviews: [{ receiptId: 88, stripeChargeId: null, reason: 'RECEIPT_IDENTITY' }], receiptReviewCount: 1,
   unverifiedPayments: [{ paymentId: 87, estimateId: 52, stripeReference: 'pi_unverified_fixture' }],
@@ -40,10 +43,12 @@ function assertNoDraftWorkflow(markup) {
 }
 
 function fixture(locale) {
-  let role = 'admin', cursor = 0, fail = false, refreshes = 0, keys = 0;
+  let role = 'admin', access = false, cursor = 0, fail = false, refreshes = 0, keys = 0;
   const state = [], requests = [], submitted = [], controls = new Map(), cache = new Map();
   const remember = fn => (type, props, key) => {
     if (['form', 'select', 'input'].includes(type)) controls.set(type + (props.type ?? ''), props);
+    if (type === 'form' && props['aria-label']) controls.set(props['aria-label'], props);
+    if (type === 'fieldset' && props.onChange) controls.set('expenseFields', props);
     if (props?.name) controls.set(props.type === 'radio' ? props.value : props.name, props);
     return fn(type, props, key);
   };
@@ -57,7 +62,7 @@ function fixture(locale) {
       useRef(initial) { const i = cursor++; return state[i] ??= { current: initial }; },
     },
     'react/jsx-runtime': { ...runtime, jsx: remember(runtime.jsx), jsxs: remember(runtime.jsxs) },
-    'next/link': 'a',
+    'next/link': ({ prefetch, ...props }) => React.createElement('a', props),
     'next/navigation': { notFound() { throw Error('not found'); }, useRouter: () => ({ refresh() { refreshes++; } }) },
     '@/contexts/PortalLanguageContext': { usePortalLanguage: () => ({ locale }) },
     '@/components/ui/input': { Input: 'input' },
@@ -70,13 +75,35 @@ function fixture(locale) {
     '@/lib/factory-payments': { newFactoryPaymentRequestId: () => 'fixture-' + (++keys) },
     '@/app/api/_base': { isApiError: error => Boolean(error?.status) },
     '@/app/api/company-profits.api': {
-      getMyEarnings: async page => { requests.push(['me', page]); return personal; },
+      getMyEarningsAccess: async () => { requests.push(['access']); return { canViewMyEarnings: access }; },
+      getMyEarnings: async page => {
+        requests.push(['me', page]);
+        if (fail) throw fail;
+        return personal;
+      },
       getProfitAdmin: async page => { requests.push(['admin', page]); return admin; },
+      getProfitPayoutHistory: async (beneficiary, userId, page) => {
+        requests.push(['account', beneficiary, userId, page]);
+        return { account: { beneficiary, userId: Number(userId) }, owner: { firstName: 'Example', lastName: 'One' },
+          balances: [{ beneficiary, userId: Number(userId), earned: '10.00', expenses: '7.51', paid: '0.00', balance: '2.49', carryforward: '0.00' }],
+          expensesAvailable: true, expenses: [{ id: 23, beneficiary, date: expense.date, concept: expense.concept, amount: '7.51' }],
+          payouts: [], hasMore: false };
+      },
       getProfitPlanEditor: async () => { requests.push(['editor']); return editor; },
       saveProfitAccounts: async data => {
         submitted.push(['accounts', data]);
         if (fail) throw fail === true ? Error('simulated timeout') : fail;
         return { ...currentPlan, ...data };
+      },
+      previewProfitExpense: async data => {
+        submitted.push(['preview', data]);
+        if (fail) throw fail;
+        return { ...data, allocations: expense.allocations, oddCentBeneficiary: 'YADRIEL' };
+      },
+      recordProfitExpense: async data => {
+        submitted.push(['expense', data]);
+        if (fail) throw fail;
+        return expense;
       },
       recordProfitPayout: async data => { submitted.push(data); if (fail) throw Error('simulated timeout'); },
     },
@@ -100,13 +127,14 @@ function fixture(locale) {
   const adminPage = load(path.join(src, 'app/settings/(write)/company-profits/page.tsx')).default;
   const ownPage = load(path.join(src, 'app/my-earnings/page.tsx')).default;
   const { PlanPanel } = load(path.join(src, 'components/company-profits/plan-panel.tsx'));
-  const { EarningsSummary } = load(path.join(src, 'components/company-profits/statement.tsx'));
-  return { requests, submitted, controls, PlanPanel, EarningsSummary,
-    session(next) { role = next; }, fail(next) { fail = next; }, refreshes: () => refreshes,
-    page(which, page = '1') { return (which === 'admin' ? adminPage : ownPage)({ searchParams: Promise.resolve({ page }) }); },
+  const { EarningsSummary, MyEarnings } = load(path.join(src, 'components/company-profits/statement.tsx'));
+  const { RecordExpense } = load(path.join(src, 'components/company-profits/expenses.tsx'));
+  return { requests, submitted, controls, PlanPanel, EarningsSummary, MyEarnings, RecordExpense,
+    session(next, allowed = false) { role = next; access = allowed; }, fail(next) { fail = next; }, refreshes: () => refreshes,
+    page(which, page = '1', filter = {}) { return (which === 'admin' ? adminPage : ownPage)({ searchParams: Promise.resolve({ page, ...filter }) }); },
     render(element) { cursor = 0; controls.clear(); return renderToStaticMarkup(element); },
     change(name, value) { controls.get(name).onChange({ target: { value } }); },
-    submit() { return controls.get('form').onSubmit({ preventDefault() {} }); },
+    submit(label = 'form') { return controls.get(label).onSubmit({ preventDefault() {} }); },
   };
 }
 
@@ -114,7 +142,7 @@ function fixture(locale) {
   for (const locale of ['en', 'es']) {
     const es = locale === 'es', f = fixture(locale);
     const zeroSummary = f.render(React.createElement(f.EarningsSummary, { rows: [], locale }));
-    assert.equal((zeroSummary.match(/\$0\.00/g) ?? []).length, 3);
+    assert.equal((zeroSummary.match(/\$0\.00/g) ?? []).length, 4);
     assert(zeroSummary.includes(es ? 'Por recibir' : 'To receive'));
     const payableSummary = f.render(React.createElement(f.EarningsSummary, { admin: true, locale, rows: [
       dealer, { beneficiary: 'ANTHONY', earned: '-4.00', balance: '-4.00', paid: '0.00' },
@@ -125,19 +153,25 @@ function fixture(locale) {
     for (const role of [null, 'technician', 'operator', 'dealer', 'client']) {
       f.session(role);
       await assert.rejects(f.page('admin'), /not found/);
-      if (!role || role === 'technician') await assert.rejects(f.page('own'), /not found/);
+      await assert.rejects(f.page('own'), /not found/);
     }
-    assert.deepEqual(f.requests, []);
-    f.session('dealer');
+    assert.deepEqual(f.requests, Array.from({ length: 4 }, () => ['access']));
+    f.requests.length = 0;
+    f.session('dealer', true);
     const own = f.render(await f.page('own'));
-    assert.deepEqual(f.requests, [['me', 1]]);
+    assert.deepEqual(f.requests, [['access'], ['me', 1]]);
     for (const label of [es ? 'Mis ganancias' : 'My earnings', es ? 'Reembolso' : 'Refund', '19.40', 'receipt-10']) assert(own.includes(label));
     assert.doesNotMatch(own, /ch_example|Yadriel|Anthony|Impact Plus|83\.00|#77|<form/);
+    const revoked = fixture(locale);
+    revoked.session('dealer', true);
+    revoked.fail({ status: 403 });
+    await assert.rejects(revoked.page('own'), /not found/);
+    assert.deepEqual(revoked.requests, [['access'], ['me', 1]]);
 
     f.session('admin');
     await assert.rejects(f.page('admin', '-1'), /not found/);
     const page = await f.page('admin', '2'), html = f.render(page);
-    assert.deepEqual(f.requests, [['me', 1], ['admin', 2], ['editor']]);
+    assert.deepEqual(f.requests, [['access'], ['me', 1], ['admin', 2], ['editor']]);
     assertNoDraftWorkflow(html);
     assert(html.includes(cutoff));
     assert(html.includes(es ? 'La conciliación de recibos se volverá a intentar.' : 'Receipt reconciliation will be retried.'));
@@ -148,19 +182,74 @@ function fixture(locale) {
       es ? 'Falta el costo real de fábrica' : 'Awaiting actual factory cost', 'Authentic (subtotal)', 'Yadriel', 'Anthony', '?page=3']) {
       assert(html.includes(label), label);
     }
-    f.change('select', 'DEALER/74');
-    f.change('inputnumber', '3.20');
-    f.change('input', ' receipt-320 ');
+    f.change('payoutAccount', 'DEALER/74');
+    f.change('payoutAmount', '3.20');
+    f.change('payoutReference', ' receipt-320 ');
     f.render(page);
     f.fail(true);
-    await f.submit();
+    const paymentForm = es ? 'Registrar un pago manual' : 'Record a manual payment';
+    await f.submit(paymentForm);
     assert(f.render(page).includes(es ? 'Reintenta con los mismos datos' : 'Retry with the same details'));
     f.fail(false);
-    await f.submit();
+    await f.submit(paymentForm);
     assert(f.render(page).includes(es ? 'Pago registrado.' : 'Payment recorded.'));
     assert.deepEqual(f.submitted, Array(2).fill({ beneficiary: 'DEALER', userId: 74, amount: '3.20', reference: 'receipt-320', requestKey: 'fixture-1' }));
     assert.equal(f.refreshes(), 1);
     console.log('PASS ' + locale + ' route access, personal privacy, admin ledger and manual payment retry');
+
+    for (const required of [expense.concept, '#23', '#77', '$20.01', '$7.51', '$7.50',
+      es ? 'Historial de gastos' : 'Expense history', es ? 'Registrar gasto' : 'Record expense']) assert(html.includes(required), required);
+    const expenseFixture = fixture(locale);
+    const form = React.createElement(expenseFixture.RecordExpense, { locale, asOf: Date.parse(at), missingAccounts: false });
+    const previewLabel = es ? 'Vista previa del gasto' : 'Preview expense';
+    expenseFixture.render(form);
+    expenseFixture.change('scope', 'SHARED'); expenseFixture.change('concept', '  Fixture mileage  ');
+    expenseFixture.change('amount', '20.01'); expenseFixture.render(form);
+    expenseFixture.change('authenticAmount', '15.01'); expenseFixture.change('impactPlusAmount', '6');
+    expenseFixture.render(form); assert(expenseFixture.controls.get(previewLabel).disabled);
+    await expenseFixture.submit(); assert.deepEqual(expenseFixture.submitted, []);
+    expenseFixture.change('impactPlusAmount', '5'); expenseFixture.render(form);
+    await expenseFixture.submit();
+    let preview = expenseFixture.render(form);
+    for (const part of ['#92', '#93', '$5.00', '$7.51', '$7.50']) assert(preview.includes(part), part);
+    // The parent fieldset receives input changes in Chrome. An edit invalidates the prior preview.
+    expenseFixture.change('concept', 'Updated mileage'); expenseFixture.controls.get('expenseFields').onChange();
+    preview = expenseFixture.render(form); assert(!preview.includes('$7.51'));
+    await expenseFixture.submit(); expenseFixture.render(form);
+    expenseFixture.fail({ status: 409, data: { code: 'EXPENSE_PREVIEW_CHANGED' } }); await expenseFixture.submit();
+    const stale = expenseFixture.render(form);
+    assert(stale.includes(es ? 'Vuelve a calcular la vista previa' : 'Preview the expense again'));
+    assert(!stale.includes('$7.51') && expenseFixture.controls.has(previewLabel));
+    expenseFixture.fail(false); await expenseFixture.submit(); expenseFixture.render(form);
+    expenseFixture.fail(Error('lost response')); await expenseFixture.submit();
+    assert(expenseFixture.render(form).includes(es ? 'Reintenta con los mismos datos.' : 'Retry with the same details.'));
+    expenseFixture.fail(false); await Promise.all([expenseFixture.submit(), expenseFixture.submit()]);
+    assert(expenseFixture.render(form).includes((es ? 'Gasto registrado' : 'Expense recorded') + ' · #23'));
+    assert.deepEqual(expenseFixture.submitted.map(row => row[0]), ['preview', 'preview', 'expense', 'preview', 'expense', 'expense']);
+    const body = expenseFixture.submitted[4][1];
+    assert.deepEqual(expenseFixture.submitted[5][1], body);
+    assert.deepEqual(body, { scope: 'SHARED', date: '2026-12-07', amount: '20.01', concept: 'Updated mileage', authenticAmount: '15.01',
+      impactPlusAmount: '5', expectedYadrielUserId: 92, expectedAnthonyUserId: 93, expectedOddCentBeneficiary: 'YADRIEL', requestKey: 'fixture-2' });
+    assert.equal(expenseFixture.refreshes(), 2);
+    const blocked = fixture(locale);
+    const blockedForm = React.createElement(blocked.RecordExpense, { locale, asOf: Date.parse(at), missingAccounts: true });
+    blocked.render(blockedForm); blocked.change('scope', 'AUTHENTIC'); blocked.change('amount', '10'); blocked.change('concept', 'Fixture cost');
+    assert(blocked.render(blockedForm).includes(es ? 'Vincula las cuentas' : 'Link Yadriel'));
+    assert(blocked.controls.get(previewLabel).disabled); await blocked.submit(); assert.equal(blocked.submitted.length, 0);
+    blocked.change('scope', 'IMPACT_PLUS'); blocked.render(blockedForm); assert(!blocked.controls.get(previewLabel).disabled);
+    const person = fixture(locale);
+    const personalExpense = { id: 23, date: expense.date, concept: expense.concept, beneficiary: 'YADRIEL', amount: '7.51' };
+    const statement = person.render(React.createElement(person.MyEarnings, { page: 1, data: { entries: [], payouts: [], hasMore: false,
+      expensesAvailable: true, expenses: [personalExpense], balances: [{ beneficiary: 'YADRIEL', userId: 92, expenses: '7.51',
+        earned: '5.00', paid: '0.00', balance: '0.00', carryforward: '2.51' }] } }));
+    for (const own of ['Fixture mileage', '$7.51', '$2.51', es ? 'Arrastre pendiente' : 'Carryforward']) assert(statement.includes(own), own);
+    assert.doesNotMatch(statement, /Impact Plus|Anthony|#93|#77|20\.01|7\.50|beneficiary accounts/i);
+    const historyFixture = fixture(locale);
+    const accountHistory = historyFixture.render(await historyFixture.page('admin', '1', { beneficiary: 'YADRIEL', userId: '92' }));
+    assert.deepEqual(historyFixture.requests, [['account', 'YADRIEL', '92', 1]]);
+    for (const term of [es ? 'Historial de la cuenta' : 'Account history', expense.concept, '$7.51', '$2.49']) assert(accountHistory.includes(term), term);
+    assert.doesNotMatch(accountHistory, /Impact Plus|Anthony|#93|20\.01|7\.50/);
+    console.log('PASS ' + locale + ' expense preview, stale deductions, invalid splits, missing accounts, retries, post-save, personal history and carryforward');
 
     const a = fixture(locale);
     const setupEditor = { ...editor, firstConfirmedPlanId: null, latestPublishedPlanId: null };
