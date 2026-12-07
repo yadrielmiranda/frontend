@@ -524,6 +524,17 @@ function assertSingleHungBeadWidths(html, width, height, glasses) {
   beads.forEach((bead, index) => {
     const [face, gasket] = tags(bead, 'rect');
     const glass = glasses[index];
+    const joints = tags(bead, 'path').find(path => path['data-part'] === 'bead-corner-joints');
+    const segments = [...joints.d.matchAll(/M ([\d.e+-]+) ([\d.e+-]+) L ([\d.e+-]+) ([\d.e+-]+)/g)];
+    assert.equal(segments.length, 4, 'Each bead has four square end joints');
+    segments.forEach((segment, corner) => {
+      const [x1, y1, x2, y2] = segment.slice(1).map(Number);
+      const onLeft = corner % 2 === 0;
+      nearly(x1, Number(face.x) + (onLeft ? 0 : Number(face.width)));
+      nearly(x2, onLeft ? glass.x - lip : glass.x + glass.width + lip);
+      nearly(y1, y2);
+      nearly(y2, corner < 2 ? glass.y - lip : glass.y + glass.height + lip);
+    });
     nearly(Number(gasket['stroke-width']), lip);
     nearly(glass.x - Number(face.x), depth);
     nearly(glass.y - Number(face.y), depth);
@@ -532,8 +543,78 @@ function assertSingleHungBeadWidths(html, width, height, glasses) {
   });
 }
 
+function assertSingleHungPocket(html, screenEnabled) {
+  const rectangles = tags(html, 'rect');
+  const part = name => rectangles.find(rect => rect['data-part'] === name);
+  const rail = part('meeting-rail');
+  const sash = part('operable-sash');
+  const frame = part('outer-frame');
+  const pixel = Math.max(Number(frame.width), Number(frame.height)) / 180;
+  const tracks = html.match(/<g\b[^>]*data-part="sash-tracks"[^>]*>([\s\S]*?)<\/g>/)[1];
+  const [left, right] = tags(tracks, 'rect');
+  const reveal = Number(sash.x) - Number(rail.x);
+  assert.ok(reveal > 0 && reveal <= 1.25 * pixel + 1e-7, 'Only a fine jamb line separates the moving sash from the opening');
+  nearly(reveal, Number(left.width));
+  nearly(Number(rail.x) + Number(rail.width) - Number(sash.x) - Number(sash.width), Number(right.width));
+  nearly(Number(right.width), reveal);
+  const sill = Number(left.y) + Number(left.height);
+  nearly(sill, Number(sash.y) + Number(sash.height));
+  nearly(sill, Number(right.y) + Number(right.height));
+  const beads = glazingBeads(html);
+  const lowerBead = beads[1];
+  const face = tags(lowerBead, 'rect')[0];
+  const outline = tags(lowerBead, 'path').find(path => !path['data-part']);
+  const divider = part('fixed-panel-divider');
+  const bottomRail = tags(html, 'path').find(path => path['data-part'] === 'sash-bottom-rail');
+  assert.ok(bottomRail, 'The sash has a separate solid bottom rail below its glazing bead');
+  assert.notEqual(bottomRail.fill, 'none');
+  const edges = bottomRail.d.match(/^M (\S+) (\S+) V (\S+) H (\S+) V (\S+)( Z)?$/);
+  assert.ok(edges, 'The bottom rail spans the sash from its glazing bead to the sill');
+  const [railLeft, leftSeat, railTop, railRight, rightSeat] = edges.slice(1, 6).map(Number);
+  nearly(railLeft, Number(sash.x));
+  nearly(railRight, Number(sash.x) + Number(sash.width));
+  nearly(railTop, Number(face.y) + Number(face.height));
+  nearly(leftSeat, sill);
+  nearly(rightSeat, sill);
+  assert.equal(outline.d.endsWith('Z'), false, 'The lower bead shares its bottom seam with the rail');
+  assert.equal(Boolean(edges[6]), !divider, 'The divider supplies the contact seam when a fixed lite is below');
+  const headBead = tags(beads[0], 'rect')[0];
+  const headFlange = Number(headBead.y) - Number(frame.y);
+  const windowSvg = tags(html, 'svg').find(node => node['data-authentic-evolution-family'] === 'SINGLE_HUNG_WINDOW');
+  const unitsPerInch = Number(frame.width) / Number(windowSvg['data-width']);
+  nearly(sill - railTop, Math.min(1.5 * unitsPerInch, headFlange));
+  const fixedBead = divider && tags(beads.at(-1), 'rect')[0];
+  const flangeTop = fixedBead ? Number(fixedBead.y) + Number(fixedBead.height) : sill;
+  const sillFlange = Number(frame.y) + Number(frame.height) - flangeTop;
+  nearly(sillFlange, headFlange);
+  if (divider) {
+    nearly(Number(divider.y), sill);
+    nearly(Number(divider.height), Number(rail.x) - Number(frame.x));
+  }
+  assert.doesNotMatch(html, /data-part="bottom-flange-bevel"/);
+  const railBottom = Number(rail.y) + Number(rail.height);
+  assert.ok(Number(sash.y) <= railBottom, 'The sash reaches the meeting rail');
+
+  const mesh = rectangles.find(rect => rect['data-screen-part'] === 'MESH');
+  assert.equal(Boolean(mesh), screenEnabled);
+  if (!screenEnabled) return;
+  const screen = clipFor(html, tags(html, 'g').find(group => group['data-screen-style']));
+  nearly(screen.x, Number(rail.x));
+  nearly(screen.width, Number(rail.width));
+  nearly(screen.y, railBottom);
+  nearly(screen.y + screen.height, sill);
+  const side = Number(mesh.x) - screen.x;
+  const head = Number(mesh.y) - screen.y;
+  assert.ok(side > 0 && head > 0, 'The mesh sits inside its screen rails');
+  nearly(screen.x + screen.width - Number(mesh.x) - Number(mesh.width), side);
+  nearly(sill - Number(mesh.y) - Number(mesh.height), head);
+  const glass = clipFor(html, tags(html, 'g').find(group => group['data-indicator-panel'] === 'X'));
+  assert.ok(Number(mesh.x) < glass.x && Number(mesh.x) + Number(mesh.width) > glass.x + glass.width);
+  assert.ok(Number(mesh.y) < glass.y && Number(mesh.y) + Number(mesh.height) >= glass.y + glass.height - 1e-7);
+}
+
 for (const configuration of ['Equal Lites', 'Unequal Lites']) test(`Serie 150 ${configuration} preview uses the approved vector profiles, grids and optional screen`, () => {
-  for (const [width, height, screenEnabled] of [[30, 50, false], [48, 60, true], [40, 40, false]]) {
+  for (const [width, height, screenEnabled] of [[36, 60, false], [36, 60, true], [30, 50, false], [48, 60, true], [40, 40, false]]) {
     const html = render(PieceDiagram, {
       diagramFamily: 'SINGLE_HUNG', brandName: 'Eco Windows Systems', systemName: 'Serie 150',
       configuration, piece: { width, height, sashHeight: height / 4 }, frameColorHex: '#45403E',
@@ -564,22 +645,8 @@ for (const configuration of ['Equal Lites', 'Unequal Lites']) test(`Serie 150 ${
     for (const [i, bead] of beads.entries()) {
       const glass = [topGlass, bottomGlass][i];
       const [face, gasket] = tags(bead, 'rect');
-      const joints = tags(bead, 'path')[0];
-      assert.equal(joints['data-part'], 'bead-corner-joints');
       assert.equal(gasket['data-part'], 'rubber-gasket');
       const lip = Number(gasket['stroke-width']);
-      if (i === 0) {
-        const segments = [...joints.d.matchAll(/M ([\d.e+-]+) ([\d.e+-]+) L ([\d.e+-]+) ([\d.e+-]+)/g)];
-        assert.equal(segments.length, 4);
-        segments.forEach((segment, corner) => {
-          const [, x1, y1, x2, y2] = segment;
-          const onLeft = corner % 2 === 0;
-          nearly(Number(x1), Number(face.x) + (onLeft ? 0 : Number(face.width)));
-          nearly(Number(x2), onLeft ? glass.x - lip : glass.x + glass.width + lip);
-          nearly(Number(y1), Number(y2));
-          nearly(Number(y2), corner < 2 ? glass.y - lip : glass.y + glass.height + lip);
-        });
-      }
       assert.ok(Number(face.x) < Number(gasket.x) - lip / 2);
       nearly(Number(gasket.x) + lip / 2, glass.x);
       nearly(Number(gasket.y) + lip / 2, glass.y);
@@ -595,8 +662,9 @@ for (const configuration of ['Equal Lites', 'Unequal Lites']) test(`Serie 150 ${
     const fixedBead = tags(beads[0], 'rect')[0];
     const drawingPixel = Math.max(Number(frame.width), Number(frame.height)) / 180;
     nearly(Number(rail.height), 9.5 * drawingPixel);
-    nearly(bottomGlass.x - topGlass.x, 3.8 * drawingPixel);
-    nearly(topGlass.width - bottomGlass.width, 2 * 3.8 * drawingPixel);
+    const sashInset = Number(sash.x) - Number(rail.x);
+    nearly(bottomGlass.x - topGlass.x, sashInset);
+    nearly(topGlass.width - bottomGlass.width, 2 * sashInset);
     nearly(Number(rail.y), Number(fixedBead.y) + Number(fixedBead.height));
     nearly(Number(rail.x), Number(fixedBead.x));
     nearly(Number(rail.width), Number(fixedBead.width));
@@ -608,25 +676,10 @@ for (const configuration of ['Equal Lites', 'Unequal Lites']) test(`Serie 150 ${
     assert.ok(Number(railShadow.y) + Number(railShadow.height) <= bottomGlass.y);
     assert.doesNotMatch(html, /data-part="sash-sill-gap"/);
     assert.equal(sash.stroke, 'none');
-    const tracks = html.match(/<g\b[^>]*data-part="sash-tracks"[^>]*>([\s\S]*?)<\/g>/)[1];
-    const outerBottom = Number(frame.y) + Number(frame.height);
     const sideFlange = Number(fixedBead.x) - Number(frame.x);
     nearly(sideFlange, 9 * drawingPixel);
-    const bevel = tags(html, 'polygon').find(part => part['data-part'] === 'bottom-flange-bevel');
-    assert.equal(bevel.stroke, 'none');
-    assert.match(bevel.fill, /^url\(#.+\)$/);
-    const [topLeft, , bottomRight, bottomLeft] = bevel.points.split(' ').map(pair => pair.split(',').map(Number));
-    assert.ok(topLeft[1] < bottomLeft[1]);
-    nearly(bottomLeft[0], Number(fixedBead.x));
-    nearly(bottomRight[0], Number(fixedBead.x) + Number(fixedBead.width));
-    nearly(outerBottom - bottomLeft[1], sideFlange);
-    for (const track of tags(tracks, 'rect')) {
-      nearly(outerBottom - (Number(track.y) + Number(track.height)), sideFlange);
-    }
-    if (screenEnabled) {
-      const mesh = rectangles.find(rect => rect['data-screen-part'] === 'MESH');
-      nearly(Number(mesh.y), bottomGlass.y);
-    }
+    nearly(Number(fixedBead.y) - Number(frame.y), 10 * drawingPixel);
+    assertSingleHungPocket(html, screenEnabled);
   }
 });
 
@@ -749,20 +802,7 @@ for (const { label, configuration, series } of standardShCatalog) test(`Catalog 
     const groups = tags(html, 'g');
     const indicator = groups.find(group => group['data-indicator-panel'] === 'X');
     assert.deepEqual(clipFor(html, indicator), operable);
-    const mesh = tags(html, 'rect').find(rect => rect['data-screen-part'] === 'MESH');
-    assert.equal(Boolean(mesh), screenEnabled);
-    if (mesh) {
-      const screen = clipFor(html, groups.find(group => group['data-screen-style']));
-      const sash = tags(html, 'rect').find(rect => rect['data-part'] === 'operable-sash');
-      nearly(screen.y + screen.height, Number(sash.y) + Number(sash.height));
-      assert.ok(screen.y >= fixed.y + fixed.height);
-      nearly(Number(mesh.y), operable.y);
-      assert.ok(screen.x < Number(mesh.x));
-      nearly(Number(mesh.x), operable.x);
-      nearly(Number(mesh.width), operable.width);
-      assert.ok(Number(mesh.y) + Number(mesh.height) >= operable.y + operable.height);
-      assert.ok(Number(mesh.y) + Number(mesh.height) <= screen.y + screen.height);
-    }
+    assertSingleHungPocket(html, screenEnabled);
   }
 });
 
@@ -840,6 +880,7 @@ for (const { label, configuration, series } of standardShCatalog) {
     };
     const html = render(PieceReportCard, { piece, displayMark: 'S1', showPrices: false });
     assertSingleHungScreen(html);
+    assertSingleHungPocket(html, true);
     assert.match(html, /data-layer="SINGLE_HUNG_VECTOR_FRAME"/);
     assert.equal(tags(html, 'image').length, 0);
     assert.equal(bars(html).length, 7);
@@ -943,18 +984,18 @@ test('Serie 155 vectors keep the center sash and both rails between three framed
     const sashEnd = Number(sash.y) + Number(sash.height);
     assert.ok(Number(sash.y) <= center.y && sashEnd >= center.y + center.height);
     assert.ok(sashEnd <= bottom.y);
+    assertSingleHungPocket(html, false);
   }
 });
 test('SH/FIX confines an explicitly requested screen to the center sash and its support', () => {
   const html = shOverFix({ screenEnabled: true, muntin: resolved(shFixPanels(['O', 'X', 'O'])) });
-  const [, center, fixed] = panels(html).map(group => clipFor(html, group));
+  const [, , fixed] = panels(html).map(group => clipFor(html, group));
   const rects = tags(html, 'rect');
-  const mesh = rects.find(rect => rect['data-screen-part'] === 'MESH');
-  const sash = rects.find(rect => rect['data-part'] === 'operable-sash');
-  const support = Number(sash.y) + Number(sash.height);
-  nearly(Number(mesh.y), center.y);
-  nearly(Number(mesh.width), center.width);
-  assert.ok(Number(mesh.y) + Number(mesh.height) <= support && support < fixed.y);
+  const divider = rects.find(rect => rect['data-part'] === 'fixed-panel-divider');
+  const screen = clipFor(html, tags(html, 'g').find(group => group['data-screen-style']));
+  assertSingleHungPocket(html, true);
+  nearly(screen.y + screen.height, Number(divider.y));
+  assert.ok(screen.y + screen.height < fixed.y);
 });
 for (const codes of [['T', 'C', 'B'], ['O', 'X', 'O']]) {
   test(`SH/FIX 38x70 windowHeight50 draws Top/Center/Bottom Panel 2x2 with ${codes.join('/')}`, () => {
@@ -994,6 +1035,7 @@ test('Saved Serie155 SH/FIX report renders Top/Center/Bottom grids and preserves
   const piece = { ...shFixReportPiece(saved(shFixPanels(['O', 'X', 'O'], counts))), screen: true };
   const html = render(PieceReportCard, { piece, displayMark: 'SH1', showPrices: false });
   assertSingleHungScreen(html);
+  assertSingleHungPocket(html, true);
   assert.match(html, /data-layer="SINGLE_HUNG_VECTOR_FRAME"/);
   assert.equal(tags(html, 'image').length, 0);
   assertShFixGrid(html, counts);
