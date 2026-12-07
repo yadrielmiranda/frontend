@@ -3,7 +3,7 @@ import { isCompanyPublicRoute } from "./company-public-routes";
 // Only these portal pages currently render their main content in both languages.
 export function isLocalizedPortalPage(pathname: string): boolean {
   const path = pathname.replace(/\/+$/, "") || "/";
-  return ["/", "/login", "/login/register", "/estimates", "/estimates/new"].includes(path)
+  return ["/", "/login", "/login/register", "/estimates", "/estimates/new", "/my-earnings", "/settings/company-profits"].includes(path)
     || /^\/login\/dealer-registration\/[^/]+$/.test(path)
     || /^\/estimates\/\d+(?:\/edit)?$/.test(path)
     || /^\/(orders|installations)(?:\/\d+)?$/.test(path);

@@ -29,6 +29,7 @@ import {
   Warehouse,
 } from "lucide-react";
 import { useCompanyBranding } from "@/contexts/CompanyBrandingContext";
+import { usePortalLanguage } from "@/contexts/PortalLanguageContext";
 
 type SettingsHubProps = {
   isAdmin: boolean;
@@ -41,6 +42,7 @@ type SettingsItem = {
   icon: React.ElementType;
   color: string;
   show?: boolean;
+  lang?: "en" | "es";
 };
 
 function SettingsCard({ item }: { item: SettingsItem }) {
@@ -49,6 +51,7 @@ function SettingsCard({ item }: { item: SettingsItem }) {
   return (
     <Link
       href={item.href}
+      lang={item.lang}
       className="group rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-red-200 hover:shadow-md"
     >
       <div className="flex items-start gap-4">
@@ -103,6 +106,7 @@ function SettingsSection({
 
 export function SettingsHub({ isAdmin }: SettingsHubProps) {
   const { companyName } = useCompanyBranding();
+  const { locale } = usePortalLanguage();
   const catalogItems: SettingsItem[] = [
     {
       title: "Brands",
@@ -290,6 +294,15 @@ export function SettingsHub({ isAdmin }: SettingsHubProps) {
   ];
 
   const administrationItems: SettingsItem[] = [
+    {
+      title: locale === "es" ? "Reparto de ganancias de la empresa" : "Company profit sharing",
+      description: locale === "es" ? "Revisa los planes por orden y registra pagos manuales." : "Review each order’s plan and record manual payouts.",
+      href: "/settings/company-profits",
+      icon: CircleDollarSign,
+      color: "bg-emerald-50 text-emerald-600",
+      show: isAdmin,
+      lang: locale,
+    },
     {
       title: "Registration Analytics",
       description: "See campaign registrations and where visitors stop.",

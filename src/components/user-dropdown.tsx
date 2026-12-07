@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   BadgeCheck,
@@ -11,6 +12,7 @@ import {
   User,
   UserCircle,
   Gift,
+  Wallet,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -34,12 +36,12 @@ import type { CompanyLocale } from "@/components/company/company-content";
 const accountCopy = {
   en: {
     signIn: "Sign in", account: "Account", accountMenu: "Account menu", loading: "Loading...",
-    profile: "Profile", branding: "My Branding", referrals: "My referrals", logOut: "Log out",
+    profile: "Profile", branding: "My Branding", referrals: "My referrals", earnings: "My earnings", logOut: "Log out",
     signInPrompt: "Sign in to access your workspace.",
   },
   es: {
     signIn: "Iniciar sesión", account: "Cuenta", accountMenu: "Menú de cuenta", loading: "Cargando…",
-    profile: "Perfil", branding: "Mi marca", referrals: "Mis referidos", logOut: "Cerrar sesión",
+    profile: "Perfil", branding: "Mi marca", referrals: "Mis referidos", earnings: "Mis ganancias", logOut: "Cerrar sesión",
     signInPrompt: "Inicia sesión para acceder a tu espacio de trabajo.",
   },
 };
@@ -186,6 +188,15 @@ export function UserDropdown({ locale }: { locale: CompanyLocale }) {
               <UserCircle className="h-4 w-4 text-slate-500" />
               {copy.profile}
             </DropdownMenuItem>
+
+            {roleName !== "technician" && (
+              <DropdownMenuItem asChild className="cursor-pointer gap-2 rounded-lg">
+                <Link href="/my-earnings" onClick={() => setIsDropdownOpen(false)}>
+                  <Wallet className="h-4 w-4 text-slate-500" />
+                  {copy.earnings}
+                </Link>
+              </DropdownMenuItem>
+            )}
 
             <PortalInstallMenuItem locale={locale} onSelected={() => setIsDropdownOpen(false)} />
 

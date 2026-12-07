@@ -80,6 +80,7 @@ const spanishLabels = {
   "Price Profiles": "Perfiles de precios",
   "Installation coverage": "Cobertura de instalación",
   "Administration": "Administración",
+  "Company profit sharing": "Reparto de ganancias de la empresa",
   "Referral Rewards": "Recompensas por referidos",
   "Registration Analytics": "Estadísticas de registro",
   "Warehouse & Delivery": "Almacén y entregas",
@@ -390,6 +391,15 @@ export function SettingsMenuItems({
       <DropdownMenuLabel className="px-2 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
         {t("Administration")}
       </DropdownMenuLabel>
+
+      {isAdmin && (
+        <DropdownMenuItem asChild className={itemClass}>
+          <Link href="/settings/company-profits">
+            <CircleDollarSign className={iconClass} />
+            {t("Company profit sharing")}
+          </Link>
+        </DropdownMenuItem>
+      )}
 
       {isAdmin && (
         <DropdownMenuItem asChild className={itemClass}>
