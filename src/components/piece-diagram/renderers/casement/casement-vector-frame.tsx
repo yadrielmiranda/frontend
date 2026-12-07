@@ -21,14 +21,13 @@ export function casementFrameGeometry(frame: Rect, unitsPerInch: number, kind: "
   return { frame, sash, bead, glass, unit };
 }
 
-export function CasementVectorFrame({ geometry, frameColor, idPrefix }: {
-  geometry: ReturnType<typeof casementFrameGeometry>; frameColor: string; idPrefix: string;
+export function CasementVectorFrame({ geometry, frameColor }: {
+  geometry: ReturnType<typeof casementFrameGeometry>; frameColor: string;
 }) {
   const { frame, sash, bead, glass, unit } = geometry;
   const [r, g, b] = [1, 3, 5].map(start => parseInt(frameColor.slice(start, start + 2), 16));
   const dark = 0.2126 * r + 0.7152 * g + 0.0722 * b < 45;
   const joint = frameColor === "#FFFFFF" ? whiteWindowLines.joint : shadeDoorColor(frameColor, dark ? 0.22 : -0.32);
-  const faceId = `${idPrefix}-face`;
   const face = sash ?? frame;
   const faceRight = face.x + face.width;
   const faceBottom = face.y + face.height;
@@ -39,17 +38,10 @@ export function CasementVectorFrame({ geometry, frameColor, idPrefix }: {
   return (
     <g data-layer="CASEMENT_VECTOR_FRAME" fill={frameColor} stroke={joint}
       color={frameColor === "#FFFFFF" ? "#535A5B" : "#202223"} strokeWidth={0.07 * unit}>
-      <defs>
-        <linearGradient id={faceId} x2="1" y2="1">
-          <stop stopColor={shadeDoorColor(frameColor, 0.05)} />
-          <stop offset="0.55" stopColor={frameColor} />
-          <stop offset="1" stopColor={shadeDoorColor(frameColor, -0.035)} />
-        </linearGradient>
-      </defs>
-      <rect {...frame} data-part="outer-frame" fill={sash ? frameColor : `url(#${faceId})`} />
+      <rect {...frame} data-part="outer-frame" />
       {sash && (
         <>
-          <rect {...sash} data-part="operable-sash" fill={`url(#${faceId})`} />
+          <rect {...sash} data-part="operable-sash" />
           <path fill="none" stroke={shadeDoorColor(frameColor, 0.22)} strokeWidth={highlight}
             d={`M ${sash.x + highlight} ${faceBottom - highlight} V ${sash.y + highlight} H ${faceRight - highlight}`} />
         </>

@@ -210,7 +210,7 @@ function customAssetHref(basePath: string | undefined, filename: string) {
 function StructuralBase({ href, geometry, idPrefix, frameColor }: {
   href?: string; geometry: ReturnType<typeof casementFrameGeometry>; idPrefix: string; frameColor: string;
 }) {
-  if (href === undefined) return <CasementVectorFrame geometry={geometry} frameColor={frameColor} idPrefix={idPrefix} />;
+  if (href === undefined) return <CasementVectorFrame geometry={geometry} frameColor={frameColor} />;
   const { frame } = geometry;
   const finishId = `${idPrefix}-frame`;
   return (

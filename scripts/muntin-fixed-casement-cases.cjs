@@ -109,6 +109,19 @@ module.exports = function register(ctx) {
   }
 
   for (const configuration of casementConfigurations) {
+    test(`Casement ${configuration} uses the selected solid finish on the frame and sash`, () => {
+      for (const frameColorHex of ['#FFFFFF', '#443F3B']) {
+        const html = render(casementComponent(configuration), { ...casementProps(configuration), frameColorHex });
+        const frameGroup = tags(html, 'g').find(group => group['data-layer'] === 'CASEMENT_VECTOR_FRAME');
+        assert.equal(frameGroup.fill, frameColorHex);
+        const parts = configuration === 'O' ? ['outer-frame'] : ['outer-frame', 'operable-sash'];
+        for (const part of parts) {
+          const face = tags(html, 'rect').find(node => node['data-part'] === part);
+          assert.equal(face.fill ?? frameGroup.fill, frameColorHex, part);
+        }
+      }
+    });
+
     test(`Casement ${configuration} renders a clipped one-inch grid below indicators with unchanged Full View`, () => {
       const Component = casementComponent(configuration);
       const code = configuration === 'O' ? 'O' : 'X';
