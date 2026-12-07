@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Banknote, Copy, RefreshCw, Users, Wallet } from "lucide-react";
 import { toast } from "sonner";
+import { usePortalLanguage } from "@/contexts/PortalLanguageContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -29,6 +30,8 @@ function requestId() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 export function ReferralDashboard({ userId }: { userId: number }) {
+  const { locale } = usePortalLanguage();
+  const spanish = locale === "es";
   const [data, setData] = useState<Dashboard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -95,7 +98,7 @@ export function ReferralDashboard({ userId }: { userId: number }) {
   const amountCents = moneyInCents(amount);
   const validAmount = amountCents != null && amountCents > 0 && amountCents <= Math.round(Number(data?.balances.available ?? 0) * 100) && amountCents >= Math.round(Number(data?.minimumWithdrawal ?? 0) * 100);
   return <main className="container mx-auto max-w-7xl space-y-6 px-4 py-10">
-    <header className="flex flex-wrap items-start justify-between gap-4"><div><h1 className="text-3xl font-bold tracking-tight">My referrals</h1><p className="mt-2 text-muted-foreground">Invite new clients and earn rewards on their material purchases.</p></div><Button variant="outline" disabled={loading || busy} onClick={() => void reload()}><RefreshCw className={`mr-2 h-4 w-4 ${loading ? "animate-spin" : ""}`} />Refresh</Button></header>
+    <header className="flex flex-wrap items-start justify-between gap-4"><div><h1 className="text-3xl font-bold tracking-tight">{spanish ? "Clientes que invité" : "Customers I invited"}</h1><p className="mt-2 text-muted-foreground">{spanish ? "Invita clientes y gana recompensas por sus compras de materiales elegibles." : "Invite customers and earn rewards on eligible material purchases."}</p></div><Button variant="outline" disabled={loading || busy} onClick={() => void reload()}><RefreshCw className={`mr-2 h-4 w-4 ${loading ? "animate-spin" : ""}`} />Refresh</Button></header>
     {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>}
     {!data ? <p role="status" className="py-10 text-center text-muted-foreground">{loading ? "Loading your referrals…" : "Your referrals could not be loaded. Please refresh to try again."}</p> : <>
       {Number(data.balances.adjustmentDebt ?? 0) > 0 && <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">Your rewards include an adjustment of {referralMoney(data.balances.adjustmentDebt ?? 0)} from a return or material change. New available rewards will cover this amount before another withdrawal can be requested.</p>}

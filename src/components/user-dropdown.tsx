@@ -11,7 +11,6 @@ import {
   LogOut,
   User,
   UserCircle,
-  Gift,
   Wallet,
 } from "lucide-react";
 
@@ -37,12 +36,12 @@ import type { CompanyLocale } from "@/components/company/company-content";
 const accountCopy = {
   en: {
     signIn: "Sign in", account: "Account", accountMenu: "Account menu", loading: "Loading...",
-    profile: "Profile", branding: "My Branding", referrals: "My referrals", earnings: "My earnings", logOut: "Log out",
+    profile: "Profile", branding: "My Branding", earnings: "My earnings", logOut: "Log out",
     signInPrompt: "Sign in to access your workspace.",
   },
   es: {
     signIn: "Iniciar sesión", account: "Cuenta", accountMenu: "Menú de cuenta", loading: "Cargando…",
-    profile: "Perfil", branding: "Mi marca", referrals: "Mis referidos", earnings: "Mis ganancias", logOut: "Cerrar sesión",
+    profile: "Perfil", branding: "Mi marca", earnings: "Mis ganancias", logOut: "Cerrar sesión",
     signInPrompt: "Inicia sesión para acceder a tu espacio de trabajo.",
   },
 };
@@ -229,11 +228,6 @@ export function UserDropdown({ locale }: { locale: CompanyLocale }) {
                 {copy.branding}
               </DropdownMenuItem>
             )}
-
-            {(roleName === "dealer" || roleName === "client") && <DropdownMenuItem
-              className="cursor-pointer gap-2 rounded-lg"
-              onClick={() => { setIsDropdownOpen(false); router.push("/referrals"); }}
-            ><Gift className="h-4 w-4 text-slate-500" />{copy.referrals}</DropdownMenuItem>}
 
             <DropdownMenuSeparator />
 

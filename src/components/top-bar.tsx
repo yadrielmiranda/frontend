@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -19,7 +20,7 @@ import {
 } from "@/components/ui/sheet";
 import { UserDropdown } from "@/components/user-dropdown";
 import { SettingsMenuItems } from "./settings-menu-items";
-import { Menu, FileText, ShoppingBag, ShoppingCart, Settings, Hammer, Warehouse, Users } from "lucide-react";
+import { Menu, FileText, ShoppingBag, ShoppingCart, Settings, Hammer, Warehouse, Users, Gift, ChevronDown } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
 import brandLogo from "../../public/logo.png";
@@ -32,11 +33,17 @@ const navigationCopy = {
   en: {
     portal: "Impact Windows Portal", navigation: "Navigation", open: "Open navigation menu", close: "Close menu",
     estimates: "Estimates", installations: "Installations", orders: "Orders", materials: "Materials",
+    myNetwork: "My network", referrals: "Customer referrals",
+    dealerDetail: "Invite and manage dealers in your network.",
+    referralDetail: "Invite customers and earn rewards on eligible material purchases.",
     myDealers: "My dealers", dealerNetwork: "Dealer network", warehouse: "Warehouse", settings: "Settings",
   },
   es: {
     portal: "Portal de ventanas de impacto", navigation: "Navegación", open: "Abrir menú de navegación", close: "Cerrar menú",
     estimates: "Cotizaciones", installations: "Instalaciones", orders: "Órdenes", materials: "Materiales",
+    myNetwork: "Mi red", referrals: "Referidos de clientes",
+    dealerDetail: "Invita y administra distribuidores en tu red.",
+    referralDetail: "Invita clientes y gana recompensas por sus compras de materiales elegibles.",
     myDealers: "Mis distribuidores", dealerNetwork: "Red de distribuidores", warehouse: "Almacén", settings: "Configuración",
   },
 };
@@ -57,9 +64,16 @@ function TopBar() {
     { href: "/installations", label: copy.installations, icon: Hammer },
     { href: "/orders", label: copy.orders, icon: ShoppingBag },
     { href: "/materials", label: copy.materials, icon: ShoppingCart },
-    { href: "/dealers", label: role === "dealer" ? copy.myDealers : copy.dealerNetwork, icon: Users, visible: ["dealer", "admin", "operator"].includes(role ?? "") },
-    { href: "/warehouse", label: copy.warehouse, icon: Warehouse, visible: canAccessWarehouse(role) },
-  ].filter(link => link.visible !== false);
+  ];
+  const networkLinks = [
+    ...(["dealer", "admin", "operator"].includes(role ?? "") ? [{
+      href: "/dealers", label: role === "dealer" ? copy.myDealers : copy.dealerNetwork,
+      icon: Users, detail: copy.dealerDetail,
+    }] : []),
+    ...(role === "dealer" || role === "client" ? [{
+      href: "/referrals", label: copy.referrals, icon: Gift, detail: copy.referralDetail,
+    }] : []),
+  ];
   const isSettingsActive = pathname.startsWith("/settings");
   const hasStaffNavigation = canAccessWarehouse(role) || canAccessSettings(role);
   const desktopMenuVisibility = hasStaffNavigation ? "hidden 2xl:flex" : "hidden xl:flex";
@@ -74,6 +88,72 @@ function TopBar() {
     active
       ? "bg-red-50 text-red-700 hover:bg-red-50 hover:text-red-700"
       : "text-slate-700 hover:bg-slate-100 hover:text-slate-950";
+
+  const isActive = (href: string) => pathname === href || pathname.startsWith(href + "/");
+  const closeMobileMenu = () => setMobileMenuOpen(false);
+  function renderNavigation(mobile: boolean) {
+    const linkClass = (active: boolean) => (mobile ? "w-full justify-start " + mobileNavButtonClass(active) : navButtonClass(active));
+    const iconClass = mobile ? "mr-2 h-4 w-4" : "h-4 w-4";
+    function renderLink({ href, label, icon: Icon }: (typeof links)[number]) {
+      const active = isActive(href);
+      return (
+        <Button key={href} variant="ghost" className={linkClass(active)} asChild>
+          <Link href={href} aria-current={active ? "page" : undefined} onClick={mobile ? closeMobileMenu : undefined}>
+            <Icon aria-hidden="true" className={iconClass} />{label}
+          </Link>
+        </Button>
+      );
+    }
+    return <>
+      {links.map(renderLink)}
+      {networkLinks.length === 1 && renderLink(networkLinks[0])}
+      {networkLinks.length === 2 && (mobile ? (
+        <details className="group">
+          <summary className={"flex cursor-pointer list-none items-center gap-2 rounded-md px-4 py-2 text-sm font-medium [&::-webkit-details-marker]:hidden " + mobileNavButtonClass(networkLinks.some(({ href }) => isActive(href)))}>
+            <Users aria-hidden="true" className={iconClass} />{copy.myNetwork}
+            <ChevronDown aria-hidden="true" className="ml-auto h-3 w-3 group-open:rotate-180" />
+          </summary>
+          <div className="ml-4 mt-1 space-y-1 border-l pl-2">
+            {networkLinks.map(({ href, label, icon: Icon, detail }) => (
+              <Link key={href} href={href} aria-label={label} aria-describedby={"mobile-network-detail-" + href.slice(1)}
+                aria-current={isActive(href) ? "page" : undefined} onClick={closeMobileMenu}
+                className={"flex items-start gap-2 rounded-md px-3 py-2 text-sm " + mobileNavButtonClass(isActive(href))}>
+                <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                <span className="flex flex-col gap-0.5">
+                  <span className="font-medium">{label}</span>
+                  <span id={"mobile-network-detail-" + href.slice(1)} className="text-xs text-muted-foreground">{detail}</span>
+                </span>
+              </Link>
+            ))}
+          </div>
+        </details>
+      ) : (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" className={linkClass(networkLinks.some(({ href }) => isActive(href)))}>
+              <Users aria-hidden="true" className={iconClass} />{copy.myNetwork}
+              <ChevronDown aria-hidden="true" className="h-3 w-3" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent lang={locale} align="center" className="w-64">
+            {networkLinks.map(({ href, label, icon: Icon, detail }) => (
+              <DropdownMenuItem key={href} asChild className="items-start px-3 py-2">
+                <Link href={href} aria-label={label} aria-describedby={"network-detail-" + href.slice(1)}
+                  aria-current={isActive(href) ? "page" : undefined}>
+                  <Icon aria-hidden="true" className="mt-0.5 size-4" />
+                  <span className="flex flex-col gap-0.5">
+                    <span className="font-medium">{label}</span>
+                    <span id={"network-detail-" + href.slice(1)} className="text-xs text-muted-foreground">{detail}</span>
+                  </span>
+                </Link>
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ))}
+      {canAccessWarehouse(role) && renderLink({ href: "/warehouse", label: copy.warehouse, icon: Warehouse })}
+    </>;
+  }
 
   useEffect(() => {
     setMounted(true);
@@ -138,17 +218,7 @@ function TopBar() {
 
         {isAuthenticated && (
           <nav aria-label={copy.navigation} className={`shrink-0 items-center gap-1 ${desktopMenuVisibility}`}>
-            {links.map(({ href, label, icon: Icon }) => {
-              const active = pathname === href || pathname.startsWith(href + "/");
-              return (
-                <Button key={href} variant="ghost" className={navButtonClass(active)} asChild>
-                  <Link href={href} aria-current={active ? "location" : undefined}>
-                    <Icon className="h-4 w-4" />
-                    {label}
-                  </Link>
-                </Button>
-              );
-            })}
+            {renderNavigation(false)}
 
             {canAccessSettings(role) && (
               <DropdownMenu>
@@ -191,17 +261,7 @@ function TopBar() {
                   </SheetHeader>
 
                   <nav aria-label={copy.navigation} className="mt-6 flex flex-col gap-3 overflow-y-auto">
-                    {links.map(({ href, label, icon: Icon }) => {
-                      const active = pathname === href || pathname.startsWith(href + "/");
-                      return (
-                        <Button key={href} variant="ghost" className={`w-full justify-start ${mobileNavButtonClass(active)}`} asChild>
-                          <Link href={href} aria-current={active ? "location" : undefined}>
-                            <Icon className="mr-2 h-4 w-4" />
-                            {label}
-                          </Link>
-                        </Button>
-                      );
-                    })}
+                    {renderNavigation(true)}
 
                     {canAccessSettings(role) && (
                       <DropdownMenu>

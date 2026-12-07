@@ -14,9 +14,9 @@ exports.checkEarningsAccess = async function checkEarningsAccess(page, origin, u
   assert.equal(access.status(), 200, user.username);
   assert.deepEqual(await access.json(), { canViewMyEarnings: allowed }, user.username);
   const menu = await page.waitForSelector('[role="menu"][data-state="open"]', { visible: true });
-  const menuItems = await menu.$$eval('[role="menuitem"]', items => items.map(item => item.textContent));
-  assert.equal(menuItems.includes(es ? 'Mis referidos' : 'My referrals'),
-    ['dealer', 'client'].includes(user.role.name), user.username + ' referrals');
+  assert.equal(await menu.$('a[href="/referrals"]'), null, user.username + ' referrals moved out of account menu');
+  const labels = await menu.$$eval('[role="menuitem"]', items => items.map(item => item.textContent.trim()));
+  assert(!labels.some(label => ['My referrals', 'Mis referidos', 'Customer referrals', 'Referidos de clientes'].includes(label)));
   if (allowed) {
     const link = await menu.waitForSelector('a[href="/my-earnings"]', { visible: true });
     assert.equal(await link.evaluate(el => el.textContent), es ? 'Mis ganancias' : 'My earnings');
