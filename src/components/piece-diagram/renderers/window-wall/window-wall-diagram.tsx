@@ -21,6 +21,7 @@ import {
 } from "../glass-appearance";
 import { MuntinLayer, type MuntinGlassPanel, type ResolvedMuntin } from "../muntin-layer";
 import { doorFinish } from "../door-finish";
+import { whiteWindowLines } from "../window-frame-lines";
 
 export type WindowWallDimension = number | string;
 export type WindowWallAttachment = "NONE" | "LEFT" | "RIGHT";
@@ -363,6 +364,11 @@ export function WindowWallDiagram({
   const frameColor = normalizeFrameColor(frameColorHex);
   const namespace = safeId(`${idNamespace ?? "ae-window-wall"}-${reactId}`);
   const finish = doorFinish(frameColor);
+  const perimeterStroke = {
+    stroke: finish(whiteWindowLines.joint, -0.38),
+    strokeWidth: 0.75,
+    vectorEffect: "non-scaling-stroke",
+  } as const;
   const productScale = Math.min(
     PRODUCT_REGION.width / resolvedWidth,
     PRODUCT_REGION.height / resolvedHeight,
@@ -536,24 +542,18 @@ export function WindowWallDiagram({
       <g data-layer="WINDOW_WALL_STRUCTURE" data-artwork="vector">
         {/* The exposed faces share the selected finish; the returns and seams
             below describe the individual overlapping modules. */}
-        <rect {...frame} fill={frameColor} stroke={finish("#A7B0AF", -0.27)} strokeWidth={gasketStrokeWidth * 0.55}
-          data-part="window-wall-frame" />
         <path d={`M${frame.x} ${frame.y}H${frame.x + frame.width}V${frame.y + frame.height}H${frame.x}Z
           ${attachmentLeftPadding ? `M${frame.x - attachmentLeftPadding} ${frame.y + glassInsetTop / 2}H${frame.x}V${frame.y + frame.height - glassInsetBottom / 2}H${frame.x - attachmentLeftPadding}Z` : ""}
           ${attachmentRightPadding ? `M${frame.x + frame.width} ${frame.y + glassInsetTop / 2}H${frame.x + frame.width + attachmentRightPadding}V${frame.y + frame.height - glassInsetBottom / 2}H${frame.x + frame.width}Z` : ""}`}
           fill={frameColor} data-part="window-wall-profile-face" />
-        <path d={`M${frame.x} ${frame.y}H${frame.x + frame.width} M${frame.x} ${frame.y}V${frame.y + frame.height}`}
-          fill="none" stroke="white" strokeOpacity=".7" strokeWidth={gasketStrokeWidth * 0.6} />
-        <path d={`M${frame.x} ${frame.y + frame.height}H${frame.x + frame.width}V${frame.y}`}
-          fill="none" stroke={finish("#899593", -0.38)} strokeWidth={gasketStrokeWidth * 0.6} />
-
         {attachment !== "NONE" && <g data-part="window-wall-attachment" data-attachment={attachment}>
           <rect x={attachment === "LEFT" ? frame.x - attachmentLeftPadding : frame.x + frame.width}
             y={frame.y + glassInsetTop / 2}
             width={attachmentLeftPadding || attachmentRightPadding}
             height={frame.height - (glassInsetTop + glassInsetBottom) / 2}
-            fill="none" stroke={finish("#A7B0AF", -0.27)} strokeWidth={gasketStrokeWidth * 0.55} />
+            fill="none" {...perimeterStroke} />
         </g>}
+        <rect {...frame} fill={frameColor} {...perimeterStroke} data-part="window-wall-frame" />
 
         {panels.map((panel) => {
           const profile = innerProfileRect(panel, glazingBead, jointWidth);

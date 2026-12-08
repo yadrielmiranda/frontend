@@ -291,6 +291,32 @@ module.exports = function register(ctx) {
       assert.equal(tags(html, 'rect').filter(item => item['data-glass-effect'] === 'TINT').length, glazing.length);
     }
   });
+  test('White Window Wall keeps the shared frame joint visible along all four outside edges', async () => {
+    const sharp = require('sharp');
+    const { whiteWindowLines } = load('components/piece-diagram/renderers/window-frame-lines.ts');
+    for (const activeOptionName of ['None', 'Left Attachment', 'Right Attachment']) {
+      const html = render(WindowWallDiagram, { ...wallProps, frameColorHex: '#FFFFFF', activeOptionName });
+      const outer = activeOptionName === 'None'
+        ? tags(html, 'rect').find(item => item['data-part'] === 'window-wall-frame')
+        : tags(html.match(/<g\b[^>]*data-part="window-wall-attachment"[^>]*>([\s\S]*?)<\/g>/)[1], 'rect')[0];
+      assert.equal(outer.stroke, whiteWindowLines.joint);
+      assert.equal(outer['vector-effect'], 'non-scaling-stroke');
+      const { x, y, width, height } = rect(outer);
+      const edges = [
+        ['top', x + width / 4, y], ['bottom', x + width / 4, y + height],
+        ['left', x, y + height / 4], ['right', x + width, y + height / 4],
+      ];
+      for (const [edge, cx, cy] of edges) {
+        // Sample the final paint, including any highlights drawn over the edge.
+        const viewBox = [cx - 24, cy - 24, 48, 48].join(' ');
+        const sample = html.replace(/<svg\b[^>]*>/, `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="${viewBox}">`);
+        const { data, info } = await sharp(Buffer.from(sample), { density: 288 })
+          .flatten({ background: 'white' }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+        const center = (Math.floor(info.height / 2) * info.width + Math.floor(info.width / 2)) * info.channels;
+        assert.ok(data[center] < 240, `${activeOptionName}: ${edge} edge must remain visible on white`);
+      }
+    }
+  });
   test('Window Wall tint, privacy, coating and grids share the actual glass cutouts between profiles', () => {
     const html = render(WindowWallDiagram, { ...wallProps, horizontalHeights: [24.125, 60.875],
       glassTintHex: '#91A4AF', hasPrivacy: true, hasCoating: true, muntin: resolved(wallPanels()) });
