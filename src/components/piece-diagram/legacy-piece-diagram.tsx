@@ -1020,7 +1020,8 @@ export function PieceDiagramPlaceholder({
   className,
   diagramFamily,
   dimensionMode,
-}: Pick<PieceDiagramProps, "className" | "diagramFamily" | "dimensionMode" | "locale">) {
+  message,
+}: Pick<PieceDiagramProps, "className" | "diagramFamily" | "dimensionMode" | "locale"> & { message?: string }) {
   return (
     <div
       className={[
@@ -1032,7 +1033,7 @@ export function PieceDiagramPlaceholder({
       data-dimension-mode={dimensionMode}
     >
       <p className="max-w-xs text-sm text-slate-500">
-        {locale === "es" ? "Completa los datos de la pieza para ver la vista previa." : "Complete the piece details to see the preview."}
+        {message ?? (locale === "es" ? "Completa los datos de la pieza para ver la vista previa." : "Complete the piece details to see the preview.")}
       </p>
     </div>
   );

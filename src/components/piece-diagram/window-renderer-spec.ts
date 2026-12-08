@@ -196,17 +196,14 @@ function resolveSingleHung(
     explicitConfiguration || explicitLayout || explicitSplit,
   );
 
+  // Accept the current SH/FX catalog name and the earlier SH/FIX and SH OVER FIX names.
   const overFixPattern =
-    /\bSH\s*(?:\/\s*FIX|[-\s]*OVER[-\s]*FIX|[-\s]+FIX)\b/;
+    /^SH(?:\s*\/\s*|[-\s]*OVER[-\s]*|[-\s]+)FI?X(?: EQUAL LITES)?$/;
 
   function layoutFromLabel(value: string): AuthenticSingleHungSpec["configuration"] | null {
     const normalized = normalizeLabel(value);
 
-    if (
-      overFixPattern.test(normalized) ||
-      normalized === "SH OVER FIX" ||
-      normalized === "SH OVER FIX EQUAL LITES"
-    ) {
+    if (overFixPattern.test(normalized)) {
       return "SH_OVER_FIX_EQUAL_LITES";
     }
 

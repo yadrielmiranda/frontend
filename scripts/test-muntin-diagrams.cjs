@@ -1030,6 +1030,48 @@ const shFixReportPiece = (pieceMuntin) => ({
   conf: { conf: 'SH/FIX Equal Lites', diagramSpec: { renderer: 'SINGLE_HUNG_WINDOW', configuration: 'SH_OVER_FIX_EQUAL_LITES' } },
   pieceMuntin,
 });
+function serie155PreviewAndReport(conf, diagramSpec, fColor = { color: 'White', hexCode: '#FFFFFF' }) {
+  const piece = { ...shFixReportPiece(null), width: '36', bran: { name: 'Eco Windows Systems' },
+    conf: { conf, diagramSpec }, fColor };
+  const preview = render(PieceDiagram, {
+    diagramFamily: piece.prod.diagramFamily, brandName: piece.bran.name, systemName: piece.syst.name,
+    configuration: conf, diagramSpec, dimensionMode: 'STANDARD', screenEnabled: false,
+    piece: { width: 36, height: 70, windowHeight: 50 }, frameColorHex: fColor.hexCode,
+  });
+  const report = render(PieceReportCard, { piece, displayMark: 'SH1', showPrices: false });
+  assert.match(report, /data-piece-diagram-id="123"/);
+  return [preview, report];
+}
+test('Catalog SH/FX Equal Lites resolves three vector lights and the chosen finish in preview and report', () => {
+  for (const [color, hexCode] of [['White', '#FFFFFF'], ['Bronze', '#45403E']]) {
+    for (const html of serie155PreviewAndReport('SH/FX Equal Lites', null, { color, hexCode })) {
+      const groups = tags(html, 'g');
+      const frame = groups.find(group => group['data-layer'] === 'SINGLE_HUNG_VECTOR_FRAME');
+      assert.equal(frame?.fill, hexCode);
+      assert.equal(tags(html, 'image').length, 0);
+      assert.match(html, /data-window-height="50"/);
+      const lights = groups.filter(group => group['data-indicator-panel']).map(group => ({
+        code: group['data-indicator-panel'], glass: clipFor(html, group),
+      })).sort((top, bottom) => top.glass.y - bottom.glass.y);
+      assert.deepEqual(lights.map(light => light.code), ['O', 'X', 'O_FIXED_LOWER']);
+      assert.ok(tags(html, 'rect').some(rect => rect['data-part'] === 'fixed-panel-divider'));
+      assertSingleHungPocket(html, false);
+    }
+  }
+});
+test('Serie 155 leaves unrecognized catalog configurations without a drawing unless they identify the fixed lite layout explicitly', () => {
+  for (const label of ['SH/OT Equal Lites', 'Custom Design', 'SH/FX Custom Equal Lites']) {
+    for (const html of serie155PreviewAndReport(label, null)) {
+      assert.ok(html.includes('data-diagram-state="unavailable"'), `Unexpected drawing for ${label}`);
+      assert.doesNotMatch(html, /<(?:svg|image|img)\b/i);
+    }
+  }
+  const metadata = { renderer: 'SINGLE_HUNG_WINDOW', configuration: 'SH_OVER_FIX_EQUAL_LITES' };
+  for (const html of serie155PreviewAndReport('Custom Design', metadata)) {
+    assert.match(html, /data-layer="SINGLE_HUNG_VECTOR_FRAME"/);
+    assert.match(html, /data-indicator-panel="O_FIXED_LOWER"/);
+  }
+});
 test('Saved Serie155 SH/FIX report renders Top/Center/Bottom grids and preserves PDF capture', () => {
   const counts = [[2, 2], [3, 2], [2, 4]];
   const piece = { ...shFixReportPiece(saved(shFixPanels(['O', 'X', 'O'], counts))), screen: true };

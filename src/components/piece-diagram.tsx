@@ -8,6 +8,7 @@ import { PivotDoorDiagram } from "./piece-diagram/renderers/pivot-door/pivot-doo
 
 import {
   PieceDiagram as LegacyPieceDiagram,
+  PieceDiagramPlaceholder,
   type PieceDiagramData,
   type PieceDiagramVariant,
 } from "./piece-diagram/legacy-piece-diagram";
@@ -627,6 +628,25 @@ export function PieceDiagram({
     configuration,
     diagramSpec,
   });
+  const seriesCode = systemName?.trim().replace(/^series?\s+/i, "");
+  if (
+    diagramFamily === "SINGLE_HUNG" &&
+    seriesCode === "155" &&
+    (resolvedSpec?.renderer !== "SINGLE_HUNG_WINDOW" || resolvedSpec.configuration !== "SH_OVER_FIX_EQUAL_LITES")
+  ) {
+    const unavailableMessage = locale === "es"
+      ? "Dibujo no disponible para esta configuración."
+      : "Drawing unavailable for this configuration.";
+    return (
+      <PieceDiagramPlaceholder
+        locale={locale}
+        className={className}
+        diagramFamily={diagramFamily}
+        dimensionMode={dimensionMode}
+        message={configuration?.trim() ? unavailableMessage : undefined}
+      />
+    );
+  }
   const fixedDimensions =
     resolvedSpec?.renderer === "FIXED_WINDOW_SHAPE"
       ? resolveFixedDimensions(resolvedSpec.shape, normalizedPiece)
@@ -695,7 +715,6 @@ export function PieceDiagram({
     className: rendererClasses,
   } as const;
 
-  const seriesCode = systemName?.trim().replace(/^series?\s+/i, "");
   let renderedDiagram: React.ReactNode = null;
 
   if (resolvedSpec.renderer === "FIXED_WINDOW_SHAPE") {
