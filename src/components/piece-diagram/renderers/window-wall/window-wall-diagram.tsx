@@ -47,7 +47,6 @@ type Rect = GlassOverlayRect;
 
 type PanelGeometry = Readonly<{
   index: number;
-  frame: Rect;
   glass: Rect;
   cells: readonly Rect[];
 }>;
@@ -202,33 +201,9 @@ function normalizeHorizontalHeights(
   return [...unique].sort((left, right) => left - right);
 }
 
-function resolvePanelCells({
-  glass,
-  horizontalHeights,
-  totalHeight,
-}: {
-  glass: Rect;
-  horizontalHeights: readonly number[];
-  totalHeight: number;
-}): Rect[] {
-  const physicalBoundaries = [0, ...horizontalHeights, totalHeight];
-  const cells: Rect[] = [];
-
-  for (let row = 0; row < physicalBoundaries.length - 1; row += 1) {
-    const fromBottom = physicalBoundaries[row];
-    const toBottom = physicalBoundaries[row + 1];
-    const y = glass.y + (1 - toBottom / totalHeight) * glass.height;
-    const height = ((toBottom - fromBottom) / totalHeight) * glass.height;
-    cells.push({ x: glass.x, y, width: glass.width, height });
-  }
-
-  return cells;
-}
-
 function windowWallMuntinCells(
   muntin: ResolvedMuntin | null | undefined,
   panels: readonly PanelGeometry[],
-  horizontalJointHeight: number,
 ): { muntin: ResolvedMuntin; glassPanels: MuntinGlassPanel[] } | null {
   if (!muntin || !panels.length || !muntin.panels.length) return null;
   const selection = muntin.panels[0];
@@ -236,8 +211,8 @@ function windowWallMuntinCells(
   // expanded data is compatible only when all entries describe the same grid.
   if (muntin.panels.some((panel) => panel.horizontalLites !== selection.horizontalLites
     || panel.verticalLites !== selection.verticalLites)) return null;
-  const columns = panels.map((panel) => visiblePanelCells(panel, horizontalJointHeight)
-    .sort((left, right) => left.y - right.y));
+  // Glass cells follow the entered heights from the bottom. Muntins use reading order.
+  const columns = panels.map((panel) => [...panel.cells].reverse());
   const rows = columns[0].length;
   const glassPanels: MuntinGlassPanel[] = [];
   const mappedPanels: ResolvedMuntin["panels"] = [];
@@ -253,15 +228,6 @@ function windowWallMuntinCells(
     }
   }
   return { muntin: { ...muntin, panels: mappedPanels }, glassPanels };
-}
-
-// Every effect and grid follows the daylight opening left by the transoms.
-function visiblePanelCells(panel: PanelGeometry, horizontalJointHeight: number): Rect[] {
-  return panel.cells.map((cell, index) => {
-    const insetTop = index < panel.cells.length - 1 ? horizontalJointHeight / 2 : 0;
-    const insetBottom = index > 0 ? horizontalJointHeight / 2 : 0;
-    return { ...cell, y: cell.y + insetTop, height: cell.height - insetTop - insetBottom };
-  });
 }
 
 function innerProfileRect(panel: PanelGeometry, bead: number, jointWidth: number): Rect {
@@ -434,8 +400,23 @@ export function WindowWallDiagram({
       frame.height * INTERNAL_JOINT_WIDTH_RATIO,
     ),
   );
-  const glassTop = frame.y + glassInsetTop;
-  const glassBottom = frame.y + frame.height - glassInsetBottom;
+  // Horizontal heights locate transom centers from the outside bottom of the frame.
+  const frameBottom = frame.y + frame.height;
+  const transoms = resolvedHorizontalHeights.map((height) => ({
+    height,
+    centerY: frameBottom - height * productScale,
+  }));
+  const boundaries = [frameBottom, ...transoms.map((transom) => transom.centerY), frame.y];
+  const rows = boundaries.slice(1).map((top, index) => ({ top, height: boundaries[index] - top }));
+  const horizontalJointHeight = Math.min(
+    frame.height * HORIZONTAL_JOINT_HEIGHT_RATIO,
+    ...rows.map((row) => row.height * 0.4),
+  );
+  // In a divided wall each row gives half a profile to each edge, including head and sill.
+  const rowInsetTop = transoms.length ? horizontalJointHeight / 2 : glassInsetTop;
+  const rowInsetBottom = transoms.length ? horizontalJointHeight / 2 : glassInsetBottom;
+  const glassTop = frame.y + rowInsetTop;
+  const glassBottom = frameBottom - rowInsetBottom;
   const panels: PanelGeometry[] = Array.from(
     { length: resolvedPanelCount },
     (_, index) => {
@@ -462,29 +443,18 @@ export function WindowWallDiagram({
 
       return {
         index,
-        frame: panelFrame,
         glass,
-        cells: resolvePanelCells({
-          glass,
-          horizontalHeights: resolvedHorizontalHeights,
-          totalHeight: resolvedHeight,
-        }),
+        cells: rows.map((row) => ({
+          x: glass.x, y: row.top + rowInsetTop,
+          width: glass.width, height: row.height - rowInsetTop - rowInsetBottom,
+        })),
       };
     },
   );
-  const cells = panels.flatMap((panel) => panel.cells);
-  const minimumRowHeight = Math.min(...cells.map((cell) => cell.height));
-  const horizontalJointHeight = Math.max(
-    2,
-    Math.min(
-      frame.height * HORIZONTAL_JOINT_HEIGHT_RATIO,
-      minimumRowHeight * 0.4,
-    ),
-  );
-  const visibleCells = panels.flatMap((panel) => visiblePanelCells(panel, horizontalJointHeight));
+  const visibleCells = panels.flatMap((panel) => panel.cells);
   const glazingBead = Math.min(35 * profilePixelScale,
     ...visibleCells.map((cell) => Math.min(cell.width, cell.height) * 0.12));
-  const resolvedMuntin = windowWallMuntinCells(muntin, panels, horizontalJointHeight);
+  const resolvedMuntin = windowWallMuntinCells(muntin, panels);
   const gasketStrokeWidth = Math.max(
     1.25,
     frame.height * GASKET_STROKE_WIDTH_RATIO,
@@ -493,7 +463,7 @@ export function WindowWallDiagram({
     18,
     Math.min(
       62,
-      ...cells.map((cell) => Math.min(cell.width, cell.height) * 0.12),
+      ...visibleCells.map((cell) => Math.min(cell.width, cell.height) * 0.12),
     ),
   );
   const attachmentLeftPadding =
@@ -598,8 +568,7 @@ export function WindowWallDiagram({
         })}
 
         <g data-layer="WINDOW_WALL_HORIZONTAL_JOINTS">
-          {panels.map((panel) => resolvedHorizontalHeights.map((horizontalHeight) => {
-            const centerY = panel.glass.y + (1 - horizontalHeight / resolvedHeight) * panel.glass.height;
+          {panels.map((panel) => transoms.map(({ height: horizontalHeight, centerY }) => {
             const profile = innerProfileRect(panel, glazingBead, jointWidth);
             // C139's front elevation leaves 26% of the gap for each glass
             // return and 48% for the flat transom face between them.

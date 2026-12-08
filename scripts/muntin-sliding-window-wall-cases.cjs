@@ -216,6 +216,46 @@ module.exports = function register(ctx) {
   const wallPanels = () => [panel(1, 2, 3, 'All glass panels', 'O')];
   const wallProps = { width: 120, height: 90, panelCount: 2, horizontalHeights: [30, 60], showDimensions: false };
   const wall = muntin => render(WindowWallDiagram, { ...wallProps, muntin });
+  function checkWallRowMeasurements(html, piece) {
+    const rectangles = tags(html, 'rect');
+    const frame = rect(rectangles.find(item => item['data-part'] === 'window-wall-frame'));
+    const glass = rectangles.filter(item => item['data-part'] === 'window-wall-glass').map(rect);
+    const transoms = rectangles.filter(item => item['data-part'] === 'window-wall-transom');
+    const profiles = rectangles.filter(item => item['data-part'] === 'window-wall-inner-profile');
+    const scale = frame.height / piece.height;
+    const positions = [0, ...piece.horizontalHeights, piece.height];
+    assert.equal(profiles.length, piece.panelCount);
+    for (const profile of profiles) {
+      const rows = glass.filter(cell => contains(rect(profile), cell)).sort((a, b) => b.y - a.y);
+      const bars = transoms.filter(bar => bar['data-panel-index'] === profile['data-panel-index'])
+        .map(rect).sort((a, b) => b.y - a.y);
+      assert.equal(rows.length, positions.length - 1);
+      assert.equal(bars.length, piece.horizontalHeights.length);
+      bars.forEach((bar, index) => {
+        const centerFromBottom = frame.y + frame.height - (bar.y + bar.height / 2);
+        near(centerFromBottom / scale, piece.horizontalHeights[index]);
+      });
+      // The same profile allowance applies to both outer and inner rows.
+      rows.forEach((row, index) => near((row.height - rows[0].height) / scale,
+        (positions[index + 1] - positions[index]) - positions[1]));
+    }
+  }
+  for (const [series, brand] of [[400, 'Eco Windows Systems'], [450, 'Eco Windows Systems'], [475, 'Eco Novo Systems']]) {
+    test(`Window Wall Serie ${series} draws measured Wall O rows in the editor and saved report`, () => {
+      for (const horizontalHeights of [[38, 76, 114], [41.125]]) {
+        const dimensions = { width: 84, height: 152, panelCount: 2, horizontalHeights };
+        const systemName = `Serie ${series}`;
+        const editor = render(PieceDiagram, { diagramFamily: 'WINDOW_WALL', dimensionMode: 'WINDOW_WALL',
+          brandName: brand, systemName, configuration: 'Wall O', piece: dimensions });
+        const piece = { ...dimensions, id: 123, qty: 1, prod: { name: 'Window Wall', diagramFamily: 'WINDOW_WALL' },
+          bran: { name: brand }, syst: { name: systemName }, conf: { conf: 'Wall O' },
+          diagramMetadata: { dimensionMode: 'WINDOW_WALL' } };
+        const report = render(PieceReportCard, { piece, displayMark: 'Wall O', showPrices: false });
+        checkWallRowMeasurements(editor, dimensions);
+        checkWallRowMeasurements(report, dimensions);
+      }
+    });
+  }
   test('Window Wall is entirely vector for plain, divided and attached profiles in every finish', () => {
     for (const frameColorHex of ['#FFFFFF', '#574B40', '#151515']) {
       for (const activeOptionName of ['None', 'Left Attachment', 'Right Attachment']) {
