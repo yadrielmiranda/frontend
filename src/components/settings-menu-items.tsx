@@ -35,6 +35,7 @@ import {
   BadgeDollarSign,
   MapPinned,
   Warehouse,
+  Mails,
 } from "lucide-react";
 
 import { isAdminRole, type RoleName } from "@/lib/rbac";
@@ -80,6 +81,7 @@ const spanishLabels = {
   "Price Profiles": "Perfiles de precios",
   "Installation coverage": "Cobertura de instalación",
   "Administration": "Administración",
+  "Bulk notifications": "Notificaciones masivas",
   "Company profit sharing": "Reparto de ganancias de la empresa",
   "Referral Rewards": "Recompensas por referidos",
   "Registration Analytics": "Estadísticas de registro",
@@ -391,6 +393,15 @@ export function SettingsMenuItems({
       <DropdownMenuLabel className="px-2 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
         {t("Administration")}
       </DropdownMenuLabel>
+
+      {isAdmin && (
+        <DropdownMenuItem asChild className={itemClass}>
+          <Link href="/settings/bulk-notifications">
+            <Mails className={iconClass} />
+            {t("Bulk notifications")}
+          </Link>
+        </DropdownMenuItem>
+      )}
 
       {isAdmin && (
         <DropdownMenuItem asChild className={itemClass}>

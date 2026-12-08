@@ -27,6 +27,7 @@ import {
   BadgeDollarSign,
   MapPinned,
   Warehouse,
+  Mails,
 } from "lucide-react";
 import { useCompanyBranding } from "@/contexts/CompanyBrandingContext";
 import { usePortalLanguage } from "@/contexts/PortalLanguageContext";
@@ -295,6 +296,15 @@ export function SettingsHub({ isAdmin }: SettingsHubProps) {
 
   const administrationItems: SettingsItem[] = [
     {
+      title: locale === "es" ? "Notificaciones masivas" : "Bulk notifications",
+      description: locale === "es" ? "Prepara avisos por correo y SMS/MMS para una audiencia seleccionada." : "Prepare email and SMS/MMS notices for a selected audience.",
+      href: "/settings/bulk-notifications",
+      icon: Mails,
+      color: "bg-red-50 text-red-600",
+      show: isAdmin,
+      lang: locale,
+    },
+    {
       title: locale === "es" ? "Reparto de ganancias de la empresa" : "Company profit sharing",
       description: locale === "es" ? "Revisa los planes por orden y registra pagos manuales." : "Review each order’s plan and record manual payouts.",
       href: "/settings/company-profits",
@@ -431,8 +441,8 @@ export function SettingsHub({ isAdmin }: SettingsHubProps) {
       />
 
       <SettingsSection
-        title="Administration"
-        description="User access and company branding."
+        title={locale === "es" ? "Administración" : "Administration"}
+        description={locale === "es" ? "Acceso de usuarios y configuración de la empresa." : "User access and company settings."}
         items={administrationItems}
       />
     </div>
