@@ -130,7 +130,7 @@ export function BulkNotifications({ initial }: { initial: BulkOverview }) {
   return <main className="mx-auto w-full max-w-6xl space-y-6">
     <div className="flex flex-wrap items-center justify-between gap-4">
       <div>
-        <h1 className="text-3xl font-bold tracking-tight">{es ? "Notificaciones masivas" : "Bulk notifications"}</h1>
+        <h1 className="text-3xl font-bold tracking-tight">{es ? "Comunicados" : "Announcements"}</h1>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <ManageLabels labels={overview.labels} onChange={changedLabel} es={es} />

@@ -81,7 +81,7 @@ const spanishLabels = {
   "Price Profiles": "Perfiles de precios",
   "Installation coverage": "Cobertura de instalación",
   "Administration": "Administración",
-  "Bulk notifications": "Notificaciones masivas",
+  "Announcements": "Comunicados",
   "Company profit sharing": "Reparto de ganancias de la empresa",
   "Referral Rewards": "Recompensas por referidos",
   "Registration Analytics": "Estadísticas de registro",
@@ -398,7 +398,7 @@ export function SettingsMenuItems({
         <DropdownMenuItem asChild className={itemClass}>
           <Link href="/settings/bulk-notifications">
             <Mails className={iconClass} />
-            {t("Bulk notifications")}
+            {t("Announcements")}
           </Link>
         </DropdownMenuItem>
       )}

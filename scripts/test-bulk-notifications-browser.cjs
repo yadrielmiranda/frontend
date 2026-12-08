@@ -105,11 +105,13 @@ async function exercise(page, origin, sessions, artifacts, beforeConfirm, enable
   await asActor('admin', 'es');
   await page.goto(origin + '/settings');
   const adminLink = await page.waitForSelector('a[href="/settings/bulk-notifications"]', { visible: true });
-  assert.match(await adminLink.evaluate(el => el.textContent), /Notificaciones masivas/i);
+  assert.match(await adminLink.evaluate(el => el.textContent), /Comunicados/i);
   await adminLink.click();
+  await page.waitForFunction(() => document.querySelector('main h1')?.textContent === 'Comunicados');
   await page.waitForFunction(() => document.body.innerText.includes('Nueva notificación'));
   await asActor('admin', 'en');
   await page.goto(pageUrl);
+  assert.equal(await page.$eval('main h1', el => el.textContent), 'Announcements');
   assert.equal(await page.evaluate(() => typeof crypto.randomUUID), 'undefined');
   assert.equal(await page.$('main > div p.text-red-700'), null);
   await button('New notification');
@@ -231,7 +233,7 @@ async function exercise(page, origin, sessions, artifacts, beforeConfirm, enable
   await button('New notification');
   await page.type('input[name=title]', 'Draft to delete');
   const disposable = await apiAction('/drafts', () => button('Save draft'));
-  await button('Bulk notifications');
+  await button('Announcements');
   await page.waitForFunction(() => [...document.querySelectorAll('li h3')].some(el => el.textContent === 'Draft to delete'));
   await button('Delete draft');
   const deleteDialog = await page.waitForSelector('[role=alertdialog]', { visible: true });

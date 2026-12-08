@@ -296,7 +296,7 @@ export function SettingsHub({ isAdmin }: SettingsHubProps) {
 
   const administrationItems: SettingsItem[] = [
     {
-      title: locale === "es" ? "Notificaciones masivas" : "Bulk notifications",
+      title: locale === "es" ? "Comunicados" : "Announcements",
       description: locale === "es" ? "Prepara avisos por correo y SMS/MMS para una audiencia seleccionada." : "Prepare email and SMS/MMS notices for a selected audience.",
       href: "/settings/bulk-notifications",
       icon: Mails,

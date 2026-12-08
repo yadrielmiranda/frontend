@@ -100,7 +100,7 @@ export function BulkComposer({ original, labels, self, simulation, es, onLabelCh
   }
   return <main className="mx-auto w-full max-w-6xl space-y-5" aria-busy={busy}>
     <Button disabled={busy} variant="ghost" className="px-0" onClick={() => dirty ? setModal("discard") : leave("")}>
-      <ArrowLeft />{es ? "Notificaciones masivas" : "Bulk notifications"}
+      <ArrowLeft />{es ? "Comunicados" : "Announcements"}
     </Button>
     <header>
       <h1 className="text-3xl font-bold tracking-tight">{saved.revision ? (es ? "Editar borrador" : "Edit draft") : (es ? "Nueva notificación" : "New notification")}</h1>
