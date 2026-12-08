@@ -7,6 +7,38 @@ import type {
 } from "@/lib/types";
 import { apiFetch } from "./_base";
 
+export const pricingRangeFilterKeys = [
+  "id", "productName", "brandName", "systemName", "configConf", "code", "crystalNames", "status",
+] as const;
+
+export type PricingRangePageFilters = Partial<Record<typeof pricingRangeFilterKeys[number], string>>;
+
+export type PricingRangeListRow = Pick<PricingRange,
+  "id" | "code" | "isActive" |
+  "minWidthIn" | "minWidthInclusive" | "maxWidthIn" | "maxWidthInclusive" |
+  "minHeightIn" | "minHeightInclusive" | "maxHeightIn" | "maxHeightInclusive"
+> & {
+  productName: string;
+  brandName: string;
+  systemName: string;
+  configConf: string;
+  ruleCount: number;
+};
+
+export interface PricingRangePage {
+  items: PricingRangeListRow[];
+  total: number;
+  totalUnfiltered: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  facets: Record<"productName" | "brandName" | "configConf" | "status", string[]>;
+}
+
+export function getPricingRangePage(page: number, filters: PricingRangePageFilters) {
+  return apiFetch<PricingRangePage>("/api/pricing-ranges/page", { query: { page, ...filters } });
+}
+
 function buildPricingRangeQuery(filters?: PricingRangeFilters) {
   const params = new URLSearchParams();
 

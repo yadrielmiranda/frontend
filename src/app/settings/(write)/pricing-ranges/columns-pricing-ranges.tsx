@@ -6,7 +6,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { MoreHorizontal } from "lucide-react";
 import { toast } from "sonner";
 
-import { deletePricingRange } from "@/app/api/pricing-ranges.api";
+import { deletePricingRange, type PricingRangeListRow } from "@/app/api/pricing-ranges.api";
 import { DeleteConfirmationDialog } from "@/components/delete-conf-dialog";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,14 +16,6 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { PricingRange } from "@/lib/types";
-
-export type PricingRangeListRow = PricingRange & {
-  productName: string;
-  brandName: string;
-  systemName: string;
-  configConf: string;
-};
 
 function formatAxis(
   minimum: string | number | null,
@@ -79,7 +71,7 @@ function PricingRangeActions({
           <DropdownMenuLabel>Actions</DropdownMenuLabel>
 
           <DropdownMenuItem asChild>
-            <Link href={`/settings/pricing-ranges/${range.id}/edit`}>Edit</Link>
+            <Link href={`/settings/pricing-ranges/${range.id}/edit`} prefetch={false}>Edit</Link>
           </DropdownMenuItem>
 
           <DropdownMenuItem
@@ -114,10 +106,7 @@ export function getPricingRangeColumns(
     {
       accessorKey: "id",
       header: "Range #",
-      filterFn: (row, _columnId, filterValue) => {
-        const search = String(filterValue ?? "").trim();
-        return !search || String(row.original.id).includes(search);
-      },
+      filterFn: "includesString",
     },
     {
       id: "productName",
@@ -173,11 +162,10 @@ export function getPricingRangeColumns(
     {
       id: "crystalNames",
       header: () => <div className="text-center">Crystal Rules</div>,
-      accessorFn: (row) =>
-        row.rules.map((rule) => rule.crystal?.glass ?? "").join(" | "),
+      accessorFn: (row) => row.ruleCount,
       filterFn: "includesString",
       cell: ({ row }) => (
-        <div className="text-center">{row.original.rules.length}</div>
+        <div className="text-center">{row.original.ruleCount}</div>
       ),
     },
     {

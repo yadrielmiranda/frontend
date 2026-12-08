@@ -1,21 +1,11 @@
 import Link from "next/link";
 import { Plus } from "lucide-react";
 
-import { getPricingRanges } from "@/app/api/pricing-ranges.api";
-import { getProductsWithBrands } from "@/app/api/products.api";
-import { getSystemsWithConfigs } from "@/app/api/systems.api";
 import { Button } from "@/components/ui/button";
 
 import { PricingRangesClient } from "./pricing-ranges-client";
 
-export default async function PricingRangesPage() {
-  const [initialRanges, productsWithBrands, systemsWithConfigs] =
-    await Promise.all([
-      getPricingRanges(),
-      getProductsWithBrands(),
-      getSystemsWithConfigs(),
-    ]);
-
+export default function PricingRangesPage() {
   return (
     <div className="w-full px-4 py-6 md:px-8">
       <div className="mb-6 flex items-center justify-between gap-4">
@@ -37,11 +27,7 @@ export default async function PricingRangesPage() {
         </Button>
       </div>
 
-      <PricingRangesClient
-        initialRanges={initialRanges}
-        productsWithBrands={productsWithBrands}
-        systemsWithConfigs={systemsWithConfigs}
-      />
+      <PricingRangesClient />
     </div>
   );
 }

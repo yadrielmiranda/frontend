@@ -93,6 +93,15 @@ interface DataTableProps<TData, TValue> {
   onFiltersChange?: (filters: ColumnFiltersState) => void;
 
   pagination?: boolean;
+  serverPagination?: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalUnfiltered: number;
+    onPageChange: (page: number) => void;
+    loading: boolean;
+    error?: string;
+  };
   maxHeightClassName?: string;
   // El modo página se activa solo en las listas que lo solicitan.
   scrollMode?: "container" | "page";
@@ -107,7 +116,7 @@ const tableCopy = {
   en: {
     filter: "Filter", search: "Filter...", selectFilter: "Select filter", all: "All",
     date: "Date", dateFrom: (label: string) => `${label} from`, dateTo: (label: string) => `${label} to`, to: "to",
-    filters: "Filters", clearFilters: "Clear filters", empty: "No results found.",
+    filters: "Filters", clearFilters: "Clear filters", empty: "No results found.", loading: "Loading…",
     results: (total: number) => `${total} ${total === 1 ? "result" : "results"}`,
     filteredResults: (count: number, total: number) => `${count} of ${total} ${total === 1 ? "result" : "results"}`,
     range: (first: number, last: number, total: number) => `Showing ${first}-${last} of ${total}`,
@@ -118,7 +127,7 @@ const tableCopy = {
   es: {
     filter: "Filtrar", search: "Filtrar...", selectFilter: "Seleccionar filtro", all: "Todos",
     date: "Fecha", dateFrom: (label: string) => `${label} (desde)`, dateTo: (label: string) => `${label} (hasta)`, to: "a",
-    filters: "Filtros", clearFilters: "Limpiar filtros", empty: "No se encontraron resultados.",
+    filters: "Filtros", clearFilters: "Limpiar filtros", empty: "No se encontraron resultados.", loading: "Cargando…",
     results: (total: number) => `${total} ${total === 1 ? "resultado" : "resultados"}`,
     filteredResults: (count: number, total: number) => `${count} de ${total} ${total === 1 ? "resultado" : "resultados"}`,
     range: (first: number, last: number, total: number) => `Mostrando ${first}-${last} de ${total}`,
@@ -141,10 +150,12 @@ export function DataTable<TData, TValue>({
   initialColumnFilters = EMPTY_COLUMN_FILTERS,
   onFiltersChange,
   pagination = false,
+  serverPagination,
   maxHeightClassName = "max-h-[520px]",
   scrollMode = "container",
 }: DataTableProps<TData, TValue>) {
   const copy = tableCopy[locale];
+  const isServerPaged = Boolean(serverPagination);
   const storageKey = filterStorageKey
     ? `data-table:${filterStorageKey}:filters`
     : null;
@@ -285,6 +296,11 @@ export function DataTable<TData, TValue>({
     return [];
   }, [filterColumnId, filterPlaceholder, filters, copy.search]);
 
+  // Include the initial (possibly session-restored) filters in the first request.
+  React.useEffect(() => {
+    if (isServerPaged && storageRestored) onFiltersChange?.(columnFilters);
+  }, [isServerPaged, storageRestored, columnFilters, onFiltersChange]);
+
   const table = useReactTable({
     data,
     columns,
@@ -292,7 +308,7 @@ export function DataTable<TData, TValue>({
     onColumnFiltersChange: (updater) => {
       const next = typeof updater === "function" ? updater(columnFilters) : updater;
       setColumnFilters(next);
-      onFiltersChange?.(next);
+      if (!isServerPaged) onFiltersChange?.(next);
       if (pagination) {
         setPaginationState((current) =>
           current.pageIndex === 0 ? current : { ...current, pageIndex: 0 },
@@ -300,6 +316,7 @@ export function DataTable<TData, TValue>({
       }
     },
     getFilteredRowModel: getFilteredRowModel(),
+    manualFiltering: isServerPaged,
     getFacetedRowModel: getFacetedRowModel(),
     getFacetedUniqueValues: getFacetedUniqueValues(),
     getPaginationRowModel: pagination ? getPaginationRowModel() : undefined,
@@ -333,15 +350,23 @@ export function DataTable<TData, TValue>({
     [configuredFilters],
   );
 
-  const filteredCount = table.getFilteredRowModel().rows.length;
+  const filteredCount = serverPagination?.total ?? table.getFilteredRowModel().rows.length;
+  const pageSize = serverPagination?.pageSize ?? paginationState.pageSize;
   const pageCount = Math.max(
     1,
-    Math.ceil(filteredCount / paginationState.pageSize),
+    Math.ceil(filteredCount / pageSize),
   );
-  const currentPage = Math.min(paginationState.pageIndex + 1, pageCount);
+  const currentPage = serverPagination?.page ?? Math.min(paginationState.pageIndex + 1, pageCount);
+  const pageUnavailable = Boolean(serverPagination?.loading || serverPagination?.error);
+  const canGoBack = !pageUnavailable && currentPage > 1;
+  const canGoForward = !pageUnavailable && currentPage < pageCount;
   const firstItem =
-    filteredCount === 0 ? 0 : (currentPage - 1) * paginationState.pageSize + 1;
-  const lastItem = Math.min(currentPage * paginationState.pageSize, filteredCount);
+    filteredCount === 0 ? 0 : (currentPage - 1) * pageSize + 1;
+  const lastItem = Math.min(currentPage * pageSize, filteredCount);
+  const changePage = (page: number) => {
+    if (serverPagination) serverPagination.onPageChange(page);
+    else table.setPageIndex(page - 1);
+  };
 
   React.useEffect(() => {
     if (!pagination || !storageRestored) return;
@@ -359,7 +384,7 @@ export function DataTable<TData, TValue>({
   }, [filteredCount, pagination, storageRestored]);
 
   React.useEffect(() => {
-    if (!pagination) return;
+    if (!pagination && !isServerPaged) return;
     if (scrollMode === "page") {
       if (pageScrollRequested.current) scrollToPageStart();
     } else {
@@ -371,6 +396,8 @@ export function DataTable<TData, TValue>({
     pagination,
     paginationState.pageIndex,
     paginationState.pageSize,
+    isServerPaged,
+    currentPage,
     scrollMode,
     scrollToPageStart,
   ]);
@@ -540,9 +567,10 @@ export function DataTable<TData, TValue>({
     );
   };
 
+  const totalCount = serverPagination?.totalUnfiltered ?? data.length;
   const resultsLabel = hasActiveFilters
-    ? copy.filteredResults(filteredCount, data.length)
-    : copy.results(data.length);
+    ? copy.filteredResults(filteredCount, totalCount)
+    : copy.results(totalCount);
 
   return (
     <div lang={locale}>
@@ -568,7 +596,7 @@ export function DataTable<TData, TValue>({
           )}
 
           <span className="ml-auto whitespace-nowrap text-sm text-muted-foreground">
-            {resultsLabel}
+            {!pageUnavailable && resultsLabel}
           </span>
         </div>
       )}
@@ -613,7 +641,7 @@ export function DataTable<TData, TValue>({
           )}
 
           <span className="whitespace-nowrap text-sm text-muted-foreground">
-            {resultsLabel}
+            {!pageUnavailable && resultsLabel}
           </span>
         </div>
       )}
@@ -687,7 +715,7 @@ export function DataTable<TData, TValue>({
                     colSpan={columns.length}
                     className="h-24 text-center text-sm text-muted-foreground"
                   >
-                    {copy.empty}
+                    {serverPagination?.loading ? copy.loading : serverPagination?.error ?? copy.empty}
                   </TableCell>
                 </TableRow>
               )}
@@ -696,13 +724,13 @@ export function DataTable<TData, TValue>({
         </div>
       </div>
 
-      {pagination && (
+      {(pagination || isServerPaged) && (
         <div className="flex flex-col gap-3 py-3 text-sm lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
             <span className="text-muted-foreground" aria-live="polite">
-              {copy.range(firstItem, lastItem, filteredCount)}
+              {!pageUnavailable && copy.range(firstItem, lastItem, filteredCount)}
             </span>
-            <div className="flex items-center gap-2">
+            {!isServerPaged && <div className="flex items-center gap-2">
               <span className="text-muted-foreground">{copy.rowsPerPage}</span>
               <Select
                 value={String(paginationState.pageSize)}
@@ -725,7 +753,7 @@ export function DataTable<TData, TValue>({
                   ))}
                 </SelectContent>
               </Select>
-            </div>
+            </div>}
           </div>
 
           <nav
@@ -739,8 +767,8 @@ export function DataTable<TData, TValue>({
               className="h-9 w-9"
               aria-label={copy.first}
               title={copy.first}
-              disabled={!table.getCanPreviousPage()}
-              onClick={() => table.setPageIndex(0)}
+              disabled={!canGoBack}
+              onClick={() => changePage(1)}
             >
               <ChevronsLeft className="h-4 w-4" />
             </Button>
@@ -750,8 +778,8 @@ export function DataTable<TData, TValue>({
               size="sm"
               className="h-9 gap-1 px-2 sm:px-3"
               aria-label={copy.previousPage}
-              disabled={!table.getCanPreviousPage()}
-              onClick={() => table.previousPage()}
+              disabled={!canGoBack}
+              onClick={() => changePage(currentPage - 1)}
             >
               <ChevronLeft className="h-4 w-4" />
               <span className="hidden sm:inline">{copy.previous}</span>
@@ -765,8 +793,8 @@ export function DataTable<TData, TValue>({
               size="sm"
               className="h-9 gap-1 px-2 sm:px-3"
               aria-label={copy.nextPage}
-              disabled={!table.getCanNextPage()}
-              onClick={() => table.nextPage()}
+              disabled={!canGoForward}
+              onClick={() => changePage(currentPage + 1)}
             >
               <span className="hidden sm:inline">{copy.next}</span>
               <ChevronRight className="h-4 w-4" />
@@ -778,8 +806,8 @@ export function DataTable<TData, TValue>({
               className="h-9 w-9"
               aria-label={copy.last}
               title={copy.last}
-              disabled={!table.getCanNextPage()}
-              onClick={() => table.setPageIndex(pageCount - 1)}
+              disabled={!canGoForward}
+              onClick={() => changePage(pageCount)}
             >
               <ChevronsRight className="h-4 w-4" />
             </Button>

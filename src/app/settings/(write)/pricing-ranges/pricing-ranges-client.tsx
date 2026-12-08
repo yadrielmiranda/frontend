@@ -1,148 +1,124 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
-
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { ColumnFiltersState } from "@tanstack/react-table";
 import {
-  DataTable,
-  type DataTableFilter,
-  type DataTableFilterOption,
-} from "@/components/data-table";
-import type { ProductWithBrands, SystemWithConfigs, PricingRange } from "@/lib/types";
+  getPricingRangePage,
+  pricingRangeFilterKeys,
+  type PricingRangePage,
+  type PricingRangePageFilters,
+} from "@/app/api/pricing-ranges.api";
+import { DataTable, type DataTableFilter } from "@/components/data-table";
+import { Button } from "@/components/ui/button";
+import { getPricingRangeColumns } from "./columns-pricing-ranges";
 
-import {
-  getPricingRangeColumns,
-  type PricingRangeListRow,
-} from "./columns-pricing-ranges";
+type PageRequest = { page: number; filters: PricingRangePageFilters; debounce?: boolean };
+const pageStorageKey = "pricing-ranges:page";
 
-function createOptions(
-  values: Array<string | null | undefined>,
-): DataTableFilterOption[] {
-  return Array.from(
-    new Set(
-      values
-        .map((value) => value?.trim())
-        .filter((value): value is string => Boolean(value)),
-    ),
-  )
-    .sort((a, b) => a.localeCompare(b))
-    .map((value) => ({
-      label: value,
-      value,
-    }));
+function restorePage(filters: PricingRangePageFilters) {
+  try {
+    const saved = window.sessionStorage.getItem(pageStorageKey);
+    if (!saved) return 1;
+    const { page, filters: savedFilters } = JSON.parse(saved);
+    if (!savedFilters || !pricingRangeFilterKeys.every((key) => filters[key] === savedFilters[key])) return 1;
+    return Number.isSafeInteger(page) && page > 0 ? page : 1;
+  } catch {
+    return 1;
+  }
 }
 
-export function PricingRangesClient({
-  initialRanges,
-  productsWithBrands,
-  systemsWithConfigs,
-}: {
-  initialRanges: PricingRange[];
-  productsWithBrands: ProductWithBrands[];
-  systemsWithConfigs: SystemWithConfigs[];
-}) {
-  const [ranges, setRanges] = useState(initialRanges);
+export function PricingRangesClient() {
+  const [request, setRequest] = useState<PageRequest | null>(null);
+  const [result, setResult] = useState<{ request: PageRequest; data: PricingRangePage } | null>(null);
+  const [failure, setFailure] = useState<{ request: PageRequest; message: string } | null>(null);
 
-  const rows = useMemo<PricingRangeListRow[]>(() => {
-    return ranges.map((range) => {
-      const system = systemsWithConfigs.find(
-        (item) => item.id === range.idSystem,
-      );
-
-      const product = productsWithBrands.find(
-        (item) => item.id === system?.idProduct,
-      );
-
-      const brand = product?.brandProducts.find(
-        (item) => item.brand.id === system?.idBrand,
-      )?.brand;
-
-      const config = system?.sysconfs.find(
-        (item) => item.config.id === range.idConfig,
-      )?.config;
-
-      return {
-        ...range,
-        productName: product?.name ?? `Product #${system?.idProduct ?? "?"}`,
-        brandName: brand?.name ?? `Brand #${system?.idBrand ?? "?"}`,
-        systemName: system?.name ?? `System #${range.idSystem}`,
-        configConf: config?.conf ?? `Config #${range.idConfig}`,
-      };
+  const changeFilters = useCallback((columns: ColumnFiltersState) => {
+    const filters: PricingRangePageFilters = {};
+    for (const key of pricingRangeFilterKeys) {
+      const value = columns.find((column) => column.id === key)?.value;
+      if (typeof value !== "string") continue;
+      const search = key === "id" ? value.trim() : value;
+      if (search) filters[key] = search;
+    }
+    setRequest((current) => {
+      if (!current) return { filters, page: restorePage(filters) };
+      if (pricingRangeFilterKeys.every((key) => filters[key] === current.filters[key])) return current;
+      return { filters, page: 1, debounce: true };
     });
-  }, [ranges, productsWithBrands, systemsWithConfigs]);
-
-  const handleDeleted = useCallback((id: number) => {
-    setRanges((current) => current.filter((range) => range.id !== id));
   }, []);
 
-  const columns = useMemo(
-    () => getPricingRangeColumns(handleDeleted),
-    [handleDeleted],
-  );
+  const changePage = (page: number) => {
+    setRequest((current) => current && { filters: current.filters, page });
+  };
+  const reload = useCallback(() => {
+    setRequest((current) => current && { filters: current.filters, page: current.page });
+  }, []);
 
-  const filters = useMemo<DataTableFilter[]>(() => {
-    return [
-      {
-        columnId: "id",
-        type: "text",
-        placeholder: "Filter range #...",
-      },
-      {
-        columnId: "productName",
-        type: "select",
-        faceted: true,
-        allLabel: "All products",
-        options: createOptions(rows.map((row) => row.productName)),
-      },
-      {
-        columnId: "brandName",
-        type: "select",
-        faceted: true,
-        allLabel: "All brands",
-        options: createOptions(rows.map((row) => row.brandName)),
-      },
-      {
-        columnId: "systemName",
-        type: "text",
-        placeholder: "Filter system...",
-      },
-      {
-        columnId: "configConf",
-        type: "select",
-        faceted: true,
-        allLabel: "All configurations",
-        options: createOptions(rows.map((row) => row.configConf)),
-      },
-      {
-        columnId: "code",
-        type: "text",
-        placeholder: "Filter code...",
-      },
-      {
-        columnId: "crystalNames",
-        type: "text",
-        placeholder: "Filter crystal...",
-      },
-      {
-        columnId: "status",
-        type: "select",
-        faceted: true,
-        allLabel: "All statuses",
-        options: [
-          { label: "Active", value: "Active" },
-          { label: "Inactive", value: "Inactive" },
-        ],
-      },
-    ];
-  }, [rows]);
+  useEffect(() => {
+    if (!request) return;
+    let obsolete = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const data = await getPricingRangePage(request.page, request.filters);
+        if (obsolete) return;
+        setResult({ request, data });
+        setFailure(null);
+        try {
+          window.sessionStorage.setItem(pageStorageKey, JSON.stringify({ page: data.page, filters: request.filters }));
+        } catch {
+          // Browsing still works when storage is unavailable.
+        }
+      } catch (error) {
+        if (!obsolete) setFailure({ request, message: error instanceof Error ? error.message : "Could not load pricing ranges." });
+      }
+    }, request.debounce ? 200 : 0);
+    return () => {
+      obsolete = true;
+      window.clearTimeout(timer);
+    };
+  }, [request]);
 
+  const columns = useMemo(() => getPricingRangeColumns(reload), [reload]);
+  const data = result?.data;
+  const error = failure && failure.request === request ? failure.message : undefined;
+  const loaded = result !== null && result.request === request;
+  const selectFilter = (columnId: keyof PricingRangePage["facets"], allLabel: string): DataTableFilter => {
+    const values = new Set(data?.facets[columnId]);
+    const selected = request?.filters[columnId];
+    if (selected) values.add(selected);
+    return { columnId, type: "select", allLabel, options: Array.from(values, (value) => ({ value, label: value })) };
+  };
+  const filters: DataTableFilter[] = [
+    { columnId: "id", type: "text", placeholder: "Filter range #..." },
+    selectFilter("productName", "All products"),
+    selectFilter("brandName", "All brands"),
+    { columnId: "systemName", type: "text", placeholder: "Filter system..." },
+    selectFilter("configConf", "All configurations"),
+    { columnId: "code", type: "text", placeholder: "Filter code..." },
+    { columnId: "crystalNames", type: "text", placeholder: "Filter crystal..." },
+    selectFilter("status", "All statuses"),
+  ];
   return (
-    <DataTable
-      columns={columns}
-      data={rows}
-      filters={filters}
-      filterPlacement="header"
-      collapsibleFilters
-      filterStorageKey="pricing-ranges"
-    />
+    <>
+      <DataTable
+        columns={columns}
+        data={loaded ? result.data.items : []}
+        filters={filters}
+        filterPlacement="header"
+        collapsibleFilters
+        filterStorageKey="pricing-ranges"
+        onFiltersChange={changeFilters}
+        serverPagination={{
+          page: data?.page ?? 1,
+          pageSize: data?.pageSize ?? 50,
+          total: data?.total ?? 0,
+          totalUnfiltered: data?.totalUnfiltered ?? 0,
+          loading: !loaded && !error,
+          error,
+          onPageChange: changePage,
+        }}
+      />
+      {error && <Button variant="outline" onClick={reload}>Retry</Button>}
+    </>
   );
 }
