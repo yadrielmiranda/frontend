@@ -43,6 +43,7 @@ export type NetworkInvitation = { token: string | null; markupPercent: string; l
 export type NetworkRegistrationRequest = NetworkBusinessDetails & {
   id: number;
   level: RegistrationLevel;
+  parentLabel?: string | null;
   username: string;
   firstName: string;
   lastName: string;

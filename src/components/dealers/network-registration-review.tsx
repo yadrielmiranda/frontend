@@ -17,8 +17,9 @@ function RegistrationBusinessDetails({ details }: { details: NetworkBusinessDeta
   </>;
 }
 
-export function NetworkRegistrationReview({ request, onClose, onReviewed }: {
+export function NetworkRegistrationReview({ request, isAdmin = false, onClose, onReviewed }: {
   request: NetworkRegistrationRequest;
+  isAdmin?: boolean;
   onClose: () => void;
   onReviewed: () => void;
 }) {
@@ -54,6 +55,7 @@ export function NetworkRegistrationReview({ request, onClose, onReviewed }: {
     ['Email', request.email],
     ['Phone', request.phone],
     ['Address', [request.street, request.addressLine2, request.city, `${request.state} ${request.postalCode}`].filter(Boolean).join(', ')],
+    ...(isAdmin ? [['Parent account', request.parentLabel ?? 'Authentic Evolution Co.']] : []),
     ['Current invitation markup', `${request.markupPercent}%`],
     ['Submitted', new Date(request.createdAt).toLocaleString()],
   ];
@@ -70,7 +72,7 @@ export function NetworkRegistrationReview({ request, onClose, onReviewed }: {
       </dl>
       {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
       <div className="flex flex-wrap justify-end gap-2 border-t pt-4">
-        <Button variant="outline" disabled={busy} onClick={() => void review(false)}>Reject</Button>
+        {(!isAdmin || !request.parentLabel) && <Button variant="outline" disabled={busy} onClick={() => void review(false)}>Reject</Button>}
         <Button disabled={busy} onClick={() => void review(true)}>Approve</Button>
       </div>
     </DialogContent>

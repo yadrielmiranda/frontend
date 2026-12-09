@@ -94,7 +94,7 @@ export function DealerNetworkTree({ members, registrationRequests, busy, onEdit,
   const visible = useMemo(() => filterBranches(branches, query, pendingOnly), [branches, query, pendingOnly]);
   const pendingCount = branches.reduce((sum, branch) => sum + branch.pending, registrationRequests.length);
   const applications = pendingOnly ? registrationRequests.filter(request =>
-    [request.username, request.firstName, request.lastName, request.email, request.companyName, request.level]
+    [request.username, request.firstName, request.lastName, request.email, request.companyName, request.level, request.parentLabel]
       .join(' ').toLowerCase().includes(query),
   ) : [];
   function refresh() { startRefresh(() => router.refresh()); }
@@ -158,6 +158,7 @@ export function DealerNetworkTree({ members, registrationRequests, busy, onEdit,
           <div className="min-w-0 text-sm">
             <p className="font-semibold">{request.firstName} {request.lastName} <span className="font-normal text-muted-foreground">({request.username})</span></p>
             <p className="break-words text-slate-600">{request.level} · {request.email}</p>
+            {isAdmin && <p className="break-words text-slate-600">Parent account: {request.parentLabel ?? 'Authentic Evolution Co.'}</p>}
           </div>
           <Button variant="outline" size="sm" disabled={refreshing} aria-label={`Review application from ${request.username}`}
             onClick={() => startRefresh(() => { setReviewId(request.id); router.refresh(); })}>Review</Button>
@@ -235,6 +236,6 @@ export function DealerNetworkTree({ members, registrationRequests, busy, onEdit,
         </table>
       </div>
     </div>}
-    {reviewing && <NetworkRegistrationReview key={reviewing.id} request={reviewing} onClose={closeReview} onReviewed={() => { closeReview(); refresh(); }} />}
+    {reviewing && <NetworkRegistrationReview key={reviewing.id} request={reviewing} isAdmin={isAdmin} onClose={closeReview} onReviewed={() => { closeReview(); refresh(); }} />}
   </div>;
 }
