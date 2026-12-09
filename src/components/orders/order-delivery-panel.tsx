@@ -89,7 +89,10 @@ export function OrderDeliveryPanel({
   canRecordManualPayment: boolean;
 }) {
   const t = deliveryText.bind(null, locale);
-  const canPay = order.estimate.dealerNetwork ? order.estimate.dealerNetwork.canPay : isOwner;
+  const network = order.estimate.dealerNetwork;
+  const canPay = network ? network.canPay : isOwner;
+  const canSharePaymentLink = order.dealerModeSnapshot === "INTERNAL" &&
+    (canPay || (isOwner && network?.payerType === "CUSTOMER"));
   const router = useRouter();
   const installationActive = Boolean(
     installation && installation.status !== "CANCELED",
@@ -811,7 +814,7 @@ export function OrderDeliveryPanel({
                 </p>
               )}
 
-              {delivery.status === "PAYMENT_DUE" && (canPay || canRecordManualPayment) && (
+              {delivery.status === "PAYMENT_DUE" && (canPay || canSharePaymentLink || canRecordManualPayment) && (
                 <OrderPaymentSection
                   locale={locale}
                   target={paymentTarget}
@@ -849,8 +852,7 @@ export function OrderDeliveryPanel({
                       </div>
                     )}
 
-                  {canPay &&
-                    order.dealerModeSnapshot === "INTERNAL" &&
+                  {canSharePaymentLink &&
                     delivery.status === "PAYMENT_DUE" && (
                       <div className="mt-4 space-y-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
                         <p>{t("Send the payment link to the final customer.")}</p>

@@ -131,6 +131,47 @@ function delivery(type = 'STANDARD', createImpl, extraProps = {}) {
   return { ...h, calls, open() { h.click(labels[type]); }, async calculate() { h.click('Use this address'); await flush(); h.render(); h.click('Calculate delivery charge'); await flush(); } };
 }
 
+test('the internal network owner can copy the existing public payment link for an isolated delivery or extra', async () => {
+  const requested = [], copied = [];
+  const api = load('app/api/estimates.api.ts', {
+    './_base': { apiFetch: async (url, options) => {
+      requested.push([url, options]);
+      return { token: 'existing-fixture-token', enabled: true };
+    } },
+  });
+  const oldWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const oldNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { origin: 'https://fixture.invalid' } } });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async url => copied.push(url) } } });
+  try {
+    for (const [file, component] of [
+      ['order-delivery-panel', 'OrderDeliveryPanel'], ['order-extra-charges-panel', 'OrderExtraChargesPanel'],
+    ]) {
+      const charge = { id: 8, sequence: 2, total: '28.50', status: 'PAYMENT_DUE', type: 'STANDARD', lines: [] };
+      const order = { id: 20, idEst: 17, status: { name: 'Delivered' }, user: { role: { name: 'dealer' } },
+        estimate: { number: 'EST-17', dealerNetwork: { payerType: 'CUSTOMER', canPay: false } },
+        dealerModeSnapshot: 'INTERNAL', deliveries: [charge], extraCharges: [charge] };
+      const props = { order, isOwner: true, isPrivileged: false, isAdmin: false,
+        canRecordManualPayment: true, cardSurchargeFraction: 0, installation: null, paymentTarget: {} };
+      const panel = harness('components/orders/' + file + '.tsx', component, props);
+      const links = () => all(panel.render(), node => node.type === 'EstimatePaymentLinkActions');
+      assert.equal(links().length, 1);
+      assert.equal(all(panel.render(), node => node.type === 'Button' && /Pay (delivery|extra charge)/.test(text(node))).length, 0);
+      const copy = harness('components/estimates/estimate-payment-link-actions.tsx', 'EstimatePaymentLinkActions',
+        links()[0].props, { '@/app/api/estimates.api': api });
+      copy.click('Copy payment link'); await flush();
+      assert.deepEqual(copy.errors, []);
+      panel.update({ isOwner: false });
+      assert.equal(links().length, 0);
+    }
+    assert.deepEqual(copied, Array(2).fill('https://fixture.invalid/public/payments/existing-fixture-token'));
+    assert.deepEqual(requested, Array(2).fill(['/api/estimates/17/public-token', { method: 'POST', body: { pricingMode: 'detailed' } }]));
+  } finally {
+    if (oldWindow) Object.defineProperty(globalThis, 'window', oldWindow); else delete globalThis.window;
+    if (oldNavigator) Object.defineProperty(globalThis, 'navigator', oldNavigator); else delete globalThis.navigator;
+  }
+});
+
 test('warehouse selection updates all address fields while preserving prices and revision', async () => {
   const h = warehouse(); h.select('warehouse-street', selected);
   assert.equal(h.control('warehouse-city').props.value, selected.city);

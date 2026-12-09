@@ -458,6 +458,7 @@ export function PieceDiagram({
       highBottom,
       frenchDoorDesignKey: selectedFrenchArtwork,
       showHardware: !resolvedSharedFrenchDoor.hideHardware,
+      hasCHandle: resolvedSharedFrenchDoor.hasCHandle,
       showMovement: !resolvedSharedFrenchDoor.hideHardware,
       dimensionMode,
       frameColorHex,

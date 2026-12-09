@@ -84,6 +84,7 @@ interface SharedMaterialProps {
   highBottom?: boolean;
   frenchDoorDesignKey?: string | null;
   showHardware?: boolean;
+  hasCHandle?: boolean;
   frameColorHex?: string | null;
   glassTintHex?: string | null;
   hasCoating?: boolean;
@@ -249,6 +250,7 @@ function XStructure({
   joined,
   highBottom,
   showHardware = true,
+  hasCHandle,
   frenchDoorDesignKey,
   frameColor,
   glassTintHex,
@@ -287,6 +289,7 @@ function XStructure({
           geometry={geometry}
           idNamespace={clipId}
           showHardware={showHardware}
+          hasCHandle={hasCHandle}
           frameColor={frameColor}
         />
         <GlassAppearanceLayer
@@ -384,6 +387,7 @@ function XXStructure({
   joined,
   highBottom,
   showHardware = true,
+  hasCHandle,
   frenchDoorDesignKey,
   frameColor,
   glassTintHex,
@@ -404,8 +408,8 @@ function XXStructure({
       data-configuration="XX"
       data-view="EXTERIOR"
       data-active-leaf={showHardware ? structure.activeLeaf : undefined}
-      data-bore-count={showHardware ? structure.boreCount : undefined}
-      data-structure-id={showHardware ? structureId : undefined}
+      data-bore-count={showHardware && !hasCHandle ? structure.boreCount : undefined}
+      data-structure-id={showHardware && !hasCHandle ? structureId : undefined}
       data-glass-source="DATABASE_APPEARANCE_LAYER"
     >
       <Series600DoubleArtwork
@@ -415,6 +419,7 @@ function XXStructure({
         activeLeaf={structure.activeLeaf}
         boreCount={structure.boreCount}
         showHardware={showHardware}
+        hasCHandle={hasCHandle}
         idNamespace={safeId(movementIndicatorId ?? "xx")}
         frameColor={frameColor}
       />
@@ -817,6 +822,7 @@ export function Series600MixedAssemblyDiagram({
   highBottom,
   configuration,
   showHardware,
+  hasCHandle,
   pieces,
   dimensionMode = "STANDARD",
   frameColorHex,
@@ -902,6 +908,7 @@ export function Series600MixedAssemblyDiagram({
             joined: piece.joined,
             highBottom,
             showHardware,
+            hasCHandle,
             frenchDoorDesignKey,
             movementIndicatorId: pieceId,
           } as const;
@@ -963,6 +970,7 @@ export function PieceDiagram({
   highBottom,
   diagramFamily = "FRENCH_DOOR",
   showHardware,
+  hasCHandle,
   configuration,
   dimensionMode = "STANDARD",
   piece,
@@ -998,6 +1006,7 @@ export function PieceDiagram({
         configuration={configuration as PieceDiagramSeries600MixedConfiguration}
         pieces={series600MixedPieces}
         showHardware={showHardware}
+        hasCHandle={hasCHandle}
         dimensionMode={dimensionMode}
         frameColorHex={frameColorHex}
         glassTintHex={glassTintHex}
@@ -1035,6 +1044,7 @@ export function PieceDiagram({
     height,
     highBottom,
     showHardware,
+    hasCHandle,
     frameColor,
     glassTintHex,
     hasCoating,

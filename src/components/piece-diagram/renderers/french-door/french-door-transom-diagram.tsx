@@ -33,6 +33,7 @@ export interface FrenchDoorTransomDiagramProps {
   activeLeaf?: PieceDiagramActiveLeaf;
   boreCount?: PieceDiagramBoreCount;
   showHardware?: boolean;
+  hasCHandle?: boolean;
   showMovement?: boolean;
   frameColorHex?: string | null;
   glassTintHex?: string | null;
@@ -93,6 +94,7 @@ export function FrenchDoorTransomDiagram({
   activeLeaf = "left",
   boreCount = 2,
   showHardware = false,
+  hasCHandle,
   showMovement = false,
   frameColorHex,
   glassTintHex,
@@ -172,7 +174,7 @@ export function FrenchDoorTransomDiagram({
       <FrenchDoorStructure width={width} height={doorHeight} configuration={leafConfiguration}
         highBottom={highBottom}
         exteriorHingeSide={exteriorHingeSide} activeLeaf={activeLeaf} boreCount={boreCount}
-        showHardware={showHardware} showMovement={showMovement} frameColorHex={frameColor}
+        showHardware={showHardware} hasCHandle={hasCHandle} showMovement={showMovement} frameColorHex={frameColor}
         glassTintHex={glassTintHex} hasCoating={hasCoating} hasPrivacy={hasPrivacy}
         frenchDoorDesignKey={frenchDoorDesignKey} idNamespace={`${namespace}-door`} />
     </g>

@@ -85,7 +85,10 @@ export function OrderExtraChargesPanel({
 }) {
   const spanish = locale === "es";
   const chargeLabel = spanish ? "Cargo adicional" : "Extra charge";
-  const canPay = order.estimate.dealerNetwork ? order.estimate.dealerNetwork.canPay : isOwner;
+  const network = order.estimate.dealerNetwork;
+  const canPay = network ? network.canPay : isOwner;
+  const canSharePaymentLink = order.dealerModeSnapshot === "INTERNAL" &&
+    (canPay || (isOwner && network?.payerType === "CUSTOMER"));
   const router = useRouter();
   const [charges, setCharges] = useState(order.extraCharges ?? []);
   const [showForm, setShowForm] = useState(false);
@@ -288,7 +291,7 @@ export function OrderExtraChargesPanel({
                 </div>
               )}
 
-              {charge.status === "PAYMENT_DUE" && (canPay || canRecordManualPayment) && (
+              {charge.status === "PAYMENT_DUE" && (canPay || canSharePaymentLink || canRecordManualPayment) && (
                 <OrderPaymentSection
                   locale={locale}
                   target={paymentTarget}
@@ -322,8 +325,7 @@ export function OrderExtraChargesPanel({
                       </div>
                     )}
 
-                  {canPay &&
-                    order.dealerModeSnapshot === "INTERNAL" &&
+                  {canSharePaymentLink &&
                     charge.status === "PAYMENT_DUE" && (
                       <div className="mt-4 space-y-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
                         <p>{spanish ? "Envía el enlace de pago al cliente final." : "Send the payment link to the final customer."}</p>

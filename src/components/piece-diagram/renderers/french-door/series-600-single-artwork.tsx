@@ -1,7 +1,7 @@
 import React from "react";
 import { doorFinish } from "../door-finish";
 import { HIGH_BOTTOM_RAIL_IN } from "../high-bottom";
-import { FrenchDoorFrameSurface } from "./french-door-finishes";
+import { CommercialCHandle, FrenchDoorFrameSurface } from "./french-door-finishes";
 import { joinedJambWidth, type JoinedJambs } from "./series-600-frame-joint";
 
 // Exterior, hinge-right reference. The 586 × 1466 frame crop has the proportions
@@ -33,9 +33,10 @@ type ArtworkProps = {
   idNamespace: string;
   frameColor: string;
   showHardware?: boolean;
+  hasCHandle?: boolean;
 };
 
-export function Series600SingleArtwork({ width, height, geometry, idNamespace, frameColor, showHardware = true }: ArtworkProps) {
+export function Series600SingleArtwork({ width, height, geometry, idNamespace, frameColor, showHardware = true, hasCHandle }: ArtworkProps) {
   const { profileScale: p, glass, jambLeft, jambRight } = geometry;
   const finish = doorFinish(frameColor);
   const finishId = `${idNamespace}-single`;
@@ -81,7 +82,9 @@ export function Series600SingleArtwork({ width, height, geometry, idNamespace, f
     <path d={`M${glass.x} ${glassBottom}H${glassRight}V${glass.y}`}
       fill="none" stroke="white" strokeOpacity=".74" strokeWidth={0.09*p} />
 
-    {showHardware && [lowerBore - 3.82*p, lowerBore].map(cy => <g key={cy}>
+    {showHardware && hasCHandle && <CommercialCHandle x={boreX} y={height / 2}
+      scale={p} glassSide="right" frameColor={frameColor} />}
+    {showHardware && !hasCHandle && [lowerBore - 3.82*p, lowerBore].map(cy => <g key={cy}>
       <circle cx={boreX} cy={cy+0.04*p} r={0.955*p} fill={frameColor}
         stroke="white" strokeOpacity=".58" strokeWidth={0.07*p} />
       <circle cx={boreX} cy={cy} r={0.88*p} fill={paint("bore")}

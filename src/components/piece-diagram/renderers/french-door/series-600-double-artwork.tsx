@@ -2,7 +2,7 @@ import React from "react";
 import { doorFinish } from "../door-finish";
 import { HIGH_BOTTOM_RAIL_IN } from "../high-bottom";
 import type { GlassOverlayRect } from "../glass-appearance";
-import { FrenchDoorFrameSurface } from "./french-door-finishes";
+import { CommercialCHandle, FrenchDoorFrameSurface } from "./french-door-finishes";
 import { joinedJambWidth, type JoinedJambs } from "./series-600-frame-joint";
 
 type Side = "left" | "right";
@@ -46,11 +46,12 @@ type ArtworkProps = {
   idNamespace: string;
   frameColor: string;
   showHardware?: boolean;
+  hasCHandle?: boolean;
   activeLeaf: Side;
   boreCount: 2 | 3;
 };
 
-export function Series600DoubleArtwork({ width, height, geometry, idNamespace, frameColor, activeLeaf, boreCount, showHardware = true }: ArtworkProps) {
+export function Series600DoubleArtwork({ width, height, geometry, idNamespace, frameColor, activeLeaf, boreCount, showHardware = true, hasCHandle }: ArtworkProps) {
   const { leftGlass, rightGlass, profileScale: p, openingLeft, openingRight, meetingX: mid, leafWidth } = geometry;
   const prefix = `${idNamespace}-double`;
   const paint = (surface: string) => `url(#${prefix}-${surface})`;
@@ -102,6 +103,9 @@ export function Series600DoubleArtwork({ width, height, geometry, idNamespace, f
           fill="none" stroke={finish("#869090", -0.38)} strokeWidth={0.12*p} />
         <path d={`M${glass.x} ${innerBottom}H${innerRight}V${glass.y}`}
           fill="none" stroke="white" strokeOpacity=".75" strokeWidth={0.09*p} />
+        {/* A commercial pair has a pull on each leaf regardless of handing. */}
+        {hasCHandle && <CommercialCHandle x={side === "left" ? mid - hardwareInset : mid + hardwareInset}
+          y={height / 2} scale={p} glassSide={side} frameColor={frameColor} />}
       </g>;
     })}
     <path d={`M${openingLeft} ${head}H${openingRight} M${openingLeft} ${sill}H${openingRight}`}
@@ -111,7 +115,7 @@ export function Series600DoubleArtwork({ width, height, geometry, idNamespace, f
     <path d={`M${mid-astragalWidth/2+0.07*p} ${head}V${sill}`}
       fill="none" stroke="white" strokeOpacity=".6" strokeWidth={0.09*p} />
 
-    {showHardware && bores.map(({ role, x, y }) => <g key={role}>
+    {showHardware && !hasCHandle && bores.map(({ role, x, y }) => <g key={role}>
       <circle cx={x} cy={y+0.04*p} r={0.98*p} fill={frameColor} stroke="white" strokeOpacity=".62" strokeWidth={0.07*p} />
       <circle cx={x} cy={y} r={0.89*p} fill={paint("bore")} stroke="#484342" strokeWidth={0.035*p}
         data-part="lock-bore" data-bore-role={role} />

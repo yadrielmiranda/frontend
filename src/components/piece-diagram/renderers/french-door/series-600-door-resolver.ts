@@ -40,7 +40,10 @@ type TransomResolution = {
   boreCount?: PieceDiagramBoreCount;
 };
 
-export type Series600DoorResolution = (StandaloneResolution | MixedResolution | TransomResolution) & { hideHardware?: boolean };
+export type Series600DoorResolution = (StandaloneResolution | MixedResolution | TransomResolution) & {
+  hideHardware?: boolean;
+  hasCHandle: boolean;
+};
 
 const STANDALONE_CONFIGURATIONS = new Set<StandaloneConfiguration>([
   "X",
@@ -68,9 +71,7 @@ function normalizeConfiguration(value?: string | null): string {
     .replace(/[\s_\-/]+/g, "");
 }
 
-export function usesSharedFrenchDoorVisuals(
-  value?: string | null,
-): boolean {
+export function usesSharedFrenchDoorVisuals(value?: string | null): boolean {
   return normalizeWords(value)
     .split(" ")
     .some((part) => SHARED_FRENCH_DOOR_SERIES.has(part));
@@ -148,18 +149,18 @@ function xxBoreCount(
 function resolveDoorIdentity({
   doorKind,
   activeOptionName,
-  preparationOptionName,
+  boreCount,
 }: {
   doorKind: "X" | "XX";
   activeOptionName?: string | null;
-  preparationOptionName?: string | null;
+  boreCount: PieceDiagramBoreCount | null | undefined;
 }):
   | {
       exteriorHingeSide: PieceDiagramExteriorHingeSide;
     }
   | {
       activeLeaf: PieceDiagramActiveLeaf;
-      boreCount: PieceDiagramBoreCount;
+      boreCount?: PieceDiagramBoreCount;
     }
   | null {
   const active = activeSide(activeOptionName);
@@ -169,20 +170,19 @@ function resolveDoorIdentity({
     return { exteriorHingeSide: active };
   }
 
-  const boreCount = xxBoreCount(preparationOptionName);
-  return boreCount ? { activeLeaf: active, boreCount } : null;
+  return boreCount === null ? null : { activeLeaf: active, boreCount };
 }
 
 function standaloneResolution({
   configuration,
   piece,
   activeOptionName,
-  preparationOptionName,
+  boreCount,
 }: {
   configuration: StandaloneConfiguration;
   piece?: PieceDiagramData;
   activeOptionName?: string | null;
-  preparationOptionName?: string | null;
+  boreCount: PieceDiagramBoreCount | null | undefined;
 }): StandaloneResolution | null {
   const width =
     positiveDimension(piece?.width) ?? positiveDimension(piece?.doorWidth);
@@ -203,7 +203,7 @@ function standaloneResolution({
   const identity = resolveDoorIdentity({
     doorKind: configuration,
     activeOptionName,
-    preparationOptionName,
+    boreCount,
   });
   if (!identity) return null;
 
@@ -296,13 +296,13 @@ function mixedResolution({
   dimensionMode,
   piece,
   activeOptionName,
-  preparationOptionName,
+  boreCount,
 }: {
   configuration: PieceDiagramSeries600MixedConfiguration;
   dimensionMode: DimensionMode;
   piece?: PieceDiagramData;
   activeOptionName?: string | null;
-  preparationOptionName?: string | null;
+  boreCount: PieceDiagramBoreCount | null | undefined;
 }): MixedResolution | null {
   let totalWidth = positiveDimension(piece?.width);
   const doorWidth = positiveDimension(piece?.doorWidth);
@@ -355,7 +355,7 @@ function mixedResolution({
   const identity = resolveDoorIdentity({
     doorKind,
     activeOptionName,
-    preparationOptionName,
+    boreCount,
   });
   if (!identity) return null;
 
@@ -420,6 +420,9 @@ export function resolveSharedFrenchDoor({
   preparationOptionName?: string | null;
 }): Series600DoorResolution | null {
   if (!hasCatalogArtwork && !usesSharedFrenchDoorVisuals(systemName)) return null;
+  const hasCHandle = normalizeWords(systemName).split(" ").includes("800");
+  // Only doors drawn with lock bores need a recognized bore layout.
+  const boreCount = hasCHandle ? undefined : xxBoreCount(preparationOptionName);
 
   const normalizedConfiguration = normalizeConfiguration(configuration);
   if (normalizedConfiguration === "XT" || normalizedConfiguration === "XXT") {
@@ -432,22 +435,23 @@ export function resolveSharedFrenchDoor({
     const identity = resolveDoorIdentity({
       doorKind: normalizedConfiguration === "XT" ? "X" : "XX",
       activeOptionName,
-      preparationOptionName,
+      boreCount,
     });
     return {
       kind: "TRANSOM",
       configuration: normalizedConfiguration,
       piece: { width, height, doorHeight },
       ...identity,
+      hasCHandle,
       hideHardware: !identity,
     };
   }
   // A newly configured series may have no handing options or use other hardware.
   // Use the leaf geometry to display its selected artwork, without claiming a hardware layout.
   const hideHardware = hasCatalogArtwork && normalizedConfiguration.includes("X") && (
-    !activeSide(activeOptionName) || (normalizedConfiguration.includes("XX") && !xxBoreCount(preparationOptionName))
+    !activeSide(activeOptionName) || (normalizedConfiguration.includes("XX") && boreCount === null)
   );
-  const options = hideHardware ? { activeOptionName: "Left Active", preparationOptionName: null } : { activeOptionName, preparationOptionName };
+  const options = hideHardware ? { activeOptionName: "Left Active", boreCount: undefined } : { activeOptionName, boreCount };
   let result: StandaloneResolution | MixedResolution | null = null;
 
   if (
@@ -470,5 +474,5 @@ export function resolveSharedFrenchDoor({
     });
   }
 
-  return result && hideHardware ? { ...result, hideHardware: true } : result;
+  return result && { ...result, hasCHandle, hideHardware };
 }

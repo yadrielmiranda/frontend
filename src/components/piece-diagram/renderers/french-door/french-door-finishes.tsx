@@ -1,7 +1,22 @@
 import React from "react";
-import { doorFinish } from "../door-finish";
+import { doorFinish, shadeDoorColor } from "../door-finish";
 import { CatalogGlassGradient } from "../glass-appearance";
 import { JOINED_JAMB_INCHES, type JoinedJambs } from "./series-600-frame-joint";
+
+export function CommercialCHandle({ x, y, scale, glassSide, frameColor }: {
+  x: number; y: number; scale: number; glassSide: "left" | "right"; frameColor: string;
+}) {
+  // The returns attach to the lock stile; the grip projects toward the glass.
+  const pull = "M0 -5.1 Q1.85 -5 1.85 -3.95 V3.95 Q1.85 5 0 5.1";
+  return <g data-part="c-handle"
+    transform={`translate(${x} ${y}) scale(${glassSide === "left" ? -scale : scale} ${scale})`}
+    fill="none" strokeLinecap="round">
+    <path d={pull} transform="translate(.12 .16)" stroke="#000" strokeWidth=".94" opacity=".28" />
+    <path d={pull} stroke={shadeDoorColor(frameColor, -0.48)} strokeWidth=".82" />
+    <path d={pull} stroke={frameColor} strokeWidth=".54" />
+    <path d={pull} transform="translate(-.11 -.07)" stroke={shadeDoorColor(frameColor, 0.32)} strokeWidth=".16" />
+  </g>;
+}
 
 type FrameSurfaceProps = {
   idNamespace: string; frameColor: string; includeHardware?: boolean;

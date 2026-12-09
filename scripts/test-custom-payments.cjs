@@ -125,6 +125,28 @@ function fixture(kind, overrides = {}, firstCheckoutError) {
     close() { effects.forEach(effect => effect.cleanup?.()); } };
 }
 
+test('a parent can check out the due installment on a child order while a customer-paying dealer can share it', async () => {
+  const plan = schedule([row(2, 'RELEASE', '75.00', 'DUE'), row(3, 'INSTALL', '120.00')]);
+  const props = { order: { id: 19 }, estimateStatus: 'Ordered', paymentSchedule: plan, canRecordManualPayment: false };
+  const parent = fixture('portal', { ...props, currentUserId: 7, dealerNetwork: { payerType: 'ACCOUNT_OWNER', canPay: true } });
+  const button = parent.button('Pay next installment');
+  assert.equal(button.props.disabled, false);
+  assert.equal(parent.all(parent.render(), node => node.props?.id === 'estimate-payment').length, 1);
+  button.props.onClick(); await flush();
+  assert.deepEqual(parent.requests, [[17, 'INSTALLMENT', undefined, undefined, undefined, undefined, [2], undefined, undefined]]);
+  parent.close();
+
+  const owner = fixture('portal', { ...props, paymentSchedule: null, dealerNetwork: { payerType: 'ACCOUNT_OWNER', canPay: false } });
+  assert.equal(owner.all(owner.render(), node => node.type === 'Button' || node.type === 'PaymentLink').length, 0);
+  owner.close();
+
+  const dealer = fixture('portal', { ...props, dealerMode: 'INTERNAL', dealerNetwork: { payerType: 'CUSTOMER', canPay: false } });
+  const tree = dealer.render();
+  assert.equal(dealer.all(tree, node => node.type === 'PaymentLink' && node.props.estimateId === 17).length, 1);
+  assert.ok(!dealer.text(tree).includes('Pay next installment'));
+  dealer.close();
+});
+
 test('8000 pays 5320.64 first and 2679.36 next, leaving 2641.27', () => {
   const preview = previewCustomPayment(schedule(), '8000'); assert.equal(preview.valid, true);
   assert.deepEqual(preview.allocations.map(item => [item.row.sequence, item.amount, item.remaining]), [[1, 5320.64, 0], [2, 2679.36, 2641.27]]);

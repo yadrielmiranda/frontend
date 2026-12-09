@@ -41,6 +41,7 @@ function load(filename) {
 }
 const { PieceDiagram: Legacy } = load('components/piece-diagram/legacy-piece-diagram.tsx');
 const { PieceDiagram } = load('components/piece-diagram.tsx');
+const { PieceReportCard } = load('components/estimates/estimate-details/parts/piece-report-card.tsx');
 const render = (Component, props) => renderToStaticMarkup(React.createElement(Component, props));
 const garageTemplate = {
   version: 1,
@@ -79,8 +80,47 @@ function assertFrenchDoor(html, configuration, width, label) {
   assert.match(html, new RegExp(`W\\. ${width}&quot;`));
   assert.match(html, /H\. 80&quot;/);
 }
+function assertFrenchDoorHardware(html, { handles, bores, frameColor = frenchDoorAppearance.frameColorHex }) {
+  const pulls = [...html.matchAll(/<g\b([^>]*data-part="c-handle"[^>]*)>(.*?)<\/g>/gs)];
+  assert.equal(pulls.length, handles, 'Exterior C handles');
+  assert.equal((html.match(/data-part="lock-bore"/g) ?? []).length, bores, 'Visible lock bores');
+  if (handles) assert.doesNotMatch(html, /data-bore-count=|data-structure-id="[^"]*BORE/);
+  for (const pull of pulls) {
+    assert.match(pull[2], new RegExp(`<path\\b[^>]*stroke="${frameColor}"`, 'i'), 'The grip uses the selected frame finish');
+  }
+  if (handles === 2) {
+    const [left, right] = pulls.map(pull => {
+      const transform = /transform="translate\(([^ ]+) ([^)]+)\) scale\(([^ ]+) ([^)]+)\)"/.exec(pull[1]);
+      assert.ok(transform, 'Each pull has its own mounting position and facing');
+      const [x, y, scaleX, scaleY] = transform.slice(1).map(Number);
+      return { x, y, scaleX, scaleY };
+    }).sort((a, b) => a.x - b.x);
+    const stile = html.match(/<rect\b[^>]*data-part="meeting-stile"[^>]*>/)[0];
+    const center = Number(stile.match(/\bx="([^"]+)"/)[1]) + Number(stile.match(/\bwidth="([^"]+)"/)[1]) / 2;
+    assert.ok(left.x < center && center < right.x, 'One pull mounts on each leaf');
+    assert.ok(Math.abs((center - left.x) - (right.x - center)) < 1e-7, 'Both mounts are equally far from the meeting stile');
+    assert.equal(left.y, right.y);
+    assert.ok(left.scaleX < 0 && left.scaleX === -right.scaleX && left.scaleY === right.scaleY, 'The grips mirror each other toward the glass');
+  }
+}
 let passed = 0;
 function test(name, run) { run(); passed += 1; console.log(`PASS ${name}`); }
+test('saved Serie 800 Panic Device doors show a frame-colored C handle on each leaf in the PDF capture target', () => {
+  const piece = {
+    id: 123, qty: 1, width: '36', height: '80',
+    prod: { name: 'French Door', diagramFamily: 'FRENCH_DOOR' },
+    bran: { name: 'Eco Windows Systems' }, syst: { name: 'Serie 800' }, conf: { conf: 'X' },
+    fColor: { color: 'Clear Anodize', hexCode: '#B7BBBA' }, activeOption: { name: 'Left Active' },
+    preparationOption: { name: '3P-Lock + C Handle + Panic Device' },
+  };
+  const double = { ...piece, width: '72', conf: { conf: 'XX' }, activeOption: { name: 'Right Active' },
+    preparationOption: { name: 'Act:3P-Lock/Inact:2P-Lock + C Handle + Panic Device' } };
+  for (const [saved, handles] of [[piece, 1], [double, 2]]) {
+    const html = render(PieceReportCard, { piece: saved, displayMark: 'FD1', showPrices: false });
+    assert.match(html, /data-piece-diagram-id="123"/);
+    assertFrenchDoorHardware(html, { handles, bores: 0, frameColor: saved.fColor.hexCode });
+  }
+});
 test('the Spanish preview localizes its instructions and preserves the saved garage design name', () => {
   const empty = render(PieceDiagram, { locale: 'es', diagramFamily: 'GARAGE_DOOR' });
   assert.match(empty, /Completa los datos de la pieza para ver la vista previa/);
@@ -129,6 +169,7 @@ for (const variant of ['editor', 'report']) {
         });
         assertFrenchDoor(html, 'X', 36, `${systemName} ${side} Active`);
         assert.match(html, new RegExp(`data-hinge-side="${side.toLowerCase()}"`));
+        assertFrenchDoorHardware(html, systemName === 'Serie 800' ? { handles: 1, bores: 0 } : { handles: 0, bores: 2 });
       }
     }
   });
@@ -142,9 +183,14 @@ for (const variant of ['editor', 'report']) {
         });
         assertFrenchDoor(html, 'XX', 72, `${systemName} ${side} Active`);
         assert.match(html, new RegExp(`data-active-leaf="${side.toLowerCase()}"`));
-        assert.match(html, /data-bore-count="3"/);
+        assertFrenchDoorHardware(html, systemName === 'Serie 800' ? { handles: 2, bores: 0 } : { handles: 0, bores: 3 });
+        if (systemName === 'Serie 810') assert.match(html, /data-bore-count="3"/);
       }
     }
+    const commercial = render(PieceDiagram, { diagramFamily: 'FRENCH_DOOR', systemName: 'Serie 800',
+      configuration: 'XX', piece: { width: 72, height: 80 }, activeOptionName: 'Left Active',
+      preparationOptionName: 'C Handle + Push Bar', variant });
+    assertFrenchDoorHardware(commercial, { handles: 2, bores: 0, frameColor: '#FFFFFF' });
   });
   test(`${variant}: similar series names and incomplete Serie 800/810 doors stay neutral`, () => {
     for (const { systemName, singlePreparation } of frenchDoorCatalog) {
@@ -175,8 +221,10 @@ for (const variant of ['editor', 'report']) {
         assert.match(html, /<rect\b[^>]*fill="#876543"[^>]*data-part="sidelite-frame"/, 'The fixed transom uses the catalog finish');
         assert.equal((html.match(/<rect\b[^>]*fill="#876543"[^>]*data-part="(?:single|double)-leaf"/g) ?? []).length, leaves);
         assert.equal((html.match(/<rect\b[^>]*fill="#123456"[^>]*data-glass-effect="TINT"/g) ?? []).length, leaves + 1);
-        assert.doesNotMatch(html, /data-part="(?:lock-bore|barrel-hinge)"|data-hinge-side=|data-active-leaf=/,
-          'No unselected handing or hardware is invented');
+        const symmetricPulls = systemName === 'Serie 800' && configuration === 'XXT';
+        assertFrenchDoorHardware(html, { handles: symmetricPulls ? 2 : 0, bores: 0 });
+        assert.doesNotMatch(html, /data-part="barrel-hinge"|data-hinge-side=|data-active-leaf=|data-indicator-panel="X"/,
+          'Hinges and movement arrows need a selected hand');
         for (const dimension of ['width', 'height', 'door-height', 'transom-height']) {
           assert.match(html, new RegExp(`data-dimension="${dimension}"`));
         }
