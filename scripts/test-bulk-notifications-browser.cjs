@@ -144,7 +144,7 @@ async function exercise(page, origin, sessions, artifacts, beforeConfirm, enable
     label.textContent.includes('fixture-dealer') && label.querySelector('input[type=checkbox]')).click());
   await check('smsEnabled');
   assert.equal(await page.$('input[name=emailSubject]'), null);
-  assert.equal(await page.$('input[name=photo]'), null);
+  assert.ok(await page.$('input[name=photo]'), 'Mobile-only announcements can attach a photo');
   await page.type('textarea[name=messageText]', 'Monday hours.');
   await page.type('input[name=messageLink]', 'https://example.org/hours');
   await check('smsEnabled');
@@ -182,7 +182,8 @@ async function exercise(page, origin, sessions, artifacts, beforeConfirm, enable
   await button('Send a test');
   const test = await apiAction('/test', () => button('Confirm test'));
   assert.match(test.content.sms.text, /^\[PRUEBA\]/);
-  assert.deepEqual(test.channels, ['EMAIL', 'SMS']);
+  assert.deepEqual(test.channels, ['EMAIL', 'MMS']);
+  assert.equal(test.content.photoForPhone, true);
   assert.equal(test.content.email.text, test.content.sms.text);
   assert.equal(test.content.email.link, test.content.sms.link);
   assert.ok(test.content.photoId);
@@ -192,10 +193,17 @@ async function exercise(page, origin, sessions, artifacts, beforeConfirm, enable
   assert.equal(await reviewDialog.$('[data-slot=dialog-description]'), null);
   assert.equal((await reviewDialog.$$('[role=tab]')).length, 2);
   await page.waitForFunction(() => [...document.querySelectorAll('[role=tabpanel]:not([hidden]) img')].some(img => img.complete && img.naturalWidth === 64));
-  await page.locator('::-p-aria([name="SMS"][role="tab"])').click();
+  await page.locator('::-p-aria([name="MMS"][role="tab"])').click();
   const smsPreview = await page.waitForSelector('[role=tabpanel]:not([hidden]) article', { visible: true });
   assert.match(await smsPreview.evaluate(el => el.innerText), /Monday hours/);
-  assert.equal(await smsPreview.$('img'), null);
+  assert.equal(await smsPreview.$$eval('img', images => images.length), 1);
+  await page.waitForFunction(() => {
+    const preview = document.querySelector('[role=tabpanel]:not([hidden]) article');
+    const img = preview?.querySelector('img');
+    const text = preview?.querySelector(':scope > div > p');
+    return img?.complete && img.naturalWidth === 64 && text &&
+      img.getBoundingClientRect().bottom <= text.getBoundingClientRect().top;
+  }, { timeout: 5000 });
   await page.setViewport({ width: 390, height: 650 });
   await page.$eval('[data-testid=bulk-review-body]', el => { el.scrollTop = el.scrollHeight; });
   await page.waitForFunction(() => {
@@ -227,7 +235,7 @@ async function exercise(page, origin, sessions, artifacts, beforeConfirm, enable
     const detail = [...document.querySelectorAll('main details[open]')].find(el => el.querySelector('summary')?.textContent.includes('Browser fixture'));
     const articles = [...(detail?.querySelectorAll('article') ?? [])];
     return articles.length === 2 && articles.some(a => a.innerText.includes('Schedule update') && a.innerText.includes('Monday hours.') && a.innerText.includes('https://example.org/hours') && !!a.querySelector('img')) &&
-      articles.some(a => a.innerText.includes('SMS') && !a.querySelector('img') && a.innerText.includes('Monday hours.') && a.innerText.includes('https://example.org/hours')) &&
+      articles.some(a => a.innerText.includes('MMS') && !!a.querySelector('img') && a.innerText.includes('Monday hours.') && a.innerText.includes('https://example.org/hours')) &&
       !detail.querySelector('input, textarea, select');
   });
   await button('New notification');
@@ -271,7 +279,7 @@ async function exercise(page, origin, sessions, artifacts, beforeConfirm, enable
   await latest.evaluate(el => el.click());
   await page.waitForFunction(() => document.body.innerText.includes('EMAIL: Queued'));
   console.log('PASS Chrome live confirmation queues a promotional email against a fake transport, with no email preference lookup');
-  console.log('PASS Chrome Settings EN/ES: admin-only entry, mixed roles, email photo, editable subject, plain SMS, mobile preview, personal test, opt-out after review and read-only confirmed content');
+  console.log('PASS Chrome Settings EN/ES: admin-only entry, mixed roles, email photo, editable subject, photo above text in MMS preview, personal test, opt-out after review and read-only confirmed content');
 }
 
 exports.run = async ({ api, actors, beforeConfirm, enableMockLive }) => {

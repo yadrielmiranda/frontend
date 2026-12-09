@@ -46,7 +46,13 @@ export function BulkComposer({ original, labels, self, simulation, es, onLabelCh
   const smsTooLong = (content.sms?.text.length ?? 0) > 1600;
   const readyContent = !hasSeparateMessages(content) && !smsTooLong && !!draft.purpose && hasChannel && (!content.email || !!(content.email.subject.trim() && content.email.text.trim())) &&
     (!content.sms || !!content.sms.text.trim());
-  const testContent: BulkContent = { email: testChannels.email ? content.email : null, sms: testChannels.sms ? content.sms : null, photoId: testChannels.email && content.email ? content.photoId : null };
+  const mms = !!(content.sms && content.photoId && content.photoForPhone);
+  const testMms = testChannels.sms && mms;
+  const testContent: BulkContent = {
+    email: testChannels.email ? content.email : null, sms: testChannels.sms ? content.sms : null,
+    photoId: (testChannels.email && content.email) || testMms ? content.photoId : null,
+    ...(testMms ? { photoForPhone: true } : {}),
+  };
   const label = labels.find(l => l.id === draft.labelId);
 
   function update(next: BulkDraft) {
@@ -63,6 +69,8 @@ export function BulkComposer({ original, labels, self, simulation, es, onLabelCh
     if (code === "BULK_SMS_UNAVAILABLE") return es ? "El SMS masivo no está configurado o está desactivado. No se encoló nada." : "Bulk SMS is not configured or is disabled. Nothing was queued.";
     if (code === "BULK_NO_RECIPIENTS") return es ? "Ya no quedan destinatarios elegibles. Revisa la audiencia otra vez." : "No eligible destinations remain. Review the audience again.";
     if (code === "BULK_SMS_TOO_LONG") return es ? "Acorta el SMS: el texto, el enlace y la indicación STOP juntos superan el límite." : "Shorten the SMS: the message, link and STOP instruction exceed the limit together.";
+    if (code === "BULK_MMS_UNAVAILABLE") return es ? "El envío de fotos por MMS no está configurado. No se encoló nada." : "MMS photo delivery is not configured. Nothing was queued.";
+    if (code === "BULK_MMS_TOO_LARGE") return es ? "El texto y la foto juntos superan el límite del MMS. Adjunta una foto más pequeña." : "The text and photo exceed the MMS limit together. Attach a smaller photo.";
     if (code === "PHOTO_UNAVAILABLE") return es ? "La foto dejó de estar disponible. Vuelve a adjuntarla." : "The photo is unavailable. Attach it again.";
     if (code === "LABEL_UNAVAILABLE") return es ? "Selecciona una etiqueta vigente o deja el campo vacío." : "Choose an active label or leave the field empty.";
     if (isApiError(e) && e.status === 409) return es ? "La versión o la revisión ha cambiado. Abre de nuevo el borrador y vuelve a revisar." : "The draft version or review changed. Reopen the draft and review it again.";
@@ -89,13 +97,14 @@ export function BulkComposer({ original, labels, self, simulation, es, onLabelCh
     setModal("test");
   }
   function upload(file: File) {
-    if (!content.email) return;
+    if (!hasChannel) return;
     if (file.size > 5_000_000 || !["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
       setError(es ? "Elige una foto JPEG, PNG o WebP de hasta 5 MB." : "Choose a JPEG, PNG or WebP photo up to 5 MB."); return;
     }
     void run(async () => {
       const photo = await uploadBulkPhoto(file);
-      update({ ...draft, content: { ...content, photoId: photo.id } });
+      update({ ...draft, content: { email: content.email, sms: content.sms, photoId: photo.id,
+        ...(content.sms ? { photoForPhone: true } : {}) } });
     });
   }
   return <main className="mx-auto w-full max-w-6xl space-y-5" aria-busy={busy}>
@@ -184,14 +193,14 @@ export function BulkComposer({ original, labels, self, simulation, es, onLabelCh
             {es ? "Avisos de servicio: solo información de cuentas, pedidos o servicios existentes. Usa Promoción si el mensaje incluye ofertas o publicidad." :
               "Service notices are for existing accounts, orders or services only. Choose Promotion if this message includes offers or advertising."}
           </p>}
-          <DeliveryCounts summary={review.summary} es={es} />
+          <DeliveryCounts summary={review.summary} es={es} mms={mms} />
           {content.email && content.sms ? <Tabs.Root defaultValue="email">
             <Tabs.List aria-label={es ? "Vista previa por canal" : "Preview by channel"} className="mb-3 flex gap-1 rounded-lg bg-slate-100 p-1">
               <Tabs.Trigger value="email" className="flex-1 rounded-md px-3 py-2 text-sm font-medium data-[state=active]:bg-white data-[state=active]:shadow-sm">{es ? "Correo" : "Email"}</Tabs.Trigger>
-              <Tabs.Trigger value="sms" className="flex-1 rounded-md px-3 py-2 text-sm font-medium data-[state=active]:bg-white data-[state=active]:shadow-sm">SMS</Tabs.Trigger>
+              <Tabs.Trigger value="sms" className="flex-1 rounded-md px-3 py-2 text-sm font-medium data-[state=active]:bg-white data-[state=active]:shadow-sm">{mms ? "MMS" : "SMS"}</Tabs.Trigger>
             </Tabs.List>
             <Tabs.Content value="email"><MessagePreview content={{ ...content, sms: null }} es={es} /></Tabs.Content>
-            <Tabs.Content value="sms"><MessagePreview content={{ ...content, email: null, photoId: null }} es={es} /></Tabs.Content>
+            <Tabs.Content value="sms"><MessagePreview content={{ ...content, email: null }} es={es} /></Tabs.Content>
           </Tabs.Root> : <MessagePreview content={content} es={es} />}
           </div>
           {error && <p role="alert" className="text-sm text-red-800">{error}</p>}

@@ -12,6 +12,7 @@ export type BulkContent = {
   email: (MessageText & { subject: string }) | null;
   sms: MessageText | null;
   photoId: string | null;
+  photoForPhone?: true;
 };
 export type BulkDraft = { title: string; labelId: number | null; purpose: Purpose | null; audience: Audience; content: BulkContent };
 export type Label = { id: number; name: string; active: boolean };

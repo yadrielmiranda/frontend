@@ -44,7 +44,8 @@ export function DeliveryCounts({ summary, es, mms = false }: { summary: BulkSumm
 
 export function MessagePreview({ content, es, test = false, archivedMms = false }: { content: BulkContent; es: boolean; test?: boolean; archivedMms?: boolean }) {
   const prefix = test ? "[PRUEBA] " : "";
-  const src = content.photoId && (content.email || archivedMms) ? bulkPhotoSrc(content.photoId) : undefined;
+  const mms = !!(content.sms && content.photoId && (archivedMms || content.photoForPhone));
+  const src = content.photoId && (content.email || mms) ? bulkPhotoSrc(content.photoId) : undefined;
   const photo = src && <Image unoptimized loading="eager" src={src} width={480} height={192}
     alt={es ? "Foto adjunta" : "Attached photo"} className="mt-3 h-auto max-h-48 w-auto max-w-full rounded-lg object-contain" />;
   return <div className="grid gap-3">
@@ -57,11 +58,13 @@ export function MessagePreview({ content, es, test = false, archivedMms = false 
       </div>
     </article>}
     {content.sms && <article className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-      <p className="mb-2 flex items-center gap-2 text-xs font-medium text-slate-600"><MessageSquare size={15} />Authentic Evolution · {archivedMms ? "MMS" : "SMS"}</p>
-      <div className="w-fit max-w-full rounded-2xl rounded-bl-sm bg-white px-4 py-3 shadow-sm">
-        {archivedMms && photo}<p className="whitespace-pre-wrap break-words text-sm">{prefix}{content.sms.text || (es ? "Mensaje de texto" : "Text message")}</p>
+      <p className="mb-2 flex items-center gap-2 text-xs font-medium text-slate-600"><MessageSquare size={15} />Authentic Evolution · {mms ? "MMS" : "SMS"}</p>
+      {mms && photo}
+      <div className="mt-2 w-fit max-w-full rounded-2xl rounded-bl-sm bg-white px-4 py-3 shadow-sm">
+        <p className="whitespace-pre-wrap break-words text-sm">{prefix}{content.sms.text || (es ? "Mensaje de texto" : "Text message")}</p>
         {content.sms.link && <p className="mt-1 break-all text-sm text-blue-700 underline">{content.sms.link}</p>}
       </div>
+      {mms && <p className="mt-2 text-xs text-slate-600">{es ? "La posición de la foto puede variar según la app de mensajes." : "Photo placement may vary by messaging app."}</p>}
     </article>}
   </div>;
 }

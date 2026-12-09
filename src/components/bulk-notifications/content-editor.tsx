@@ -19,7 +19,6 @@ export function ContentEditor({ content, internalTitle, es, change, upload }: {
 }) {
   const [retainedMessage, setRetainedMessage] = useState<SharedMessage>(emptyMessage);
   const [retainedSubject, setRetainedSubject] = useState("");
-  const [retainedPhoto, setRetainedPhoto] = useState<string | null>(null);
   const { email, sms } = content;
   const current = email ?? sms ?? retainedMessage;
   const hasChannel = !!(email || sms);
@@ -30,13 +29,11 @@ export function ContentEditor({ content, internalTitle, es, change, upload }: {
     const shared = { text: current.text, link: current.link };
     setRetainedMessage(shared);
     if (email) setRetainedSubject(email.subject);
-    if (channel === "email") {
-      if (email) setRetainedPhoto(content.photoId);
-      change({ ...content, email: enabled ? { ...shared, subject: retainedSubject } : null,
-        photoId: enabled ? retainedPhoto : null });
-    } else {
-      change({ ...content, sms: enabled ? shared : null });
-    }
+    const nextEmail = channel === "email" ? (enabled ? { ...shared, subject: retainedSubject } : null) : email;
+    const nextSms = channel === "sms" ? (enabled ? shared : null) : sms;
+    const phonePhoto = !!(nextSms && content.photoId && content.photoForPhone);
+    change({ email: nextEmail, sms: nextSms, photoId: nextEmail || phonePhoto ? content.photoId : null,
+      ...(phonePhoto ? { photoForPhone: true } : {}) });
   }
 
   function updateShared({ text, link }: SharedMessage) {
@@ -53,7 +50,7 @@ export function ContentEditor({ content, internalTitle, es, change, upload }: {
             <input type="checkbox" name={channel + "Enabled"} checked={!!content[channel]} disabled={split}
               onChange={e => selectChannel(channel, e.target.checked)} />
             {channel === "email" ? <Mail size={16} /> : <MessageSquare size={16} />}
-            {channel === "email" ? (es ? "Correo electrónico" : "Email") : "SMS"}
+            {channel === "email" ? (es ? "Correo electrónico" : "Email") : "SMS / MMS"}
           </label>
         ))}
       </div>
@@ -88,15 +85,20 @@ export function ContentEditor({ content, internalTitle, es, change, upload }: {
             onChange={e => updateShared({ text: current.text, link: e.target.value || null })} />
         </label>
       </>}
-      {email && <div>
-        <label className="grid gap-2 text-sm font-medium"><span className="flex items-center gap-2"><ImagePlus size={17} />{es ? "Foto para el correo (opcional)" : "Email photo (optional)"}</span>
+      {hasChannel && <div>
+        <label className="grid gap-2 text-sm font-medium"><span className="flex items-center gap-2"><ImagePlus size={17} />{es ? "Foto adjunta (opcional)" : "Attached photo (optional)"}</span>
           <Input name="photo" type="file" accept="image/jpeg,image/png,image/webp" onChange={e => {
             const file = e.currentTarget.files?.[0]; e.currentTarget.value = ""; if (file) upload(file);
           }} />
         </label>
-        <p className="mt-1 text-xs text-slate-600">{es ? "JPEG, PNG o WebP, hasta 5 MB. La foto solo se incluye en el correo." :
-          "JPEG, PNG or WebP, up to 5 MB. Photos are included in email only."}</p>
-        {content.photoId && <Button type="button" variant="ghost" size="sm" onClick={() => change({ ...content, photoId: null })}>{es ? "Quitar foto" : "Remove photo"}</Button>}
+        <p className="mt-1 text-xs text-slate-600">{es ? "JPEG, PNG o WebP, hasta 5 MB. Si incluyes la foto en el celular, se enviará junto con el texto en un solo MMS." :
+          "JPEG, PNG or WebP, up to 5 MB. A photo sent to mobile goes with the text in one MMS."}</p>
+        {email && sms && content.photoId && <label className="mt-2 flex items-center gap-2 text-sm">
+          <input name="photoForPhone" type="checkbox" checked={!!content.photoForPhone}
+            onChange={e => change({ email, sms, photoId: content.photoId, ...(e.target.checked ? { photoForPhone: true } : {}) })} />
+          {es ? "Incluir la foto también en el MMS" : "Also include the photo in the MMS"}
+        </label>}
+        {content.photoId && <Button type="button" variant="ghost" size="sm" onClick={() => change({ email, sms, photoId: null })}>{es ? "Quitar foto" : "Remove photo"}</Button>}
       </div>}
     </div>
   </section>;

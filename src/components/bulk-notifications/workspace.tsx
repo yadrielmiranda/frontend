@@ -49,7 +49,7 @@ function HistoryDetail({ item, details, es }: { item: HistoryItem; details: stri
             PENDING: ["Queued", "En cola"], SENDING: ["Processing", "Procesando"], ACCEPTED: ["Accepted by provider", "Aceptado por el proveedor"],
             DELIVERED: ["Delivered", "Entregado"], FAILED: ["Failed", "Fallido"], UNKNOWN: ["Not confirmed", "Sin confirmar"], SKIPPED: ["Skipped", "Omitido"],
           };
-          return <p className="text-sm" key={row.channel + row.status}>{row.channel === "EMAIL" && es ? "Correo" : row.channel}: {names[row.status]?.[es ? 1 : 0] ?? row.status} <strong>{row.count}</strong></p>;
+          return <p className="text-sm" key={row.channel + row.status}>{row.channel === "SMS" && item.channels.includes("MMS") ? "MMS" : row.channel === "EMAIL" && es ? "Correo" : row.channel}: {names[row.status]?.[es ? 1 : 0] ?? row.status} <strong>{row.count}</strong></p>;
         })}
       </div>}
       <DeliveryCounts summary={item.summary} es={es} mms={item.channels.includes("MMS")} />
