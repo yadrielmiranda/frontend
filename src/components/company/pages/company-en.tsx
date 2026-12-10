@@ -418,6 +418,10 @@ export function CompanyEnContent() {
           </p>
           <ul className="text-list">
             <li>
+              <a href="/company/florida-product-approvals">Authentic Evolution Atlas</a>
+              <p>Find Florida product approvals and Miami-Dade NOAs by brand, series or document number.</p>
+            </li>
+            <li>
               <a href="/resources/prepare-your-quote">
                 {"How to prepare a quote for impact windows and doors"}
               </a>

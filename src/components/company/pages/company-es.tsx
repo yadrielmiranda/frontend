@@ -421,6 +421,10 @@ export function CompanyEsContent() {
           </p>
           <ul className="text-list">
             <li>
+              <a href="/es/company/florida-product-approvals">Atlas de Authentic Evolution</a>
+              <p>Busca aprobaciones de Florida y NOA de Miami-Dade por marca, serie o número de documento.</p>
+            </li>
+            <li>
               <a href="/es/resources/prepare-your-quote">
                 {"Cómo preparar una cotización de ventanas y puertas de impacto"}
               </a>

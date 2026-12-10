@@ -155,6 +155,7 @@
         "The right product for the opening, a reliable manufacturer and a competitive quote with a clear scope. Compare products and services on equivalent terms. Authentic is the supplier and platform, not the manufacturer of every product or the contractor for every project.",
         "Resources",
         "Use these guides to prepare better project information and compare options on equal terms before ordering.",
+        "Find Florida product approvals and Miami-Dade NOAs by brand, series or document number.",
         "Start with a list of openings, approximate dimensions and photos. A clear scope helps the sales team build a more useful estimate and shows which details still need confirmation before you order.",
         "Compare windows and doors by manufacturer, series and configuration, not by appearance or price alone. Use the applicable documents to check that the quoted unit matches the project requirements.",
         "About Authentic Evolution",
@@ -261,6 +262,10 @@
         {
           "href": "https://www.authenticevolutionco.com/login/register",
           "text": "Create Your Free Account"
+        },
+        {
+          "href": "/company/florida-product-approvals",
+          "text": "Authentic Evolution Atlas"
         },
         {
           "href": "/resources/prepare-your-quote/",
@@ -995,6 +1000,7 @@
         "El producto adecuado para cada abertura, un fabricante confiable y una cotización competitiva que explique qué incluye. Compara productos y servicios en condiciones equivalentes. Authentic es el proveedor y la plataforma; no es el fabricante de todos los productos ni el contratista de todos los proyectos.",
         "Recursos",
         "Usa estas guías para preparar los datos de tu proyecto y comparar opciones en igualdad de condiciones antes de ordenar.",
+        "Busca aprobaciones de Florida y NOA de Miami-Dade por marca, serie o número de documento.",
         "Empieza con una lista de las aberturas, medidas aproximadas y fotos. Un alcance claro ayuda al equipo comercial a preparar una cotización más útil y a identificar qué datos quedan por confirmar antes de realizar la orden.",
         "Compara ventanas y puertas por fabricante, serie y configuración, no solo por apariencia o precio. Usa la documentación aplicable para comprobar que la unidad cotizada corresponda a las necesidades del proyecto.",
         "Sobre Authentic Evolution",
@@ -1101,6 +1107,10 @@
         {
           "href": "https://www.authenticevolutionco.com/login/register",
           "text": "Crea tu cuenta GRATIS"
+        },
+        {
+          "href": "/es/company/florida-product-approvals",
+          "text": "Atlas de Authentic Evolution"
         },
         {
           "href": "/es/resources/prepare-your-quote/",

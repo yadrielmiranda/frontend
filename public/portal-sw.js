@@ -8,7 +8,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   let pathname;
   try { pathname = decodeURIComponent(url.pathname); } catch { return; }
-  const excluded = ["/api", "/technician", "/public", "/company", "/_next", "/uploads"];
+  const excluded = ["/api", "/technician", "/public", "/company", "/es/company/florida-product-approvals", "/_next", "/uploads"];
   if (excluded.some((path) => pathname === path || pathname.startsWith(`${path}/`))) return;
   // A download failure must remain a download failure, never an HTML document.
   if (/\.[a-z0-9]+$/i.test(pathname) ||

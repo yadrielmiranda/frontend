@@ -1,4 +1,5 @@
 import { isCompanyPublicRoute } from "./company-public-routes";
+import { isAtlasRoute } from "./atlas-routes";
 
 // Only these portal pages currently render their main content in both languages.
 export function isLocalizedPortalPage(pathname: string): boolean {
@@ -12,7 +13,7 @@ export function isLocalizedPortalPage(pathname: string): boolean {
 export const PORTAL_LANGUAGE_HINT_HEADER = "x-portal-language-hint";
 
 export function documentLanguageForRoute(pathname: string, portalLocale: "en" | "es"): "en" | "es" {
-  if (isCompanyPublicRoute(pathname)) return pathname.startsWith("/es/") ? "es" : "en";
+  if (isCompanyPublicRoute(pathname) || isAtlasRoute(pathname)) return pathname.startsWith("/es/") ? "es" : "en";
   if (pathname === "/technician" || pathname.startsWith("/technician/") || pathname.startsWith("/public/")) return "en";
   return portalLocale;
 }

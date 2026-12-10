@@ -8,6 +8,7 @@ import { GlobalLoginDialog } from "@/components/auth/global-login-dialog";
 import { LoginDialogBridge } from "@/components/auth/login-dialog-bridge";
 import { PortalInstallProvider } from "@/components/pwa/portal-install-provider";
 import { isCompanyPublicRoute } from "@/lib/company-public-routes";
+import { isAtlasRoute } from "@/lib/atlas-routes";
 import { CompanyBrandingProvider } from "@/contexts/CompanyBrandingContext";
 import { PortalLanguageProvider } from "@/contexts/PortalLanguageContext";
 
@@ -19,7 +20,7 @@ export function SiteShell({ children, initialLocale }: {
 
   // Public company pages render their server content without session requests,
   // account redirects, portal navigation, or sign-in/terms overlays.
-  if (isCompanyPublicRoute(pathname)) return children;
+  if (isCompanyPublicRoute(pathname) || isAtlasRoute(pathname)) return children;
   if (pathname.startsWith("/login/dealer-registration/")) {
     return <CompanyBrandingProvider>
       <PortalLanguageProvider initialLocale={initialLocale}>{children}</PortalLanguageProvider>

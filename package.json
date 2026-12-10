@@ -6,6 +6,7 @@
     "dev": "next dev --turbopack",
     "build": "next build",
     "start": "next start",
+    "atlas:sync": "node scripts/sync-atlas.cjs",
     "lint": "next lint"
   },
   "dependencies": {
