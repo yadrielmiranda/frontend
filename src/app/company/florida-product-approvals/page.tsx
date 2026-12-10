@@ -1,8 +1,11 @@
-import { atlasMetadata, AtlasDirectoryPage } from "@/components/company/atlas/atlas-page";
-import type { DirectoryParams } from "@/components/company/atlas/atlas-library";
+import { atlasMetadata, AtlasDirectoryPage, type AtlasQueryParams } from "@/components/company/atlas/atlas-page";
 
-export const metadata = atlasMetadata("en");
+type Props = { searchParams: Promise<AtlasQueryParams> };
 
-export default async function Page({ searchParams }: { searchParams: Promise<DirectoryParams> }) {
+export async function generateMetadata({ searchParams }: Props) {
+  return atlasMetadata("en", await searchParams);
+}
+
+export default async function Page({ searchParams }: Props) {
   return <AtlasDirectoryPage locale="en" params={await searchParams} />;
 }

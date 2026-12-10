@@ -1,9 +1,10 @@
-import { atlasMetadata, AtlasSeriesPage, resolveSeries } from "@/components/company/atlas/atlas-page";
+import { atlasMetadata, AtlasSeriesPage, resolveSeries, type AtlasQueryParams } from "@/components/company/atlas/atlas-page";
 
-type Props = { params: Promise<{ record: string[] }> };
+type Props = { params: Promise<{ record: string[] }>; searchParams: Promise<AtlasQueryParams> };
 
-export async function generateMetadata({ params }: Props) {
-  return atlasMetadata("es", resolveSeries((await params).record).group);
+export async function generateMetadata({ params, searchParams }: Props) {
+  const { group } = resolveSeries((await params).record);
+  return atlasMetadata("es", await searchParams, group);
 }
 
 export default async function Page({ params }: Props) {

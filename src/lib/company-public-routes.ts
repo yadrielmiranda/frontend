@@ -13,6 +13,12 @@ export const COMPANY_PUBLIC_ROUTES = [
 
 const companyRoutes = new Set<string>(COMPANY_PUBLIC_ROUTES);
 
+export function publicAlternates(englishPath: string) {
+  const origin = "https://www.authenticevolutionco.com";
+  const en = origin + englishPath;
+  return { en, es: origin + "/es" + englishPath, "x-default": en };
+}
+
 export const dealerRegistrationUrl = "https://authenticevolutionco.com/login/dealer-registration/453508cfa6b7b2055a4f70614bc6f6c5b9b27691aeb0037bd0505fcbe9418c53";
 const companyDealerPath = new URL(dealerRegistrationUrl).pathname;
 

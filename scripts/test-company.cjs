@@ -16,6 +16,7 @@ const reference = require('./data/company-reference.json');
 const sourceRoot = path.resolve(__dirname, '../src');
 const publicRoot = path.resolve(__dirname, '../public');
 const officialOrigin = 'https://www.authenticevolutionco.com';
+const atlas = '/company/florida-product-approvals';
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
 
@@ -37,6 +38,19 @@ const normalizedHref = value => {
 };
 const normalizedImage = value => value.replace(/^\/company\//, '/');
 const sorted = values => values.map(value => JSON.stringify(value)).sort();
+
+function verifyPublishedSitemap(entries, details) {
+  const paths = [...reference.pages.map(page => page.route), atlas, '/es' + atlas];
+  for (const detail of details) paths.push(detail, '/es' + detail);
+  assert.deepEqual(entries.map(entry => entry.url).sort(), paths.map(path => officialOrigin + path).sort(),
+    'Only canonical public paths, without duplicates or query strings');
+  for (const entry of entries) {
+    const en = new URL(entry.url).pathname.replace(/^\/es\//, '/');
+    assert.deepEqual(entry.alternates.languages, {
+      en: officialOrigin + en, es: officialOrigin + '/es' + en, 'x-default': officialOrigin + en,
+    }, 'Reciprocal alternates for ' + entry.url);
+  }
+}
 
 function loader(mocks = {}) {
   const cache = new Map();
@@ -68,6 +82,14 @@ function loader(mocks = {}) {
 }
 
 const load = loader();
+test('Sitemap reads the active Atlas revision and keeps Company and private portal routes separate', () => {
+  const series = [{ brandSlug: 'eco-window-systems', seriesSlug: '350' }];
+  const readAtlasSnapshot = () => ({ catalog: { series: [...series] } });
+  const { default: sitemap } = loader({ '../../atlas-runtime/store.cjs': { readAtlasSnapshot } })(path.join(sourceRoot, 'app/sitemap.ts'));
+  verifyPublishedSitemap(sitemap(), [atlas + '/eco-window-systems/350']);
+  series.push({ brandSlug: 'mr-glass', seriesSlug: 'mg-350' });
+  verifyPublishedSitemap(sitemap(), [atlas + '/eco-window-systems/350', atlas + '/mr-glass/mg-350']);
+});
 const { COMPANY_LANGUAGE_COOKIE, COMPANY_PUBLIC_ROUTES, isCompanyPublicRoute, preferredCompanyLanguage } =
   load(path.join(sourceRoot, 'lib/company-public-routes.ts'));
 test('Profit sharing navigation follows account access and portal language', () => {
@@ -470,11 +492,46 @@ if (baseIndex !== -1) {
     assert.equal(body.replace(/\r\n/g, '\n').trim(), reference.llms.replace(/\r\n/g, '\n').trim());
     assert.doesNotMatch(body, /chatgpt\.site|noindex/);
   });
-  test('Sitemap contains every bilingual public page on the official origin', async () => {
+  test('Sitemap contains exactly Company and the active public Atlas in both languages', async () => {
+    const detailPath = /^\/company\/florida-product-approvals\/[a-z0-9~-]+\/[a-z0-9~-]+$/;
+    const details = new Set();
+    let page = 1, route = atlas, total;
+    // Discover the revision actually served by --base-url, even when its data
+    // directory differs from this checkout or the bundled seed has been superseded.
+    while (route) {
+      const html = stripScripts(await (await get(route)).text());
+      const status = elements(html, 'p').find(p => p.attributes.role === 'status' && /^[0-9]+ series\b/.test(p.text));
+      const count = Number.parseInt(status?.text ?? '', 10);
+      assert.ok(Number.isSafeInteger(count) && count > 0, 'Atlas directory reports the series count');
+      total ??= count;
+      assert.equal(count, total, 'Directory revision remains consistent during the sitemap check');
+      const results = elements(html, 'article').filter(article => article.attributes.class?.split(/\s+/).includes('atlas-result'));
+      assert.ok(results.length > 0, 'Each directory page includes crawlable series links');
+      for (const result of results) {
+        const links = elements(result.html, 'a').filter(a => detailPath.test(a.attributes.href));
+        assert.equal(links.length, 1, 'Each result links to one canonical Atlas series');
+        const href = links[0].attributes.href;
+        assert.ok(!details.has(href), 'Duplicate directory result: ' + href);
+        details.add(href);
+      }
+      const next = elements(html, 'a').filter(a => a.attributes.rel === 'next');
+      assert.ok(next.length <= 1, 'At most one next directory page');
+      route = next[0]?.attributes.href;
+      if (route) assert.equal(route, atlas + '?page=' + (++page), 'Follow only local Atlas pagination');
+    }
+    assert.equal(details.size, total);
     const response = await get('/sitemap.xml');
     const body = await response.text();
-    for (const page of reference.pages) assert.ok(body.includes(`<loc>${officialOrigin}${page.route}</loc>`), page.route);
-    assert.doesNotMatch(body, /chatgpt\.site/);
+    assert.match(response.headers.get('content-type') ?? '', /xml/i);
+    const entries = elements(body, 'url').map(entry => {
+      const loc = elements(entry.html, 'loc');
+      assert.equal(loc.length, 1, 'One location per sitemap entry');
+      const links = voidElements(entry.html, 'xhtml:link');
+      assert.equal(links.length, 3, 'Three language alternates for ' + loc[0].text);
+      assert.ok(links.every(link => link.rel === 'alternate'));
+      return { url: loc[0].text, alternates: { languages: Object.fromEntries(links.map(link => [link.hreflang, link.href])) } };
+    });
+    verifyPublishedSitemap(entries, details);
   });
   test('Public company assets are reachable with their original contents', async () => {
     for (const asset of reference.assets) {

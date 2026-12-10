@@ -66,4 +66,10 @@ El estado local predeterminado está en `frontend/.atlas-local/`, fuera de Git y
 
 Una petición nueva de búsqueda o ficha consulta la revisión activa. Metadatos, resultados y documentos de esa petición proceden de la misma copia, en inglés o español. Next sirve ambos árboles de rutas dinámicamente, incluidas las marcas o series incorporadas después de compilar. Una página ya abierta muestra la actualización al recargar o navegar. El navegador recibe el índice ligero y el HTML de la página solicitada. La fecha del catálogo corresponde al origen. La hora de sincronización corresponde a la última importación local aceptada.
 
-La entrada pública está en Recursos de Company. Las páginas tienen canonical con `www`, alternancias EN/ES y `noindex, follow`. El sitemap enumera las páginas cuya publicación ya se autorizó. Atlas queda fuera hasta que Yadriel apruebe publicarlo.
+## Indexación de Atlas
+
+Desde Recursos de Company se llega al índice de Atlas y desde sus resultados a cada ficha mediante enlaces HTML. Las versiones inglesa y española del índice y de cada ficha válida admiten indexación. Sus URL canónicas usan HTTPS, `www.authenticevolutionco.com` y rutas sin barra final. Cada página identifica ambas traducciones y señala la inglesa como `x-default`.
+
+En cada petición, `/sitemap.xml` conserva las páginas públicas de Company y añade los dos índices de Atlas y las dos traducciones de cada serie de la revisión activa. Cuando se acepta un catálogo nuevo, las fichas y el sitemap se actualizan con él. Las URL con parámetros, incluidas las búsquedas y la paginación, llevan `noindex, follow` y apuntan a la canónica limpia. Las fichas inexistentes y las áreas privadas quedan fuera del sitemap.
+
+El sitemap omite `lastmod` porque el catálogo aporta una fecha de conjunto y una hora de sincronización, sin una fecha fiable de modificación por ficha. Las reglas de rastreo que pueda servir el proxy se administran en el entorno de despliegue. [Criterios de publicación de Company](company-rollout.md)

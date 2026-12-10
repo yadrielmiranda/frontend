@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import type { CompanyLocale } from "../company-content";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
-import { atlasPath } from "@/lib/atlas-routes";
+import { atlasAlternates, atlasPath } from "@/lib/atlas-routes";
 import { PublicPageLanguageSwitch } from "@/components/portal-language-switch";
 import { readAtlas } from "./atlas-catalog";
 import { directoryHref } from "./atlas-directory";
@@ -13,21 +13,20 @@ import type { AtlasSeries } from "./atlas-model";
 import "../company.css";
 import "./atlas.css";
 
-export function atlasMetadata(locale: CompanyLocale, group?: AtlasSeries): Metadata {
+export type AtlasQueryParams = Record<string, string | string[] | undefined>;
+
+export function atlasMetadata(locale: CompanyLocale, searchParams: AtlasQueryParams, group?: AtlasSeries): Metadata {
   const spanish = locale === "es";
   const title = group ? `${group.brand} ${spanish ? "Serie" : "Series"} ${group.series}`
     : spanish ? "Aprobaciones de productos de Florida" : "Florida Product Approvals";
   const description = group ? (spanish ? `Consulta los expedientes y documentos de ${title}.` : `Browse records and documents for ${title}.`)
     : spanish ? "Biblioteca pública de documentos de Florida BCIS y Miami-Dade por marca y serie." : "Public document library for Florida BCIS and Miami-Dade records by brand and series.";
-  const origin = "https://www.authenticevolutionco.com";
-  const path = group && group.brandSlug + "/" + group.seriesSlug;
-  const en = origin + atlasPath("en", path);
-  const es = origin + atlasPath("es", path);
+  const languages = atlasAlternates(group && group.brandSlug + "/" + group.seriesSlug);
   return {
     title: `${title} | Authentic Evolution Atlas`,
     description,
-    alternates: { canonical: locale === "es" ? es : en, languages: { en, es, "x-default": en } },
-    robots: { index: false, follow: true },
+    alternates: { canonical: languages[locale], languages },
+    robots: { index: Object.keys(searchParams).length === 0, follow: true },
   };
 }
 
