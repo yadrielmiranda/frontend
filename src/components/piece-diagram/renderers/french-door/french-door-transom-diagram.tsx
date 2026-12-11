@@ -13,12 +13,14 @@ import { MuntinLayer, type MuntinGlassPanel, type ResolvedMuntin } from "../munt
 import { frenchDoorArtwork } from "./french-door-design-artwork";
 import { FrenchDoorFrameSurface } from "./french-door-finishes";
 import {
+  FrenchDoorLevers,
   FrenchDoorStructure,
   normalizeFrameColor,
   type PieceDiagramActiveLeaf,
   type PieceDiagramBoreCount,
   type PieceDiagramExteriorHingeSide,
 } from "./series-600-door-diagram";
+import type { FrenchDoorLeverHardware } from "./series-600-door-resolver";
 import { doubleFrenchDoorGeometry } from "./series-600-double-artwork";
 import { singleFrenchDoorGeometry } from "./series-600-single-artwork";
 
@@ -29,11 +31,13 @@ export interface FrenchDoorTransomDiagramProps {
   height: number;
   doorHeight: number;
   configuration: "XT" | "XXT";
+  integratedTransom?: boolean;
   exteriorHingeSide?: PieceDiagramExteriorHingeSide;
   activeLeaf?: PieceDiagramActiveLeaf;
   boreCount?: PieceDiagramBoreCount;
   showHardware?: boolean;
   hasCHandle?: boolean;
+  leverHardware?: FrenchDoorLeverHardware;
   showMovement?: boolean;
   frameColorHex?: string | null;
   glassTintHex?: string | null;
@@ -90,11 +94,13 @@ export function FrenchDoorTransomDiagram({
   height,
   doorHeight,
   configuration,
+  integratedTransom = false,
   exteriorHingeSide = "right",
   activeLeaf = "left",
   boreCount = 2,
   showHardware = false,
   hasCHandle,
+  leverHardware,
   showMovement = false,
   frameColorHex,
   glassTintHex,
@@ -116,23 +122,28 @@ export function FrenchDoorTransomDiagram({
   const finish = doorFinish(frameColor);
   const profileScale = Math.min(1, width / 18, transomHeight / 10);
   const inset = 2 * profileScale;
-  const transomGlass: GlassOverlayRect = {
-    x: inset, y: inset, width: width - 2 * inset, height: transomHeight - 2 * inset,
-  };
   const leafConfiguration = configuration === "XT" ? "X" : "XX";
+  const leafGeometry = leafConfiguration === "X"
+    ? singleFrenchDoorGeometry(width, doorHeight, exteriorHingeSide, undefined, highBottom)
+    : doubleFrenchDoorGeometry(width, doorHeight, activeLeaf, undefined, highBottom);
+  // In a continuous frame, the transom bar ends at the actual top of the door leaf.
+  const glassBottom = transomHeight + (integratedTransom ? leafGeometry.head : 0) - inset;
+  const transomGlass: GlassOverlayRect = {
+    x: inset, y: inset, width: width - 2 * inset, height: glassBottom - inset,
+  };
   const leafCount = leafConfiguration === "X" ? 1 : 2;
   const glassPanels: MuntinGlassPanel[] = [
     { panelIndex: 1, panelCode: "O", panelLabel: "Top", rect: transomGlass },
   ];
-  if (leafConfiguration === "X") {
-    const glass = singleFrenchDoorGeometry(width, doorHeight, exteriorHingeSide, undefined, highBottom).glass;
+  if ("glass" in leafGeometry) {
+    const { glass } = leafGeometry;
     glassPanels.push({ panelIndex: 2, panelCode: "X", panelLabel: "Bottom", rect: {
       ...glass,
       x: exteriorHingeSide === "left" ? width - glass.x - glass.width : glass.x,
       y: transomHeight + glass.y,
     } });
   } else {
-    const { leftGlass, rightGlass } = doubleFrenchDoorGeometry(width, doorHeight, activeLeaf, undefined, highBottom);
+    const { leftGlass, rightGlass } = leafGeometry;
     [leftGlass, rightGlass].forEach((glass, index) => glassPanels.push({
       panelIndex: index + 2, panelCode: "X", panelLabel: index === 0 ? "Left" : "Right",
       rect: { ...glass, y: transomHeight + glass.y },
@@ -157,33 +168,39 @@ export function FrenchDoorTransomDiagram({
       paddingTop: showDimensions ? 12 : undefined,
       paddingBottom: showDimensions ? DIMENSION_LABEL_BELOW_LINE_PX + 8 : undefined }}>
     <g data-part="french-door-transom" data-layer="FRENCH_DOOR_TRANSOM" data-panel-code="O" data-panel-index={1}>
-      <FrenchDoorFrameSurface idNamespace={topId} width={width} height={transomHeight}
-        frameColor={frameColor} profileScale={profileScale} includeHardware={false} part="sidelite-frame" />
+      <FrenchDoorFrameSurface idNamespace={topId} width={width} height={integratedTransom ? height : transomHeight}
+        frameColor={frameColor} profileScale={profileScale} includeHardware={false}
+        part={integratedTransom ? "french-door-transom-frame" : "sidelite-frame"} />
       <rect x={inset - 0.2 * profileScale} y={inset - 0.2 * profileScale}
         width={transomGlass.width + 0.4 * profileScale} height={transomGlass.height + 0.4 * profileScale}
         fill={finish("#617071", -0.52)} />
       <rect {...transomGlass} fill={`url(#${topId}-glass)`} data-part="transom-glass" />
       <GlassAppearanceLayer rects={[transomGlass]} glassTintHex={glassTintHex}
         hasCoating={hasCoating} hasPrivacy={hasPrivacy} />
-      <path d={`M${inset} ${transomHeight-inset}V${inset}H${width-inset}`}
+      <path d={`M${inset} ${glassBottom}V${inset}H${width-inset}`}
         fill="none" stroke={finish("#899593", -0.38)} strokeWidth={0.12 * profileScale} />
-      <path d={`M${inset} ${transomHeight-inset}H${width-inset}V${inset}`}
+      <path d={`M${inset} ${glassBottom}H${width-inset}V${inset}`}
         fill="none" stroke="white" strokeOpacity={0.65} strokeWidth={0.1 * profileScale} />
     </g>
     <g data-part="french-door-leaves" transform={`translate(0 ${transomHeight})`}>
       <FrenchDoorStructure width={width} height={doorHeight} configuration={leafConfiguration}
-        highBottom={highBottom}
+        highBottom={highBottom} integratedTransom={integratedTransom}
         exteriorHingeSide={exteriorHingeSide} activeLeaf={activeLeaf} boreCount={boreCount}
         showHardware={showHardware} hasCHandle={hasCHandle} showMovement={showMovement} frameColorHex={frameColor}
+        leverHardware={leverHardware}
         glassTintHex={glassTintHex} hasCoating={hasCoating} hasPrivacy={hasPrivacy}
         frenchDoorDesignKey={frenchDoorDesignKey} idNamespace={`${namespace}-door`} />
     </g>
-    <line x1={0} x2={width} y1={transomHeight} y2={transomHeight}
+    {!integratedTransom && <line x1={0} x2={width} y1={transomHeight} y2={transomHeight}
       stroke={finish("#84918C", -0.4)} strokeWidth={0.16 * profileScale}
-      data-part="french-door-transom-divider" />
+      data-part="french-door-transom-divider" />}
     {/* One assembly-wide layer preserves the fixed/operable panel indices. */}
     <MuntinLayer muntin={frenchDoorArtwork(frenchDoorDesignKey)?.leafCount === leafCount ? null : muntin}
       glassPanels={glassPanels} frameColorHex={frameColor} unitsPerInch={1} idNamespace={`${namespace}-glass`} />
+    {leverHardware && showHardware && <g transform={`translate(0 ${transomHeight})`}>
+      <FrenchDoorLevers hardware={leverHardware} width={width} height={doorHeight} configuration={leafConfiguration}
+        exteriorHingeSide={exteriorHingeSide} activeLeaf={activeLeaf} />
+    </g>}
     {showDimensions && <TransomDimensions width={width} height={height} doorHeight={doorHeight} transomHeight={transomHeight} />}
   </svg>;
 }

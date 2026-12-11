@@ -36,7 +36,10 @@ export function doubleFrenchDoorGeometry(
       height: height - y - bottom,
     };
   };
-  return { profileScale, openingLeft, openingRight, meetingX, leafWidth, joined, leftGlass: glassFor("left"), rightGlass: glassFor("right") };
+  return {
+    profileScale, head: 0.82 * profileScale, openingLeft, openingRight, meetingX, leafWidth, joined,
+    hardwareInset: 1.86 * profileScale, leftGlass: glassFor("left"), rightGlass: glassFor("right"),
+  };
 }
 
 type ArtworkProps = {
@@ -45,23 +48,23 @@ type ArtworkProps = {
   geometry: ReturnType<typeof doubleFrenchDoorGeometry>;
   idNamespace: string;
   frameColor: string;
+  integratedTransom?: boolean;
   showHardware?: boolean;
+  showBores: boolean;
   hasCHandle?: boolean;
   activeLeaf: Side;
   boreCount: 2 | 3;
 };
 
-export function Series600DoubleArtwork({ width, height, geometry, idNamespace, frameColor, activeLeaf, boreCount, showHardware = true, hasCHandle }: ArtworkProps) {
-  const { leftGlass, rightGlass, profileScale: p, openingLeft, openingRight, meetingX: mid, leafWidth } = geometry;
+export function Series600DoubleArtwork({ width, height, geometry, idNamespace, frameColor, integratedTransom, activeLeaf, boreCount, showHardware = true, hasCHandle, showBores }: ArtworkProps) {
+  const { leftGlass, rightGlass, profileScale: p, head, openingLeft, openingRight, meetingX: mid, leafWidth, hardwareInset } = geometry;
   const prefix = `${idNamespace}-double`;
   const paint = (surface: string) => `url(#${prefix}-${surface})`;
   const finish = doorFinish(frameColor);
-  const head = 0.82 * p;
   const sill = height - DOUBLE_SILL_IN * p;
   const astragalWidth = 0.56 * p;
   const bead = 0.74 * p;
 
-  const hardwareInset = 1.86 * p;
   const activeBoreX = activeLeaf === "left" ? mid - hardwareInset : mid + hardwareInset;
   const lowerBoreY = height / 2;
   const bores = [
@@ -74,13 +77,15 @@ export function Series600DoubleArtwork({ width, height, geometry, idNamespace, f
   const topHinge = 9.45 * p;
   const bottomHinge = height - 11.2 * p;
   const hingeCenters = [topHinge, topHinge + (bottomHinge - topHinge) * 0.435, bottomHinge];
+  const headEdge = integratedTransom ? "" : `M0 ${0.13*p}H${width}`;
+  const headJoints = integratedTransom ? "" : `M0 0L${openingLeft} ${head} M${width} 0L${openingRight} ${head}`;
 
   return <g data-layer="FRENCH_DOOR_STRUCTURE" data-artwork="vector">
     <FrenchDoorFrameSurface idNamespace={prefix} frameColor={frameColor} width={width} height={height}
-      profileScale={p} joined={geometry.joined} part="double-frame" />
-    <path d={`M0 ${0.13*p}H${width} M0 ${height-0.12*p}H${width}`}
+      profileScale={p} joined={geometry.joined} part={integratedTransom ? undefined : "double-frame"} />
+    <path d={`${headEdge} M0 ${height-0.12*p}H${width}`}
       fill="none" stroke={finish("#667270", -0.4)} strokeWidth={0.15*p} />
-    <path d={`M0 0L${openingLeft} ${head} M${width} 0L${openingRight} ${head} M0 ${height}L${openingLeft} ${sill} M${width} ${height}L${openingRight} ${sill}`}
+    <path d={`${headJoints} M0 ${height}L${openingLeft} ${sill} M${width} ${height}L${openingRight} ${sill}`}
       fill="none" stroke={finish("#BFC7C5", -0.18)} strokeWidth={0.055*p} />
 
     {([["left", leftGlass], ["right", rightGlass]] as const).map(([side, glass]) => {
@@ -115,7 +120,7 @@ export function Series600DoubleArtwork({ width, height, geometry, idNamespace, f
     <path d={`M${mid-astragalWidth/2+0.07*p} ${head}V${sill}`}
       fill="none" stroke="white" strokeOpacity=".6" strokeWidth={0.09*p} />
 
-    {showHardware && !hasCHandle && bores.map(({ role, x, y }) => <g key={role}>
+    {showBores && bores.map(({ role, x, y }) => <g key={role}>
       <circle cx={x} cy={y+0.04*p} r={0.98*p} fill={frameColor} stroke="white" strokeOpacity=".62" strokeWidth={0.07*p} />
       <circle cx={x} cy={y} r={0.89*p} fill={paint("bore")} stroke="#484342" strokeWidth={0.035*p}
         data-part="lock-bore" data-bore-role={role} />

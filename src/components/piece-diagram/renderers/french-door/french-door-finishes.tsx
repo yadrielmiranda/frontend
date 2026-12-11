@@ -21,7 +21,8 @@ export function CommercialCHandle({ x, y, scale, glassSide, frameColor }: {
 type FrameSurfaceProps = {
   idNamespace: string; frameColor: string; includeHardware?: boolean;
   width: number; height: number; profileScale: number; joined?: JoinedJambs;
-  part: "single-frame" | "double-frame" | "sidelite-frame";
+  // Leaves inside an integrated frame need only the glass and hardware finishes.
+  part?: "single-frame" | "double-frame" | "sidelite-frame" | "french-door-transom-frame";
 };
 
 export function FrenchDoorFrameSurface({
@@ -50,8 +51,8 @@ export function FrenchDoorFrameSurface({
         </radialGradient>
       </>}
     </defs>
-    <rect x={0} y={0} width={width} height={height} fill={frameColor}
-      stroke={finish("#929A9C", -0.38)} strokeWidth={0.1 * profileScale} data-part={part} />
+    {part && <rect x={0} y={0} width={width} height={height} fill={frameColor}
+      stroke={finish("#929A9C", -0.38)} strokeWidth={0.1 * profileScale} data-part={part} />}
     {joined?.left && <rect x={0} y={0} width={faceWidth} height={height} fill={frameColor} data-part="joined-frame-face" />}
     {joined?.right && <rect x={width - faceWidth} y={0} width={faceWidth} height={height} fill={frameColor} data-part="joined-frame-face" />}
   </>;

@@ -36,6 +36,8 @@ import { Series600SideliteArtwork, frenchDoorSideliteGeometry } from "./series-6
 import { FRAME_OVERLAP_INCHES, type JoinedJambs } from "./series-600-frame-joint";
 import { doorFinish } from "../door-finish";
 import { FrenchDoorDesignArtwork, frenchDoorArtwork } from "./french-door-design-artwork";
+import { FrenchDoorLeverHandle } from "./french-door-lever-handle";
+import type { FrenchDoorLeverHardware } from "./series-600-door-resolver";
 
 type DiagramValue = string | number | null | undefined;
 type Rect = GlassOverlayRect;
@@ -85,6 +87,7 @@ interface SharedMaterialProps {
   frenchDoorDesignKey?: string | null;
   showHardware?: boolean;
   hasCHandle?: boolean;
+  leverHardware?: FrenchDoorLeverHardware;
   frameColorHex?: string | null;
   glassTintHex?: string | null;
   hasCoating?: boolean;
@@ -239,18 +242,47 @@ type StructureMaterialProps = SharedMaterialProps & {
   height: number;
   frameColor: string;
   joined?: JoinedJambs;
+  integratedTransom?: boolean;
   movementIndicatorColor?: string;
   movementIndicatorId?: string;
 };
+
+/** Outside levers are painted in front of the complete assembly's glass, designs and grids. */
+export function FrenchDoorLevers({ hardware, width, height, configuration, exteriorHingeSide = "right", activeLeaf = "left", joined }: {
+  hardware: FrenchDoorLeverHardware;
+  width: number;
+  height: number;
+  configuration: "X" | "XX";
+  exteriorHingeSide?: PieceDiagramExteriorHingeSide;
+  activeLeaf?: PieceDiagramActiveLeaf;
+  joined?: JoinedJambs;
+}) {
+  const props = { model: hardware.model, color: hardware.color, y: height / 2 };
+  if (configuration === "X") {
+    const { lockX, profileScale } = singleFrenchDoorGeometry(width, height, exteriorHingeSide, joined);
+    const glassOnLeft = exteriorHingeSide === "left";
+    return <FrenchDoorLeverHandle {...props} scale={profileScale} keyed
+      x={glassOnLeft ? width - lockX : lockX} glassSide={exteriorHingeSide} />;
+  }
+  const { meetingX, hardwareInset, profileScale } = doubleFrenchDoorGeometry(width, height, activeLeaf, joined);
+  return <>{(["left", "right"] as const).map(side => {
+    const keyed = side === activeLeaf;
+    if (!keyed && !hardware.inactiveHandle) return null;
+    return <FrenchDoorLeverHandle key={side} {...props} scale={profileScale} keyed={keyed}
+      x={side === "left" ? meetingX - hardwareInset : meetingX + hardwareInset} glassSide={side} />;
+  })}</>;
+}
 
 function XStructure({
   width,
   height,
   hingeSide,
   joined,
+  integratedTransom,
   highBottom,
   showHardware = true,
   hasCHandle,
+  leverHardware,
   frenchDoorDesignKey,
   frameColor,
   glassTintHex,
@@ -286,10 +318,12 @@ function XStructure({
         <Series600SingleArtwork
           width={width}
           height={height}
+          integratedTransom={integratedTransom}
           geometry={geometry}
           idNamespace={clipId}
           showHardware={showHardware}
           hasCHandle={hasCHandle}
+          showBores={showHardware && !hasCHandle && !leverHardware}
           frameColor={frameColor}
         />
         <GlassAppearanceLayer
@@ -385,9 +419,11 @@ function XXStructure({
   height,
   structureId,
   joined,
+  integratedTransom,
   highBottom,
   showHardware = true,
   hasCHandle,
+  leverHardware,
   frenchDoorDesignKey,
   frameColor,
   glassTintHex,
@@ -402,24 +438,27 @@ function XXStructure({
   const structure = XX_STRUCTURES[structureId];
   const geometry = doubleFrenchDoorGeometry(width, height, structure.activeLeaf, joined, highBottom);
   const { leftGlass, rightGlass } = geometry;
+  const showBores = showHardware && !hasCHandle && !leverHardware;
 
   return (
     <g
       data-configuration="XX"
       data-view="EXTERIOR"
       data-active-leaf={showHardware ? structure.activeLeaf : undefined}
-      data-bore-count={showHardware && !hasCHandle ? structure.boreCount : undefined}
-      data-structure-id={showHardware && !hasCHandle ? structureId : undefined}
+      data-bore-count={showBores ? structure.boreCount : undefined}
+      data-structure-id={showBores ? structureId : undefined}
       data-glass-source="DATABASE_APPEARANCE_LAYER"
     >
       <Series600DoubleArtwork
         width={width}
         height={height}
+        integratedTransom={integratedTransom}
         geometry={geometry}
         activeLeaf={structure.activeLeaf}
         boreCount={structure.boreCount}
         showHardware={showHardware}
         hasCHandle={hasCHandle}
+        showBores={showBores}
         idNamespace={safeId(movementIndicatorId ?? "xx")}
         frameColor={frameColor}
       />
@@ -664,6 +703,7 @@ export function FrenchDoorStructure({
   width: number;
   height: number;
   configuration: "X" | "XX";
+  integratedTransom?: boolean;
   exteriorHingeSide?: PieceDiagramExteriorHingeSide;
   activeLeaf?: PieceDiagramActiveLeaf;
   boreCount?: PieceDiagramBoreCount;
@@ -823,6 +863,7 @@ export function Series600MixedAssemblyDiagram({
   configuration,
   showHardware,
   hasCHandle,
+  leverHardware,
   pieces,
   dimensionMode = "STANDARD",
   frameColorHex,
@@ -845,7 +886,8 @@ export function Series600MixedAssemblyDiagram({
   const finish = doorFinish(frameColor);
   const movementColor = normalizeMovementIndicatorColor(movementIndicatorColor);
   const movementPanels = mixedMovementPanels(layout, highBottom);
-  const leafCount = layout.pieces.some(piece => piece.kind === "XX") ? 2 : 1;
+  const door = layout.pieces.find(piece => piece.kind !== "O")!;
+  const leafCount = door.kind === "XX" ? 2 : 1;
   // Keep the dimension lines in the viewBox; the fixed pixel padding below
   // reserves label space without shrinking the product a second time.
   const top = showDimensions ? layout.height * 0.07 : 0;
@@ -909,6 +951,7 @@ export function Series600MixedAssemblyDiagram({
             highBottom,
             showHardware,
             hasCHandle,
+            leverHardware,
             frenchDoorDesignKey,
             movementIndicatorId: pieceId,
           } as const;
@@ -959,6 +1002,11 @@ export function Series600MixedAssemblyDiagram({
           movementIndicatorColor={movementColor}
           idNamespace={`${namespace}-movement`}
         />}
+        {leverHardware && showHardware !== false && door.kind !== "O" && <g transform={`translate(${door.drawLeft} 0)`}>
+          <FrenchDoorLevers hardware={leverHardware} width={door.drawWidth} height={layout.height} configuration={door.kind}
+            joined={door.joined} exteriorHingeSide={door.exteriorHingeSide}
+            activeLeaf={door.structureId && XX_STRUCTURES[door.structureId].activeLeaf} />
+        </g>}
         {showDimensions ? <MixedDimensions layout={layout} variant={variant} /> : null}
       </svg>
     </div>
@@ -971,6 +1019,7 @@ export function PieceDiagram({
   diagramFamily = "FRENCH_DOOR",
   showHardware,
   hasCHandle,
+  leverHardware,
   configuration,
   dimensionMode = "STANDARD",
   piece,
@@ -1007,6 +1056,7 @@ export function PieceDiagram({
         pieces={series600MixedPieces}
         showHardware={showHardware}
         hasCHandle={hasCHandle}
+        leverHardware={leverHardware}
         dimensionMode={dimensionMode}
         frameColorHex={frameColorHex}
         glassTintHex={glassTintHex}
@@ -1045,6 +1095,7 @@ export function PieceDiagram({
     highBottom,
     showHardware,
     hasCHandle,
+    leverHardware,
     frameColor,
     glassTintHex,
     hasCoating,
@@ -1121,6 +1172,10 @@ export function PieceDiagram({
         style={{ backgroundColor: "transparent" }}
       >
         {product}
+        {leverHardware && showHardware !== false && (configuration === "X" || configuration === "XX") && (
+          <FrenchDoorLevers hardware={leverHardware} width={width} height={height} configuration={configuration}
+            exteriorHingeSide={exteriorHingeSide} activeLeaf={series600XXStructureId ? XX_STRUCTURES[series600XXStructureId].activeLeaf : activeLeaf} />
+        )}
         {showDimensions ? (
           <DimensionArrows width={width} height={height} variant={variant} />
         ) : null}

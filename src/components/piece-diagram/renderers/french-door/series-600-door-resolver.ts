@@ -1,5 +1,6 @@
 import type { DimensionMode } from "@/lib/types";
 import type { PieceDiagramData } from "../../legacy-piece-diagram";
+import type { FrenchDoorLeverModel } from "./french-door-lever-handle";
 import type {
   PieceDiagramActiveLeaf,
   PieceDiagramBoreCount,
@@ -34,15 +35,23 @@ type MixedResolution = {
 type TransomResolution = {
   kind: "TRANSOM";
   configuration: "XT" | "XXT";
+  integratedTransom: boolean;
   piece: { width: number; height: number; doorHeight: number };
   exteriorHingeSide?: PieceDiagramExteriorHingeSide;
   activeLeaf?: PieceDiagramActiveLeaf;
   boreCount?: PieceDiagramBoreCount;
 };
 
+export type FrenchDoorLeverHardware = {
+  model: FrenchDoorLeverModel;
+  color: string;
+  inactiveHandle: boolean;
+};
+
 export type Series600DoorResolution = (StandaloneResolution | MixedResolution | TransomResolution) & {
   hideHardware?: boolean;
   hasCHandle: boolean;
+  leverHardware?: FrenchDoorLeverHardware;
 };
 
 const STANDALONE_CONFIGURATIONS = new Set<StandaloneConfiguration>([
@@ -52,6 +61,15 @@ const STANDALONE_CONFIGURATIONS = new Set<StandaloneConfiguration>([
 ]);
 
 const SHARED_FRENCH_DOOR_SERIES = new Set(["600", "650", "675", "800", "810", "950"]);
+
+const LEVER_FINISH_COLORS = new Map([
+  ["WHITE", "#FFFFFF"],
+  ["BRONZE", "#45403E"],
+  ["BRUSHED CHROME", "#C2C8CA"],
+  ["SILVER GRAY", "#93989A"],
+  ["NICKEL", "#B8B4A6"],
+  ["ANTIQUE", "#87724D"],
+]);
 
 function normalizeWords(value?: string | null): string {
   return (value ?? "")
@@ -69,6 +87,19 @@ function normalizeConfiguration(value?: string | null): string {
     .trim()
     .toUpperCase()
     .replace(/[\s_\-/]+/g, "");
+}
+
+function resolveLeverHardware(preparation?: string | null): FrenchDoorLeverHardware | undefined {
+  const match = preparation?.toLowerCase().match(/\+\s*hardware\s+(acacia|aria|summit)\s+([^+]+)/);
+  if (!match) return undefined;
+  const color = LEVER_FINISH_COLORS.get(normalizeWords(match[2]));
+  if (!color) return undefined;
+
+  return {
+    model: match[1] as FrenchDoorLeverModel,
+    color,
+    inactiveHandle: /\b(?:INACT|INACTV|INACTIVE) (?:2P|2 POINT) LOCK\b/.test(normalizeWords(preparation)),
+  };
 }
 
 export function usesSharedFrenchDoorVisuals(value?: string | null): boolean {
@@ -420,9 +451,11 @@ export function resolveSharedFrenchDoor({
   preparationOptionName?: string | null;
 }): Series600DoorResolution | null {
   if (!hasCatalogArtwork && !usesSharedFrenchDoorVisuals(systemName)) return null;
-  const hasCHandle = normalizeWords(systemName).split(" ").includes("800");
+  const series = normalizeWords(systemName).split(" ");
+  const leverHardware = resolveLeverHardware(preparationOptionName);
+  const hasCHandle = !leverHardware && series.includes("800");
   // Only doors drawn with lock bores need a recognized bore layout.
-  const boreCount = hasCHandle ? undefined : xxBoreCount(preparationOptionName);
+  const boreCount = hasCHandle || leverHardware ? undefined : xxBoreCount(preparationOptionName);
 
   const normalizedConfiguration = normalizeConfiguration(configuration);
   if (normalizedConfiguration === "XT" || normalizedConfiguration === "XXT") {
@@ -440,9 +473,11 @@ export function resolveSharedFrenchDoor({
     return {
       kind: "TRANSOM",
       configuration: normalizedConfiguration,
+      integratedTransom: series.includes("800") || series.includes("810"),
       piece: { width, height, doorHeight },
       ...identity,
       hasCHandle,
+      leverHardware,
       hideHardware: !identity,
     };
   }
@@ -474,5 +509,5 @@ export function resolveSharedFrenchDoor({
     });
   }
 
-  return result && { ...result, hasCHandle, hideHardware };
+  return result && { ...result, hasCHandle, leverHardware, hideHardware };
 }

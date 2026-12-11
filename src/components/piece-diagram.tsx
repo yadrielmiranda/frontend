@@ -459,6 +459,7 @@ export function PieceDiagram({
       frenchDoorDesignKey: selectedFrenchArtwork,
       showHardware: !resolvedSharedFrenchDoor.hideHardware,
       hasCHandle: resolvedSharedFrenchDoor.hasCHandle,
+      leverHardware: resolvedSharedFrenchDoor.leverHardware,
       showMovement: !resolvedSharedFrenchDoor.hideHardware,
       dimensionMode,
       frameColorHex,
@@ -476,6 +477,7 @@ export function PieceDiagram({
         <FrenchDoorTransomDiagram
           {...sharedDoorProps}
           configuration={resolvedSharedFrenchDoor.configuration}
+          integratedTransom={resolvedSharedFrenchDoor.integratedTransom}
           {...resolvedSharedFrenchDoor.piece}
           exteriorHingeSide={resolvedSharedFrenchDoor.exteriorHingeSide}
           activeLeaf={resolvedSharedFrenchDoor.activeLeaf}

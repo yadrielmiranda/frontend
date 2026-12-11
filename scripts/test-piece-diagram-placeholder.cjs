@@ -67,7 +67,7 @@ const frenchDoorCatalog = [
 ];
 const frenchDoorAppearance = { frameColorHex: '#876543', glassTintHex: '#123456', showDimensions: true };
 const frenchDoorTransoms = [
-  { configuration: 'XT', width: 36, height: 100, doorHeight: 80, leaves: 1 },
+  { configuration: 'XT', width: 36, height: 110, doorHeight: 80, leaves: 1 },
   { configuration: 'XXT', width: 72, height: 110, doorHeight: 90, leaves: 2 },
 ];
 function assertFrenchDoor(html, configuration, width, label) {
@@ -84,6 +84,7 @@ function assertFrenchDoorHardware(html, { handles, bores, frameColor = frenchDoo
   const pulls = [...html.matchAll(/<g\b([^>]*data-part="c-handle"[^>]*)>(.*?)<\/g>/gs)];
   assert.equal(pulls.length, handles, 'Exterior C handles');
   assert.equal((html.match(/data-part="lock-bore"/g) ?? []).length, bores, 'Visible lock bores');
+  if (handles || bores) assert.doesNotMatch(html, /data-part="lever-handle"/);
   if (handles) assert.doesNotMatch(html, /data-bore-count=|data-structure-id="[^"]*BORE/);
   for (const pull of pulls) {
     assert.match(pull[2], new RegExp(`<path\\b[^>]*stroke="${frameColor}"`, 'i'), 'The grip uses the selected frame finish');
@@ -103,6 +104,21 @@ function assertFrenchDoorHardware(html, { handles, bores, frameColor = frenchDoo
     assert.ok(left.scaleX < 0 && left.scaleX === -right.scaleX && left.scaleY === right.scaleY, 'The grips mirror each other toward the glass');
   }
 }
+function assertLeverSet(html, model, color, keyedFromLeft) {
+  const handles = html.match(/<g\b[^>]*data-part="lever-handle"[^>]*>/g) ?? [];
+  assert.equal(handles.length, keyedFromLeft.length, 'Installed lever count');
+  const mounts = handles.map(tag => {
+    assert.ok(tag.includes(`data-model="${model}"`), 'The lever matches Preparation');
+    assert.match(tag, new RegExp(`data-finish-color="${color}"`, 'i'), 'The hardware uses its own finish');
+    const x = Number(tag.match(/translate\(([^ ,)]+)/)[1]);
+    const keyed = tag.match(/data-keyed="(true|false)"/)[1] === 'true';
+    return { x, keyed };
+  }).sort((a, b) => a.x - b.x);
+  assert.deepEqual(mounts.map(m => m.keyed), keyedFromLeft, 'Only the active leaf has a keyed lever');
+  assert.equal((html.match(/data-part="lever-cylinder"/g) ?? []).length, 1);
+  assert.match(html, new RegExp(`data-part="lever-handle"[^>]*><rect\\b[^>]*fill="${color}"`, 'i'), 'The plate is painted in the hardware finish');
+  assertFrenchDoorHardware(html, { handles: 0, bores: 0 });
+}
 let passed = 0;
 function test(name, run) { run(); passed += 1; console.log(`PASS ${name}`); }
 test('saved Serie 800 Panic Device doors show a frame-colored C handle on each leaf in the PDF capture target', () => {
@@ -120,6 +136,18 @@ test('saved Serie 800 Panic Device doors show a frame-colored C handle on each l
     assert.match(html, /data-piece-diagram-id="123"/);
     assertFrenchDoorHardware(html, { handles, bores: 0, frameColor: saved.fColor.hexCode });
   }
+});
+test('saved lever hardware follows the preparation and active leaf in the PDF capture target', () => {
+  const piece = {
+    id: 345, qty: 1, width: '72', height: '110', doorHeight: '80',
+    prod: { name: 'French Door', diagramFamily: 'FRENCH_DOOR' },
+    bran: { name: 'Eco Windows Systems' }, syst: { name: 'Serie 810' }, conf: { conf: 'XXT' },
+    fColor: { color: 'Bronze', hexCode: '#45403E' }, activeOption: { name: 'Right Active' },
+    preparationOption: { name: 'Act:3P-Lock/Inact:2P-Lock + Hardware Summit White' },
+  };
+  const html = render(PieceReportCard, { piece, displayMark: 'FD2', showPrices: false });
+  assert.match(html, /data-piece-diagram-id="345"/);
+  assertLeverSet(html, 'summit', '#FFFFFF', [false, true]);
 });
 test('the Spanish preview localizes its instructions and preserves the saved garage design name', () => {
   const empty = render(PieceDiagram, { locale: 'es', diagramFamily: 'GARAGE_DOOR' });
@@ -183,14 +211,54 @@ for (const variant of ['editor', 'report']) {
         });
         assertFrenchDoor(html, 'XX', 72, `${systemName} ${side} Active`);
         assert.match(html, new RegExp(`data-active-leaf="${side.toLowerCase()}"`));
-        assertFrenchDoorHardware(html, systemName === 'Serie 800' ? { handles: 2, bores: 0 } : { handles: 0, bores: 3 });
-        if (systemName === 'Serie 810') assert.match(html, /data-bore-count="3"/);
+        if (systemName === 'Serie 810') {
+          assertLeverSet(html, 'summit', '#FFFFFF', [side === 'Left', side === 'Right']);
+        } else {
+          assertFrenchDoorHardware(html, { handles: 2, bores: 0 });
+        }
       }
     }
     const commercial = render(PieceDiagram, { diagramFamily: 'FRENCH_DOOR', systemName: 'Serie 800',
       configuration: 'XX', piece: { width: 72, height: 80 }, activeOptionName: 'Left Active',
       preparationOptionName: 'C Handle + Push Bar', variant });
     assertFrenchDoorHardware(commercial, { handles: 2, bores: 0, frameColor: '#FFFFFF' });
+  });
+  test(`${variant}: installed hardware follows model, finish and inactive preparation across assemblies`, () => {
+    const props = { diagramFamily: 'FRENCH_DOOR', systemName: 'Serie 600', activeOptionName: 'Left Active',
+      frameColorHex: '#AABBCD', variant };
+    const cases = [
+      ['XT', { width: 36, height: 110, doorHeight: 80 }, '3P-Lock + Hardware Aria Bronze', 'aria', '#45403E', [true]],
+      ['X', { width: 36, height: 80 }, '3P-Lock + Hardware Acacia White', 'acacia', '#FFFFFF', [true]],
+      ['XXT', { width: 72, height: 110, doorHeight: 80 }, 'Act:3P-Lock/Inact:2 Flush-Bolts + Hardware Acacia White', 'acacia', '#FFFFFF', [true]],
+      ['OXXO', { width: 96, height: 80, doorWidth: 72 }, 'Act:3P-Lock/Inact:2P-Lock + Hardware Acacia Bronze', 'acacia', '#45403E', [true, false]],
+      ['XX', { width: 72, height: 80 }, '3P-Lock + Hardware Summit White', 'summit', '#FFFFFF', [true]],
+    ];
+    for (const [configuration, piece, preparationOptionName, model, color, keyed] of cases) {
+      const html = render(PieceDiagram, { ...props, configuration, piece, preparationOptionName });
+      assertLeverSet(html, model, color, keyed);
+    }
+    for (const side of ['Left', 'Right']) {
+      const html = render(PieceDiagram, { ...props, configuration: 'XT', piece: { width: 36, height: 110, doorHeight: 80 },
+        activeOptionName: `${side} Active`, preparationOptionName: '3P-Lock + Hardware Aria Bronze' });
+      const handle = html.match(/<g\b[^>]*data-part="lever-handle"[^>]*>/)[0];
+      const [, x, scaleX] = handle.match(/translate\(([^ ]+) [^)]+\) scale\(([^ ]+)/);
+      assert.equal(Number(x) > 18, side === 'Left', 'The handle mounts opposite the hinges');
+      assert.equal(Number(scaleX) < 0, side === 'Left', 'The lever points toward its own glass');
+    }
+    const transom = { ...props, configuration: 'XXT', piece: { width: 72, height: 110, doorHeight: 80 },
+      preparationOptionName: 'Act:3P-Lock/Inact:2P-Lock + Hardware Summit White', activeOptionName: null };
+    const unhanded = render(PieceDiagram, transom);
+    assert.match(unhanded, /data-part="transom-glass"/);
+    assert.doesNotMatch(unhanded, /data-part="(?:lever-handle|lock-bore)"/);
+  });
+  test(`${variant}: prep-only, unknown and deferred hardware preserve the existing bores`, () => {
+    const props = { diagramFamily: 'FRENCH_DOOR', systemName: 'Serie 810', configuration: 'X',
+      piece: { width: 36, height: 80 }, activeOptionName: 'Right Active', variant };
+    for (const preparationOptionName of ['Active Handle + Deadbolt Prep.', '3P-Lock + Hardware Valli Bronze',
+      'Hardware Summit White', '3P-Lock + Hardware Summit Unknown']) {
+      const html = render(PieceDiagram, { ...props, preparationOptionName });
+      assertFrenchDoorHardware(html, { handles: 0, bores: 2 });
+    }
   });
   test(`${variant}: similar series names and incomplete Serie 800/810 doors stay neutral`, () => {
     for (const { systemName, singlePreparation } of frenchDoorCatalog) {
@@ -205,6 +273,7 @@ for (const variant of ['editor', 'report']) {
   test(`${variant}: French Door transoms preserve lower leaves, a fixed top, finishes and section dimensions`, () => {
     for (const { systemName } of frenchDoorCatalog) {
       for (const { configuration, width, height, doorHeight, leaves } of frenchDoorTransoms) {
+        const transomHeight = height - doorHeight;
         const props = { diagramFamily: 'FRENCH_DOOR', systemName, configuration,
           piece: { width, height, doorHeight }, ...frenchDoorAppearance, variant };
         const html = render(PieceDiagram, props);
@@ -212,13 +281,27 @@ for (const variant of ['editor', 'report']) {
         assert.match(html, /<svg\b/);
         assert.doesNotMatch(html, /data-diagram-state="unavailable"/);
         assert.match(html, new RegExp(`data-door-height="${doorHeight}"`));
-        assert.match(html, /data-transom-height="20"/);
+        assert.match(html, new RegExp(`data-transom-height="${transomHeight}"`));
         assert.equal((html.match(/data-part="(?:single|double)-leaf"/g) ?? []).length, leaves);
         assert.equal((html.match(/data-part="transom-glass"/g) ?? []).length, 1);
         assert.equal((html.match(/data-part="french-door-transom"/g) ?? []).length, 1);
-        assert.match(html, /data-part="french-door-leaves" transform="translate\(0 20\)"/, 'The door leaves sit below the fixed transom');
+        assert.ok(html.includes(`data-part="french-door-leaves" transform="translate(0 ${transomHeight})"`), 'The door leaves sit below the fixed transom');
         assert.match(html, /data-frame-color="#876543"/);
-        assert.match(html, /<rect\b[^>]*fill="#876543"[^>]*data-part="sidelite-frame"/, 'The fixed transom uses the catalog finish');
+        const frames = html.match(/<rect\b[^>]*data-part="french-door-transom-frame"[^>]*>/g) ?? [];
+        assert.equal(frames.length, 1, `${systemName} ${configuration}: one outer frame surrounds the whole opening`);
+        assert.match(frames[0], new RegExp(`x="0" y="0" width="${width}" height="${height}"`));
+        assert.match(frames[0], /fill="#876543"/, 'The continuous frame uses the selected finish');
+        assert.doesNotMatch(html, /data-part="(?:sidelite-frame|single-frame|double-frame|french-door-transom-divider)"/,
+          'Neither section redraws the outer frame or a seam across its jambs');
+        const glass = html.match(/<rect\b[^>]*data-part="transom-glass"[^>]*>/)[0];
+        const topRail = Number(glass.match(/\by="([^"]+)"/)[1]);
+        const glassBottom = topRail + Number(glass.match(/\bheight="([^"]+)"/)[1]);
+        for (const [leaf] of html.matchAll(/<rect\b[^>]*data-part="(?:single|double)-leaf"[^>]*>/g)) {
+          const leafTop = transomHeight + Number(leaf.match(/\by="([^"]+)"/)[1]);
+          const crossRail = leafTop - glassBottom;
+          assert.ok(Math.abs(crossRail - topRail) < 1e-8,
+            `${systemName} ${configuration}: the cross rail (${crossRail}) must match the top rail (${topRail})`);
+        }
         assert.equal((html.match(/<rect\b[^>]*fill="#876543"[^>]*data-part="(?:single|double)-leaf"/g) ?? []).length, leaves);
         assert.equal((html.match(/<rect\b[^>]*fill="#123456"[^>]*data-glass-effect="TINT"/g) ?? []).length, leaves + 1);
         const symmetricPulls = systemName === 'Serie 800' && configuration === 'XXT';
@@ -228,12 +311,23 @@ for (const variant of ['editor', 'report']) {
         for (const dimension of ['width', 'height', 'door-height', 'transom-height']) {
           assert.match(html, new RegExp(`data-dimension="${dimension}"`));
         }
-        for (const [axis, value] of [['W', width], ['H', height], ['H', doorHeight], ['H', 20]]) {
+        for (const [axis, value] of [['W', width], ['H', height], ['H', doorHeight], ['H', transomHeight]]) {
           assert.match(html, new RegExp(`${axis}\\.? ${value}(?:&quot;|″)`));
         }
         const hidden = render(PieceDiagram, { ...props, showDimensions: false });
         assert.doesNotMatch(hidden, /data-dimension="(?:width|height|door-height|transom-height)"/);
         assert.equal((hidden.match(/data-part="(?:single|double)-leaf"/g) ?? []).length, leaves);
+      }
+    }
+  });
+  test(`${variant}: other shared French Door series keep their separate transom frames`, () => {
+    for (const systemName of ['Serie 600', 'Serie 650', 'Serie 675', 'Serie 950']) {
+      for (const { configuration, width, height, doorHeight } of frenchDoorTransoms) {
+        const html = render(PieceDiagram, { diagramFamily: 'FRENCH_DOOR', systemName, configuration,
+          piece: { width, height, doorHeight }, variant });
+        assert.match(html, /data-part="sidelite-frame"/);
+        assert.match(html, /data-part="french-door-transom-divider"/);
+        assert.doesNotMatch(html, /data-part="french-door-transom-frame"/);
       }
     }
   });

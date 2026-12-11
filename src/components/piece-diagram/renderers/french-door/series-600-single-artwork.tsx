@@ -21,7 +21,7 @@ export function singleFrenchDoorGeometry(
   const top = 5.57 * profileScale;
   const bottom = (highBottom ? SINGLE_SILL_IN + HIGH_BOTTOM_RAIL_IN : 5.4) * profileScale;
   return {
-    profileScale, jambLeft, jambRight, joined: artworkJoins,
+    profileScale, head: 1.04 * profileScale, jambLeft, jambRight, lockX: jambLeft + 1.7 * profileScale, joined: artworkJoins,
     glass: { x: glassLeft, y: top, width: glassRight - glassLeft, height: height - top - bottom },
   };
 }
@@ -32,16 +32,17 @@ type ArtworkProps = {
   geometry: ReturnType<typeof singleFrenchDoorGeometry>;
   idNamespace: string;
   frameColor: string;
+  integratedTransom?: boolean;
   showHardware?: boolean;
+  showBores: boolean;
   hasCHandle?: boolean;
 };
 
-export function Series600SingleArtwork({ width, height, geometry, idNamespace, frameColor, showHardware = true, hasCHandle }: ArtworkProps) {
-  const { profileScale: p, glass, jambLeft, jambRight } = geometry;
+export function Series600SingleArtwork({ width, height, geometry, idNamespace, frameColor, integratedTransom, showHardware = true, hasCHandle, showBores }: ArtworkProps) {
+  const { profileScale: p, head, glass, jambLeft, jambRight } = geometry;
   const finish = doorFinish(frameColor);
   const finishId = `${idNamespace}-single`;
   const paint = (part: string) => `url(#${finishId}-${part})`;
-  const head = 1.04 * p;
   const sill = height - SINGLE_SILL_IN * p;
   const leaf = { x: jambLeft, y: head, width: jambRight - jambLeft, height: sill - head };
   const beadWidth = 0.73 * p;
@@ -54,15 +55,16 @@ export function Series600SingleArtwork({ width, height, geometry, idNamespace, f
   const hingeTop = 11.45 * p;
   const hingeBottom = height - 10.9 * p;
   const lowerBore = height / 2;
-  const boreX = jambLeft + 1.7 * p;
+  const boreX = geometry.lockX;
+  const headEdge = integratedTransom ? "" : `M0 ${0.10*p}H${width}`;
+  const headJoints = integratedTransom ? "" : `M${jambLeft} ${head}L${jambLeft-0.64*p} 0M${jambRight} ${head}l${0.32*p} ${-head}`;
 
   return <g data-layer="FRENCH_DOOR_STRUCTURE" data-artwork="vector">
     <FrenchDoorFrameSurface idNamespace={finishId} frameColor={frameColor} width={width} height={height}
-      profileScale={p} joined={geometry.joined} part="single-frame" />
-    <path d={`M0 ${0.10*p}H${width}M0 ${height-0.06*p}H${width}`}
+      profileScale={p} joined={geometry.joined} part={integratedTransom ? undefined : "single-frame"} />
+    <path d={`${headEdge} M0 ${height-0.06*p}H${width}`}
       fill="none" stroke="#211F20" strokeOpacity=".48" strokeWidth={0.12*p} />
-    <path d={`M${jambLeft} ${head}L${jambLeft-0.64*p} 0M${jambRight} ${head}l${0.32*p} ${-head}
-      M${jambLeft} ${sill}l${-0.75*p} ${height-sill}M${jambRight} ${sill}l${0.38*p} ${height-sill}`}
+    <path d={`${headJoints} M${jambLeft} ${sill}l${-0.75*p} ${height-sill}M${jambRight} ${sill}l${0.38*p} ${height-sill}`}
       fill="none" stroke="#474347" strokeOpacity=".2" strokeWidth={0.045*p} />
 
     <rect {...leaf} fill={frameColor} stroke={finish("#98A5A7", -0.32)} strokeWidth={0.12*p} data-part="single-leaf" />
@@ -84,7 +86,7 @@ export function Series600SingleArtwork({ width, height, geometry, idNamespace, f
 
     {showHardware && hasCHandle && <CommercialCHandle x={boreX} y={height / 2}
       scale={p} glassSide="right" frameColor={frameColor} />}
-    {showHardware && !hasCHandle && [lowerBore - 3.82*p, lowerBore].map(cy => <g key={cy}>
+    {showBores && [lowerBore - 3.82*p, lowerBore].map(cy => <g key={cy}>
       <circle cx={boreX} cy={cy+0.04*p} r={0.955*p} fill={frameColor}
         stroke="white" strokeOpacity=".58" strokeWidth={0.07*p} />
       <circle cx={boreX} cy={cy} r={0.88*p} fill={paint("bore")}
