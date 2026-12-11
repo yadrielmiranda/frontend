@@ -74,6 +74,34 @@ export function RulesEditor({ idPolicy, initialRows = [] }: Props) {
       },
     ]);
 
+  const exportExcel = () => {
+    if (rowsForSelectedType.length === 0) return;
+
+    try {
+      const data = [...rowsForSelectedType]
+        .sort((a, b) => a.widthIn - b.widthIn || a.heightIn - b.heightIn)
+        .map(({ widthIn, heightIn, dpPosPsf, dpNegPsf, note }) => [
+          widthIn,
+          heightIn,
+          dpPosPsf,
+          dpNegPsf,
+          note ?? "",
+        ]);
+      const worksheet = XLSX.utils.aoa_to_sheet([
+        ["widthIn", "heightIn", "dpPosPsf", "dpNegPsf", "note"],
+        ...data,
+      ]);
+      worksheet["!cols"] = [
+        { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 40 },
+      ];
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, "Sizes");
+      XLSX.writeFile(workbook, "dimension-policy-" + idPolicy + "-" + selectedRuleType + ".xlsx");
+    } catch {
+      toast.error("Failed to export Excel file.");
+    }
+  };
+
   const onExcel = async (file: File) => {
     try {
       const ext = file.name.split(".").pop()?.toLowerCase();
@@ -236,6 +264,15 @@ export function RulesEditor({ idPolicy, initialRows = [] }: Props) {
             }}
           />
         </label>
+
+        <Button
+          type="button"
+          variant="outline"
+          onClick={exportExcel}
+          disabled={busy || rowsForSelectedType.length === 0}
+        >
+          Export Excel for {selectedRuleType}
+        </Button>
 
         <Button
           type="button"
