@@ -70,7 +70,6 @@ export function RulesEditor({ idPolicy, initialRows = [] }: Props) {
         heightIn: 0,
         dpPosPsf: 0,
         dpNegPsf: 0,
-        screws: undefined,
         note: "",
       },
     ]);
@@ -109,28 +108,12 @@ export function RulesEditor({ idPolicy, initialRows = [] }: Props) {
           throw new Error(`${rowLabel}: invalid dpPosPsf/dpNegPsf.`);
         }
 
-        let screws: number | undefined = undefined;
-        if (
-          r.screws !== undefined &&
-          r.screws !== null &&
-          String(r.screws).trim() !== ""
-        ) {
-          const n = Number(r.screws);
-          if (!Number.isFinite(n))
-            throw new Error(`${rowLabel}: invalid screws value.`);
-          if (!Number.isInteger(n))
-            throw new Error(`${rowLabel}: screws must be an integer.`);
-          if (n < 0) throw new Error(`${rowLabel}: screws cannot be negative.`);
-          screws = n;
-        }
-
         return {
           ruleType: selectedRuleType,
           widthIn,
           heightIn,
           dpPosPsf,
           dpNegPsf,
-          screws,
           note: r.note ?? undefined,
         };
       });
@@ -272,7 +255,7 @@ export function RulesEditor({ idPolicy, initialRows = [] }: Props) {
         <table className="min-w-full text-sm">
           <thead className="bg-muted/40">
             <tr>
-              {["W (in)", "H (in)", "+DP", "-DP", "Screws", "Note"].map((h) => (
+              {["W (in)", "H (in)", "+DP", "-DP", "Note"].map((h) => (
                 <th key={h} className="px-3 py-2 text-left font-medium">
                   {h}
                 </th>
@@ -345,27 +328,6 @@ export function RulesEditor({ idPolicy, initialRows = [] }: Props) {
                       setRows((rows) =>
                         rows.map((row, i) =>
                           i === idx ? { ...row, dpNegPsf: v } : row,
-                        ),
-                      );
-                    }}
-                  />
-                </td>
-
-                <td className="px-3 py-2">
-                  <input
-                    className="w-24 rounded border px-2 py-1"
-                    type="number"
-                    step="1"
-                    min="0"
-                    value={r.screws ?? ""}
-                    onChange={(e) => {
-                      const v =
-                        e.target.value === ""
-                          ? undefined
-                          : Number(e.target.value);
-                      setRows((rows) =>
-                        rows.map((row, i) =>
-                          i === idx ? { ...row, screws: v } : row,
                         ),
                       );
                     }}

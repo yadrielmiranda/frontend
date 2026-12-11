@@ -46,7 +46,6 @@ export type RuleRow = {
   heightIn: number;
   dpPosPsf: number;
   dpNegPsf: number;
-  screws?: number;
   note?: string;
 };
 

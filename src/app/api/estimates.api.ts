@@ -39,7 +39,6 @@ export interface ValidatePieceResponse {
   reason?: ValidateReason;
   dpPos?: number;
   dpNeg?: number;
-  screws?: number;
   usedRange?: { w: [number, number]; h: [number, number] };
   suggestion?: {
     maxWidthIn?: number;
