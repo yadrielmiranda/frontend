@@ -108,6 +108,8 @@ const spanishErrors = new Map<string, string>([
 export function estimateActionError(locale: CompanyLocale, error: unknown, fallback: string) {
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   if (locale === "en") return message || fallback;
+  const piece = message.match(/^Piece (.+): the entered dimensions are not allowed\. Please review the measurements\.$/)?.[1];
+  if (piece) return `Pieza ${piece}: las medidas ingresadas no están permitidas. Revisa las medidas.`;
   const number = message.match(/^Estimate #(\d+) /)?.[1];
   if (number) {
     const key = message.replace(`#${number}`, "#{number}");

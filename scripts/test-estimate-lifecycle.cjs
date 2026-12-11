@@ -8,6 +8,12 @@ const language = {};
 const languageCode = ts.transpileModule(fs.readFileSync(path.resolve(__dirname,
   "../src/lib/estimate-action-language.ts"), "utf8"), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
 new Function("exports", languageCode)(language);
+for (const label of ["W-03", "ID #3"].map((id) => `${id} (Sliding Glass Door · Serie 700 · OX · 60.125″ × 80″)`)) {
+  const message = `Piece ${label}: the entered dimensions are not allowed. Please review the measurements.`;
+  assert.equal(language.estimateActionError("en", new Error(message), "fallback"), message);
+  assert.equal(language.estimateActionError("es", new Error(message), "fallback"),
+    `Pieza ${label}: las medidas ingresadas no están permitidas. Revisa las medidas.`);
+}
 const file = path.resolve(
   __dirname,
   "../src/components/estimates/estimate-lifecycle-actions.tsx",
