@@ -53,6 +53,9 @@ import { EstimateProductApprovals } from "./estimate-product-approvals";
 import { ManualDiscountEditor } from "./manual-discount-editor";
 import { EstimateFinancialSummary } from "./estimate-financial-summary";
 import { EstimatePaymentCard } from "./estimate-payment-card";
+import { EstimateFulfillmentPanel } from "./estimate-fulfillment-panel";
+import { canManageEstimateFulfillment, useEstimateFulfillment } from "@/lib/estimate-fulfillment";
+import { hasFulfillmentPaymentHistory } from "@/lib/estimate-fulfillment-policy";
 import { PiecesDealerTable } from "./pieces-dealer-table";
 import { PiecesClientList } from "./pieces-client-list";
 import { PieceModal } from "./piece-modal";
@@ -66,7 +69,7 @@ import { InstallationEstimatePanel } from "./installation-estimate-panel";
 import { DuplicateEstimateButton } from "./duplicate-estimate-dialog";
 import { DealerCustomerChargesCard } from "./dealer-customer-charges-card";
 import { normalizePieceMark, PIECE_MARK_MAX_LENGTH } from "./piece-mark";
-import { canEditInstallationBeforePayment } from "@/lib/installation-flow";
+import { canEditInstallationBeforePayment, hasStartedInstallationPayment } from "@/lib/installation-flow";
 
 function mapPieceMuntinToForm(
   piece: EstimateWithRelations["pieces"][number],
@@ -271,6 +274,17 @@ export function EstimateForm({
     !canEditInstallationBeforePayment(financialInstallation, estimate?.payments);
   const [isInstallationRequestEditing, setIsInstallationRequestEditing] =
     useState(false);
+  const [fulfillmentReviewPending, setFulfillmentReviewPending] = useState(false);
+  const canRecordPayment = Boolean(estimate?.dealerNetwork?.canRecordManualPayment || isAdminRole(role) ||
+    role === "dealer" && dealerMode === "INTERNAL" && currentUserId === estimate?.idUser);
+  const canManageFulfillment = canManageEstimateFulfillment({ currentUserId, estimateOwnerId: estimate?.idUser,
+    isAdmin: isAdminRole(role), canPay: estimate?.dealerNetwork?.canPay, canRecordManualPayment: canRecordPayment });
+  const reviewFulfillment = estimate && !estimate.order && canManageFulfillment &&
+    !hasFulfillmentPaymentHistory(estimate.payments) && !hasFulfillmentPaymentHistory(financialInstallation?.payments);
+  const fulfillment = useEstimateFulfillment(reviewFulfillment ? estimate.id : null,
+    JSON.stringify([financialInstallation?.id, financialInstallation?.status, financialInstallation?.updatedAt,
+      savedEstimate?.status?.name, estimate?.payments?.some(payment => payment.status === "PENDING" && payment.stripeSessionId)]));
+  const integratedFulfillment = Boolean(fulfillment.state && fulfillment.state.data?.eligible !== false);
   const [customerChargesSummary, setCustomerChargesSummary] =
     useState<EstimateCustomerChargeSummary | null>(
       estimate?.customerChargesSummary ?? null,
@@ -1502,6 +1516,13 @@ export function EstimateForm({
         })),
     [watchedPieces],
   );
+  const suggestedAddress = isDealerRole(ownerRole) ? {
+    street: getValues("customerStreet") ?? "",
+    addressLine2: getValues("customerAddressLine2") ?? "",
+    city: getValues("customerCity") ?? "",
+    state: getValues("customerState") ?? "",
+    postalCode: getValues("customerPostalCode") ?? "",
+  } : ownerAddress;
   const installationRefreshKey = useMemo(
     () =>
       JSON.stringify({
@@ -1728,33 +1749,54 @@ export function EstimateForm({
         </div>
 
         {isEditMode && estimate && currentUserId && (
-          <InstallationEstimatePanel
-            locale={locale}
-            networkPaymentBlocked={estimate.networkPaymentBlocked}
-            estimateId={estimate.id}
-            estimateOwnerId={estimate.idUser}
-            suggestedAddress={isDealerRole(ownerRole) ? {
-              street: getValues("customerStreet") ?? "", addressLine2: getValues("customerAddressLine2") ?? "", city: getValues("customerCity") ?? "",
-              state: getValues("customerState") ?? "", postalCode: getValues("customerPostalCode") ?? "",
-            } : ownerAddress}
-            estimateStatus={needsRecalculation ? "Expired" : estimate.status?.name ?? ""}
-
-            order={estimate.order ?? null}
-            estimatePayments={estimate.payments ?? []}
-            pieces={installationPieces}
-            initialJob={initialInstallation ?? null}
-            currentUserId={currentUserId}
-            isPrivileged={isPrivileged}
-            isAdmin={isAdminRole(role)}
-            canAssist={estimate.dealerNetwork?.canAssist}
-            allowAdditionalServiceNotes={isDealerRole(ownerRole)}
-            companyName={estimate.companyBranding?.name?.trim() || (spanish ? "la empresa" : "Company")}
-            refreshKey={installationRefreshKey}
-            beforeRequest={saveEstimateHeader}
-            onJobChange={setFinancialInstallation}
-            onQuoteApproved={refreshAfterQuoteApproval}
-            onRequestEditingChange={setIsInstallationRequestEditing}
-          />
+          <div id={integratedFulfillment ? "estimate-fulfillment" : undefined} className="scroll-mt-28 empty:hidden" lang={locale}>
+            {integratedFulfillment && fulfillment.state && (
+              <EstimateFulfillmentPanel
+                key={estimate.id}
+                estimateId={estimate.id}
+                state={fulfillment.state}
+                locale={locale}
+                suggestedAddress={suggestedAddress}
+                disabled={Boolean(estimate.networkPaymentBlocked) || needsRecalculation || watchedPieces.length === 0}
+                installationActive={isInstallationRequestEditing || Boolean(financialInstallation && financialInstallation.status !== "CANCELED")}
+                installationDisabled={Boolean(financialInstallation) || !installationPieces.length || hasStartedInstallationPayment(estimate.payments ?? [])}
+                onInstallation={() => setIsInstallationRequestEditing(true)}
+                onReviewStateChange={setFulfillmentReviewPending}
+                onSave={fulfillment.save}
+                onCancel={fulfillment.cancel}
+                onRefresh={fulfillment.refresh}
+              />
+            )}
+            <InstallationEstimatePanel
+              integrated={integratedFulfillment}
+              fulfillmentLocked={integratedFulfillment && fulfillment.state?.data?.locked}
+              startRequest={isInstallationRequestEditing && !financialInstallation}
+              locale={locale}
+              networkPaymentBlocked={estimate.networkPaymentBlocked}
+              estimateId={estimate.id}
+              estimateOwnerId={estimate.idUser}
+              suggestedAddress={suggestedAddress}
+              estimateStatus={needsRecalculation ? "Expired" : savedEstimate?.status?.name ?? ""}
+              order={estimate.order ?? null}
+              estimatePayments={estimate.payments ?? []}
+              pieces={installationPieces}
+              initialJob={initialInstallation ?? null}
+              currentUserId={currentUserId}
+              isPrivileged={isPrivileged}
+              isAdmin={isAdminRole(role)}
+              canAssist={estimate.dealerNetwork?.canAssist}
+              allowAdditionalServiceNotes={isDealerRole(ownerRole)}
+              companyName={estimate.companyBranding?.name?.trim() || (spanish ? "la empresa" : "Company")}
+              refreshKey={fulfillment.state?.data?.choice === "INSTALLATION"
+                ? `${installationRefreshKey}:installation`
+                : installationRefreshKey}
+              onFulfillmentConflict={integratedFulfillment ? fulfillment.refresh : undefined}
+              beforeRequest={saveEstimateHeader}
+              onJobChange={setFinancialInstallation}
+              onQuoteApproved={refreshAfterQuoteApproval}
+              onRequestEditingChange={setIsInstallationRequestEditing}
+            />
+          </div>
         )}
 
         {isEditMode &&
@@ -1788,6 +1830,7 @@ export function EstimateForm({
           )}
 
         <EstimateFinancialSummary
+          fulfillment={fulfillment.state?.data}
           locale={locale}
           isAdmin={isAdminRole(role)}
           isDealer={isDealerRole(role)}
@@ -1820,6 +1863,10 @@ export function EstimateForm({
 
         {isEditMode && estimate && currentUserId && (
           <EstimatePaymentCard
+            fulfillmentState={fulfillment.state ? { ...fulfillment.state,
+              saving: fulfillment.state.saving || fulfillmentReviewPending || (integratedFulfillment && isInstallationRequestEditing),
+            } : undefined}
+            onFulfillmentRefresh={fulfillment.refresh}
             onProfileAddressSaved={address => setProfileUpdate({ initial: profile, address })}
             hasSavedProfileAddress={Boolean(profile.address.street.trim() && profile.address.city.trim()
               && profile.address.state.trim() && profile.address.postalCode.trim())}
@@ -1856,12 +1903,7 @@ export function EstimateForm({
                 ? (spanish ? "Completa o cancela el cálculo de la instalación para continuar con el pago." : "Finish or cancel the installation calculation to continue to payment.")
                 : undefined
             }
-            canRecordManualPayment={
-              estimate.dealerNetwork?.canRecordManualPayment || isAdminRole(role) ||
-              (role === "dealer" &&
-                dealerMode === "INTERNAL" &&
-                currentUserId === estimate.idUser)
-            }
+            canRecordManualPayment={canRecordPayment}
           />
         )}
 

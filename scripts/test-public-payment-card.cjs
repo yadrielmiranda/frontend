@@ -14,6 +14,7 @@ const test = (name, run) => tests.push({ name, run });
 const jsx = (type, props) => ({ type, props });
 const clone = value => JSON.parse(JSON.stringify(value));
 function fixture(legacy = false) {
+  let locale = 'en';
   let state = [], index = 0, checkout = null;
   let effects = [], effectIndex = 0, pendingEffects = [], dirty = false;
   const option = (sequence, baseAmount, advanceOnly, title) => ({ type: 'INSTALLMENT', sequence, baseAmount, advanceOnly,
@@ -45,6 +46,8 @@ function fixture(legacy = false) {
     'lucide-react': { CheckCircle2: 'Icon', CreditCard: 'Icon', Loader2: 'Icon', ShieldCheck: 'Icon' },
     sonner: { toast: { error(message) { throw new Error(message); } } },
     '@/components/promotions/promotion-banner': { usePromotionExpired: () => false },
+    '@/contexts/PortalLanguageContext': { usePortalLanguage: () => ({ locale }) },
+    './estimate-fulfillment-summary': { EstimateFulfillmentSummary: 'FulfillmentSummary' },
     '@/lib/card-payment': { getCardPaymentBreakdown: ({ baseAmount }) => ({ totalAmount: baseAmount, surchargeAmount: 0 }) },
     '@/components/payments/payment-schedule': { PaymentScheduleView: 'Schedule' },
     '@/app/api/payments.api': { createPublicCheckoutSession: async (...args) => { checkout = args; return { url: '/test-checkout' }; } },
@@ -83,6 +86,7 @@ function fixture(legacy = false) {
   const checkboxes = () => all(render(), n => n.type === 'Checkbox' && n.props['aria-label']?.startsWith('Pay '));
   const toggle = (label, value) => { const box = checkboxes().find(n => n.props['aria-label'] === `Pay ${label}`); assert.ok(box); assert.equal(Boolean(box.props.disabled), false); box.props.onCheckedChange(value); };
   return { render, text, button, checkboxes, toggle, context, all,
+    setLanguage(value) { locale = value; },
     customInput(value) { const input = all(render(), node => node.type === 'Input' && node.props['aria-label'] === 'Custom payment amount')[0]; assert.ok(input); input.props.onChange({ target: { value } }); },
     update(next) { context = next; }, checkout: () => checkout };
 }
@@ -254,6 +258,34 @@ test('cancellation removes all payment controls including independent charges', 
   f.update({ ...f.context, status: 'canceled', payment: null }); assert.match(f.text(f.render()), /This estimate has been canceled/);
   assert.equal(f.all(f.render(), n => n.type === 'Button' || n.type === 'Checkbox').length, 0); assert.equal(f.checkout(), null);
 });
+test('new public links require a dealer fulfillment choice while existing links continue unchanged', async () => {
+  const f = fixture(); f.context.fulfillmentRequired = true;
+  assert.equal(f.button('Pay next installment').props.disabled, true);
+  f.button('Pay next installment').props.onClick(); await flush(); assert.equal(f.checkout(), null);
+  assert.match(f.text(f.render()), /Contact your dealer/);
+  f.setLanguage('es'); assert.match(f.text(f.render()), /Contacta a tu distribuidor/);
+  f.context.fulfillment = { choice: 'PICKUP', deliveryTotal: null, revision: 'pickup-r1' };
+  assert.equal(f.button('Pay next installment').props.disabled, false);
+  f.button('Pay next installment').props.onClick(); await flush(); assert.equal(f.checkout()[8], 'pickup-r1');
+});
+
+test('public delivery summary uses the supplied saved charge without changing installment balances', () => {
+  const f = fixture(); f.context.fulfillment = { choice: 'DELIVERY', deliveryTotal: '100.00', revision: 'delivery-r1' };
+  const summary = f.all(f.render(), node => node.type === 'FulfillmentSummary')[0];
+  assert.deepEqual(summary.props.selection, f.context.fulfillment);
+  assert.match(f.text(f.render()), /Payment today\$98\.26/);
+  assert.match(f.text(f.render()), /Project total including delivery\$355\.59/);
+  f.setLanguage('es'); assert.match(f.text(f.render()), /Pago de hoy\$98\.26/);
+  assert.match(f.text(f.render()), /Total del proyecto con entrega\$355\.59/);
+});
+
+test('preexisting public installation accepts a null revision without blocking checkout', async () => {
+  const f = fixture(); f.context.fulfillment = { choice: 'INSTALLATION', deliveryTotal: null, revision: null };
+  assert.equal(f.button('Pay next installment').props.disabled, false);
+  f.button('Pay next installment').props.onClick(); await flush();
+  assert.equal(f.checkout()[8], undefined);
+});
+
 module.exports = { fixture };
 if (require.main === module) (async () => {
   global.window = { location: { href: '' } };

@@ -24,7 +24,7 @@ const mocks = {
     deleteEstimate: async id => { mutations.push({ action: 'delete', id }); },
     recalculateEstimate: async (...args) => { mutations.push({ action: 'recalculate', args }); },
   },
-  '@/app/api/payments.api': {},
+  '@/app/api/payments.api': { createCheckoutSession: async id => ({ url: `test-checkout-${id}` }) },
   '@/lib/estimate-status': {},
   '@/lib/formatters': {},
   './estimate-cost-columns': { getEstimateCostColumns: () => [] },
@@ -39,6 +39,7 @@ function load(relative) {
   const exported = {};
   new Function('require', 'exports', compiled)(name => {
     if (name === '@/lib/rbac') return load('lib/rbac.ts');
+    if (name === '@/lib/estimate-fulfillment-policy') return load('lib/estimate-fulfillment-policy.ts');
     if (name === '@/lib/estimate-action-language') return load('lib/estimate-action-language.ts');
     if (name === '@/components/delete-conf-dialog') return load('components/delete-conf-dialog.tsx');
     if (name.startsWith('@/components/ui/')) return ui;
@@ -113,6 +114,29 @@ function renderActions(estimate, actor = owner) {
   stateIndex = 0;
   const column = getEstimateColumns(actor).find(column => column.id === 'actions');
   return column.cell({ row: { original: estimate }, column: { columnDef: column } });
+}
+for (const [name, changes, blocked, verify] of [
+  ['missing readiness', {}, true, true],
+  ['unselected or canceled', { paymentLinkFulfillmentReady: false }, true, true],
+  ['confirmed', { paymentLinkFulfillmentReady: true }, false, true],
+  ['network block', { paymentLinkFulfillmentReady: true, networkPaymentBlocked: true }, true, true],
+  ['open checkout', { payments: [pending] }, false, false],
+  ['open checkout with invalid selection', { payments: [pending], paymentLinkFulfillmentReady: false }, true, false],
+  ['history', { payments: [{ ...paid, type: 'INSTALLATION_DEPOSIT' }] }, false, false],
+  ['installation confirmed', { paymentLinkFulfillmentReady: true, installationJob: preliminaryInstallation }, false, true],
+  ['order', { status: { name: 'Ordered' }, order: { id: 42 }, installationJob: { id: 10, status: 'INSTALLATION_PAYMENT_PENDING' } }, false, false],
+]) {
+  const links = all(renderActions({ ...base, ...changes }), node => node.type === 'EstimatePaymentLinkActions');
+  assert.equal(links.length, 1, name);
+  assert.equal(links[0].props.disabled, blocked, name);
+  assert.equal(links[0].props.checkFulfillment, verify, name);
+  assert.equal(links[0].props.showShare, undefined, 'The list only allows copy');
+  count++;
+}
+for (const actor of [admin, { id: 8, role: { name: 'dealer' } }, { id: 7, role: { name: 'client' } }]) {
+  const actions = renderActions({ ...base, paymentLinkFulfillmentReady: true }, actor);
+  assert.equal(all(actions, node => node.type === 'EstimatePaymentLinkActions').length, 0);
+  count++;
 }
 function deleteItem(tree) {
   return all(tree, node => node.type === 'DropdownMenuItem' && text(node) === 'Delete Estimate')[0];
@@ -258,6 +282,27 @@ async function checkAdminRecalculate() {
   console.log('PASS admin recalculation calls the existing endpoint and refreshes the estimate list'); count++;
 }
 
+async function checkPaymentReview() {
+  for (const actor of [{ id: 7, role: { name: 'dealer' }, dealerMode: 'EXTERNAL' }, { id: 7, role: { name: 'client' } }]) {
+    navigation.length = 0; state = [];
+    const estimate = { ...base, dealerModeSnapshot: 'EXTERNAL', user: { ...base.user, dealerMode: 'EXTERNAL' } };
+    const pay = all(renderActions(estimate, actor), node => node.type === 'Button' && text(node) === 'Pay now')[0];
+    assert.ok(pay, `${actor.role.name}: retains authorized payment entry`);
+    await pay.props.onClick();
+    assert.deepEqual(navigation, ['/estimates/17/edit#estimate-payment'], 'quick pay reviews delivery and current payment selection before checkout');
+    state = null; count++;
+  }
+  console.log('PASS estimate list quick pay opens the authoritative estimate review for clients and dealers');
+  const existing = { ...base, dealerModeSnapshot: 'EXTERNAL',
+    installationJob: { status: 'MATERIAL_PAYMENT_PENDING' }, payments: [{ ...paid, type: 'INSTALLATION_DEPOSIT' }] };
+  const pay = all(renderActions(existing), node => node.type === 'Button' && text(node) === 'Pay now')[0];
+  global.window = { location: { href: '' } };
+  await pay.props.onClick();
+  assert.equal(global.window.location.href, 'test-checkout-17');
+  delete global.window;
+  console.log('PASS estimates with a previous paid deposit keep the external dealer payment shortcut'); count++;
+}
+
 async function checkDeleteConfirmation(actor) {
   const estimate = { ...base, installationJob: preliminaryInstallation };
   mutations.length = notices.length = navigation.length = 0;
@@ -285,7 +330,7 @@ async function checkDeleteConfirmation(actor) {
   state = null;
   console.log(`PASS ${actor.role.name}: confirms deletion of estimate and calculated installation in one operation`); count++;
 }
-checkDeleteConfirmation(owner).then(() => checkDeleteConfirmation(admin)).then(checkAdminRecalculate).then(() => {
+checkDeleteConfirmation(owner).then(() => checkDeleteConfirmation(admin)).then(checkAdminRecalculate).then(checkPaymentReview).then(() => {
 console.log(`${count} estimate payment access checks passed`);
 }).catch(error => {
   console.error(error);

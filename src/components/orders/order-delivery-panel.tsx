@@ -28,6 +28,8 @@ import {
   completeOrderDelivery,
   completeOrderPickup,
   createOrderDelivery,
+  getOrderDeliveryQuoteConfirmation,
+  type OrderDeliveryQuoteConfirmation,
   scheduleOrderDelivery,
   selectOrderFactoryPickup,
   selectOrderPickup,
@@ -42,7 +44,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { AddressAutocomplete } from "@/components/address-autocomplete";
 import { AddressConfirmationPanel } from "@/components/address-confirmation-panel";
-import { useAddressConfirmation, withoutLocation } from "@/lib/use-address-confirmation";
+import { addressKey, addressText, useAddressConfirmation, withoutLocation } from "@/lib/use-address-confirmation";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { formatMoney } from "@/lib/formatters";
@@ -51,6 +53,7 @@ import { ManualPaymentDialog } from "@/components/payments/manual-payment-dialog
 import { EstimatePaymentLinkActions } from "@/components/estimates/estimate-payment-link-actions";
 import { CardFeeBreakdown } from "@/components/payments/card-fee-breakdown";
 import { getCardPaymentBreakdown } from "@/lib/card-payment";
+import { paidPrincipal } from "@/lib/payment-accounting";
 import { OrderPaymentSection } from "./order-payment-section";
 import { WarehousePickupAddress } from "./warehouse-pickup-address";
 
@@ -128,11 +131,24 @@ export function OrderDeliveryPanel({
   const [taxable, setTaxable] = useState(false);
   const [scheduledFor, setScheduledFor] = useState<Record<number, string>>({});
   const [busy, setBusy] = useState(false);
+  const selection = order.estimateFulfillment;
+  useEffect(() => {
+    if (order.estimateFulfillment) {
+      setFulfillmentMethod(order.fulfillmentMethod);
+      setDeliveries(order.deliveries ?? []);
+    }
+  }, [order.estimateFulfillment, order.fulfillmentMethod, order.deliveries]);
+  const acceptedQuote = selection?.choice === "DELIVERY" && fulfillmentMethod === "UNDECIDED"
+    ? selection.deliveryQuote : null;
+  const [pendingQuote, setPendingQuote] = useState<(OrderDeliveryQuoteConfirmation & { context: string }) | null>(null);
 
   const addressRevision = useRef(0);
   const requestInFlight = useRef(false);
   const mounted = useRef(true);
-  const requestContext = JSON.stringify([order.id, formType, initialAddress, order.status.name, installationActive, isOwner, isPrivileged, isAdmin]);
+  const requestContext = JSON.stringify([order.id, formType, initialAddress, order.status.name, installationActive, isOwner, isPrivileged, isAdmin,
+    fulfillmentMethod, selection?.revision, taxable]);
+  const quoteContext = JSON.stringify([requestContext, addressKey(address)]);
+  const currentQuote = pendingQuote?.context === quoteContext ? pendingQuote : null;
   const latestContext = useRef(requestContext);
   latestContext.current = requestContext;
   useEffect(() => { mounted.current = true; const lifetime = addressRevision; return () => { mounted.current = false; lifetime.current++; }; }, []);
@@ -140,6 +156,7 @@ export function OrderDeliveryPanel({
     onAddressChange: setAddress, disabled: busy });
   const editAddress = (update: (current: InstallationAddress) => InstallationAddress) => {
     addressRevision.current++;
+    setPendingQuote(null);
     confirmation.invalidate();
     setAddress(current => withoutLocation(update(current)));
   };
@@ -201,72 +218,84 @@ export function OrderDeliveryPanel({
     }
   };
 
-  const calculateDelivery = async () => {
-    if (!formType || busy || requestInFlight.current || confirmation.checking) return;
+  const calculateDelivery = async (useAccepted = false) => {
+    const type = useAccepted ? "STANDARD" : formType;
+    const destination = useAccepted ? acceptedQuote?.destination : address;
+    if (!type || !destination || busy || requestInFlight.current || confirmation.checking) return;
     if (
-      !address.street.trim() ||
-      !address.city.trim() ||
-      !address.state.trim() ||
-      !address.postalCode.trim()
+      !destination.street.trim() ||
+      !destination.city.trim() ||
+      !destination.state.trim() ||
+      !destination.postalCode.trim()
     ) {
       toast.error(t("Complete the entire delivery address."));
       return;
     }
-    if (address.street.trim().length > 150 || address.city.trim().length > 100) {
+    if (destination.street.trim().length > 150 || destination.city.trim().length > 100) {
       toast.error(t("Use no more than 150 characters for the street and 100 for the city."));
       return;
     }
-    if ((address.addressLine2 ?? "").trim().length > 150) {
+    if ((destination.addressLine2 ?? "").trim().length > 150) {
       toast.error(t("Address details must be 150 characters or fewer."));
       return;
     }
-    if (!/^[A-Za-z]{2}$/.test(address.state.trim())) {
+    if (!/^[A-Za-z]{2}$/.test(destination.state.trim())) {
       toast.error(t("Enter the two-letter state code, for example FL."));
       return;
     }
-    if (!/^\d{5}(?:-\d{4})?$/.test(address.postalCode.trim())) {
+    if (!/^\d{5}(?:-\d{4})?$/.test(destination.postalCode.trim())) {
       toast.error(t("Enter a valid 5-digit ZIP code or ZIP+4."));
       return;
     }
-    if (formType !== "STANDARD" && !internalReason.trim()) {
+    if (type !== "STANDARD" && !internalReason.trim()) {
       toast.error(t("Enter the required internal reason."));
       return;
     }
 
-    if (!confirmation.isConfirmed) { toast.error(t("Confirm the delivery address before creating its charge.")); return; }
+    if (!useAccepted && !confirmation.isConfirmed) { toast.error(t("Confirm the delivery address before creating its charge.")); return; }
     requestInFlight.current = true;
     const revision = addressRevision.current, context = requestContext;
     const isCurrent = () => mounted.current && revision === addressRevision.current && context === latestContext.current;
     setBusy(true);
     try {
       const created = await createOrderDelivery(order.id, {
-        type: formType,
-        ...(address.confirmedLocation ? { confirmedLocation: address.confirmedLocation } : {}),
-        street: address.street.trim(),
-        addressLine2: (address.addressLine2 ?? "").trim() || null,
-        city: address.city.trim(),
-        state: address.state.trim().toUpperCase(),
-        postalCode: address.postalCode.trim(),
-        taxable: isAdmin ? taxable : undefined,
+        type,
+        ...(useAccepted ? { acceptedFulfillmentRevision: selection?.revision }
+          : currentQuote ? { confirmedQuoteKey: currentQuote.confirmationKey } : {}),
+        ...(destination.confirmedLocation ? { confirmedLocation: destination.confirmedLocation } : {}),
+        street: destination.street.trim(),
+        addressLine2: (destination.addressLine2 ?? "").trim() || null,
+        city: destination.city.trim(),
+        state: destination.state.trim().toUpperCase(),
+        postalCode: destination.postalCode.trim(),
+        taxable: isAdmin && !useAccepted ? taxable : undefined,
         internalReason:
-          formType === "STANDARD" ? undefined : internalReason.trim(),
+          type === "STANDARD" ? undefined : internalReason.trim(),
       });
       if (!isCurrent()) return;
       setDeliveries((current) => [...current, created]);
-      if (formType !== "REDELIVERY") {
+      if (type !== "REDELIVERY") {
         setFulfillmentMethod(
-          formType === "INSTALLATION_OVERRIDE"
+          type === "INSTALLATION_OVERRIDE"
             ? "INSTALLATION_DELIVERY"
             : "COMPANY_DELIVERY",
         );
       }
       setFormType(null);
+      setPendingQuote(null);
       setInternalReason("");
       setTaxable(false);
       toast.success(t("Delivery address verified and charge added for payment."));
       router.refresh();
     } catch (error) {
-      if (isCurrent() && !confirmation.handleFinalError(error)) toast.error(deliveryError(locale, error));
+      if (!isCurrent()) return;
+      const nextQuote = selection && type === "STANDARD" && !useAccepted ? getOrderDeliveryQuoteConfirmation(error) : null;
+      if (nextQuote) {
+        setPendingQuote({ ...nextQuote, context: quoteContext });
+      } else if (!confirmation.handleFinalError(error)) {
+        toast.error(deliveryError(locale, error));
+        if (useAccepted) router.refresh();
+      }
     } finally {
       requestInFlight.current = false;
       if (mounted.current) setBusy(false);
@@ -416,6 +445,28 @@ export function OrderDeliveryPanel({
         </div>
       )}
 
+      {selection && !installationActive && !activePrimaryDelivery && fulfillmentMethod === "UNDECIDED" && (
+        <div className="mt-4 rounded-lg border p-4 text-sm">
+          {acceptedQuote ? (
+            <>
+              <strong>{t("Delivery accepted on the estimate")} · {formatMoney(acceptedQuote.total)}</strong>
+              <p className="mt-1">{addressText(acceptedQuote.destination)}</p>
+              {canCreateStandard && !formType && (
+                <Button className="mt-3" disabled={busy} onClick={() => void calculateDelivery(true)}>
+                  <Truck className="h-4 w-4" /> {t("Use accepted delivery")}
+                </Button>
+              )}
+            </>
+          ) : selection.choice === "PICKUP" ? (
+            <strong>{t("Warehouse pickup selected on the estimate")}</strong>
+          ) : selection.choice === "INSTALLATION" ? (
+            <strong>{t("Installation selected on the estimate")}</strong>
+          ) : (
+            <strong>{t("Delivery selected on the estimate")}</strong>
+          )}
+        </div>
+      )}
+
       {fulfillmentStage && !installationActive && !activePrimaryDelivery && (
         <div className="mt-4 rounded-lg border p-4">
           {fulfillmentMethod === "CUSTOMER_PICKUP" ? (
@@ -502,7 +553,7 @@ export function OrderDeliveryPanel({
             </div>
           ) : (
             <div>
-              <strong>{t("Choose how to receive this order")}</strong>
+              {!selection && <strong>{t("Choose how to receive this order")}</strong>}
               <div className="mt-3 flex flex-wrap gap-2">
                 {canChoose && (
                   <Button
@@ -510,7 +561,7 @@ export function OrderDeliveryPanel({
                     disabled={busy}
                     onClick={() => void choosePickup()}
                   >
-                    <Store className="h-4 w-4" /> {t("Pickup")}
+                    <Store className="h-4 w-4" /> {selection?.choice === "PICKUP" ? t("Confirm warehouse pickup") : t("Pickup")}
                   </Button>
                 )}
                 {isAdmin && (
@@ -525,9 +576,12 @@ export function OrderDeliveryPanel({
                 {canCreateStandard && (
                   <Button
                     disabled={busy}
-                    onClick={() => setFormType("STANDARD")}
+                    onClick={() => {
+                      if (acceptedQuote) editAddress(() => acceptedQuote.destination);
+                      setFormType("STANDARD");
+                    }}
                   >
-                    <Truck className="h-4 w-4" /> {t("Calculate delivery")}
+                    <Truck className="h-4 w-4" /> {acceptedQuote ? t("Use a different delivery address") : t("Calculate delivery")}
                   </Button>
                 )}
               </div>
@@ -675,7 +729,7 @@ export function OrderDeliveryPanel({
             <label className="flex items-start gap-3 rounded-lg border p-3 text-sm">
               <Checkbox
                 checked={taxable}
-                onCheckedChange={(checked) => setTaxable(Boolean(checked))}
+                onCheckedChange={(checked) => { setPendingQuote(null); setTaxable(Boolean(checked)); }}
                 className="mt-0.5"
               />
               <span>
@@ -685,6 +739,12 @@ export function OrderDeliveryPanel({
             </label>
           )}
 
+          {currentQuote && (
+            <div aria-live="polite" className="rounded-md border p-3 text-sm">
+              <strong>{t("Delivery quote")} · {formatMoney(currentQuote.quote.total)}</strong>
+              <p>{addressText(currentQuote.quote.destination)}</p>
+            </div>
+          )}
           <div className="flex justify-end gap-2">
             <Button
               variant="outline"
@@ -692,6 +752,7 @@ export function OrderDeliveryPanel({
               onClick={() => {
                 addressRevision.current++;
                 confirmation.invalidate();
+                setPendingQuote(null);
                 setFormType(null);
                 setInternalReason("");
                 setTaxable(false);
@@ -700,7 +761,7 @@ export function OrderDeliveryPanel({
               {t("Cancel")}
             </Button>
             <Button disabled={busy || confirmation.checking || !confirmation.isConfirmed} onClick={() => void calculateDelivery()}>
-              <MapPin className="h-4 w-4" /> {t("Calculate delivery charge")}
+              <MapPin className="h-4 w-4" /> {currentQuote ? t("Accept delivery quote") : t("Calculate delivery charge")}
             </Button>
           </div>
         </div>
@@ -712,8 +773,13 @@ export function OrderDeliveryPanel({
             delivery.payment?.status === "PENDING" &&
               delivery.payment.stripeSessionId,
           );
+          const requiresTeamReview = Boolean(selection && delivery.type === "STANDARD" && delivery.status !== "CANCELED" && (
+            delivery.paidAt || delivery.scheduledFor || delivery.payment?.status === "PAID" || delivery.payment?.status === "REFUNDED" ||
+            (delivery.payment && paidPrincipal(delivery.payment) > 0) || ["READY_TO_SCHEDULE", "SCHEDULED", "COMPLETED"].includes(delivery.status)
+          ));
           const canReplaceWithPickup =
             canChoose &&
+            !requiresTeamReview &&
             !installationActive &&
             delivery.type === "STANDARD" &&
             delivery.status === "PAYMENT_DUE" &&
@@ -922,6 +988,10 @@ export function OrderDeliveryPanel({
                     <Store className="h-4 w-4" /> {t("Change to free pickup")}
                   </Button>
                 </div>
+              )}
+
+              {requiresTeamReview && (
+                <p className="mt-3 text-sm text-muted-foreground">{t("Contact our team to review changes to this delivery.")}</p>
               )}
 
               {isPrivileged &&

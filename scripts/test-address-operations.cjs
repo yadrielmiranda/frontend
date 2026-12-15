@@ -22,6 +22,7 @@ function load(relative, mocks = {}) {
     if (id in mocks) return mocks[id];
     if (id === '@/lib/use-address-confirmation') return load('lib/use-address-confirmation.ts', mocks);
     if (id === '@/lib/estimate-action-language') return load('lib/estimate-action-language.ts');
+    if (id === '@/lib/estimate-fulfillment-policy') return load('lib/estimate-fulfillment-policy.ts');
     if (id === '@/lib/order-delivery-language') return load('lib/order-delivery-language.ts');
     if (id === '@/lib/estimate-payment-language') return load('lib/estimate-payment-language.ts');
     if (id === '@/app/api/address-confirmations.api') return { reviewAddress: async (_, address) => ({ status: 'VALIDATED', address }) };
@@ -34,6 +35,7 @@ function load(relative, mocks = {}) {
     if (id === '@/lib/installation-flow') return { hasStartedInstallationPayment: () => false, paidBaseFor: () => 0, canEditInstallationBeforePayment: () => true, titleCase: value => value };
     if (id === '@/lib/installation-additional-service') return {};
     if (id === '@/lib/card-payment') return load('lib/card-payment.ts', mocks);
+    if (id === '@/lib/payment-accounting') return load('lib/payment-accounting.ts', { './formatters': load('lib/formatters.ts') });
     if (id.startsWith('@/app/api/')) return {};
     throw new Error(`Unmocked dependency ${id}`);
   }, module, module.exports);
@@ -374,6 +376,96 @@ test('programmatic delivery selections cannot bypass address length limits', asy
     h.select('delivery-street', { ...selected, ...patch }); await h.calculate();
     assert.equal(h.calls.length, 0); assert.match(h.errors.at(-1), /150 characters/);
   }
+});
+
+function fulfillmentPanel({ selection, method = 'UNDECIDED', status = 'Preparing for pickup', locale = 'en', deliveries = [], createDelivery }) {
+  const calls = [];
+  const props = {
+    order: { id: 41, idEst: 19, user: { ...oldAddress, role: { name: 'client' } }, estimate: {}, status: { name: status },
+      deliveries, fulfillmentMethod: method, estimateFulfillment: selection },
+    isOwner: true, isPrivileged: false, isAdmin: false, installation: null, locale, cardSurchargeFraction: 0,
+  };
+  const api = load('app/api/orders.api.ts', { './_base': {} });
+  const h = harness('components/orders/order-delivery-panel.tsx', 'OrderDeliveryPanel', props, {
+    '@/app/api/orders.api': { ...api, createOrderDelivery: async (id, payload) => {
+      assert.equal(id, 41); calls.push(payload);
+      return createDelivery ? createDelivery(payload) : { id: 1, type: 'STANDARD', status: 'PAYMENT_DUE', total: '195.00' };
+    } },
+  });
+  return { ...h, calls, labels: () => all(h.render(), node => node.type === 'Button').map(node => text(node).trim()) };
+}
+const acceptedDelivery = { choice: 'DELIVERY', revision: 'fixture-revision', acceptedAt: '2026-09-01T00:00:00Z',
+  deliveryQuote: { destination: { ...selected, addressLine2: 'Suite 5', confirmedLocation: { lat: 25.7, lng: -80.2 } },
+    roadMiles: '21.5', total: '195.00' } };
+
+test('the order displays the agreed destination and price before release and enables the accepted charge at fulfillment', async () => {
+  const early = fulfillmentPanel({ selection: acceptedDelivery, status: 'In production' });
+  assert.match(text(early.render()), /Delivery accepted on the estimate.*\$195.00/);
+  assert.match(text(early.render()), /Suite 5/); assert.ok(!early.labels().includes('Use accepted delivery'));
+  const h = fulfillmentPanel({ selection: acceptedDelivery, locale: 'es' });
+  assert.match(text(h.render()), /Entrega aceptada en el estimado/);
+  h.click('Usar la entrega aceptada'); await flush();
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0].acceptedFulfillmentRevision, acceptedDelivery.revision);
+  assert.equal(h.calls[0].street, selected.street);
+  assert.equal(h.calls[0].addressLine2, 'Suite 5');
+  assert.deepEqual(h.calls[0].confirmedLocation, acceptedDelivery.deliveryQuote.destination.confirmedLocation);
+  assert.ok(!('total' in h.calls[0])); assert.ok(!('confirmedQuoteKey' in h.calls[0]));
+});
+
+test('a changed or previously dropped delivery requires accepting the server quote for the current address', async () => {
+  for (const fromPickup of [true, false]) {
+    const h = fulfillmentPanel({ selection: fromPickup ? { ...acceptedDelivery, choice: 'PICKUP', deliveryQuote: null } : acceptedDelivery,
+      method: fromPickup ? 'CUSTOMER_PICKUP' : 'UNDECIDED', createDelivery: async payload => {
+        if (payload.confirmedQuoteKey) return { id: 4, type: 'STANDARD', status: 'PAYMENT_DUE', total: '224.00' };
+        throw Object.assign(new Error('Review the delivery price'), { status: 400, data: {
+          code: 'DELIVERY_QUOTE_CONFIRMATION_REQUIRED', confirmationKey: 'quote-' + payload.addressLine2,
+          quote: { destination: payload, total: '224.00' },
+        } });
+      } });
+    h.click(fromPickup ? 'Change to delivery' : 'Use a different delivery address');
+    h.select('delivery-street', selected);
+    h.click('Use this address'); await flush(); h.click('Calculate delivery charge'); await flush();
+    assert.equal(h.calls.length, 1); assert.ok(!h.calls[0].confirmedQuoteKey);
+    assert.match(text(h.render()), /Delivery quote.*\$224.00/);
+    h.input('delivery-address-line2', 'Unit 8'); assert.ok(!h.labels().includes('Accept delivery quote'));
+    h.click('Use this address'); await flush(); h.click('Calculate delivery charge'); await flush();
+    h.click('Accept delivery quote'); await flush();
+    assert.equal(h.calls.length, 3);
+    assert.equal(h.calls[2].confirmedQuoteKey, 'quote-Unit 8'); assert.equal(h.calls[2].addressLine2, 'Unit 8');
+  }
+});
+
+test('existing orders keep their fulfillment actions and new paid or scheduled deliveries require team review', () => {
+  const old = fulfillmentPanel({});
+  assert.ok(old.labels().includes('Calculate delivery'));
+  assert.ok(!old.labels().includes('Use accepted delivery'));
+  for (const status of ['PAYMENT_DUE', 'SCHEDULED']) {
+    const delivery = { id: 3, sequence: 1, status, type: 'STANDARD', paidAt: status === 'SCHEDULED' ? '2026-09-03' : null,
+      total: '195.00', payment: status === 'PAYMENT_DUE' ? { status: 'PENDING', stripeSessionId: 'fixture' } : {status: 'PAID'} };
+    const managed = fulfillmentPanel({ selection: acceptedDelivery, method: 'COMPANY_DELIVERY', deliveries: [delivery] });
+    assert.ok(!managed.labels().includes('Change to free pickup'));
+    if (status === 'PAYMENT_DUE') assert.ok(managed.labels().includes('Cancel payment attempt'));
+    else assert.match(text(managed.render()), /Contact our team/);
+    const legacy = fulfillmentPanel({ method: 'COMPANY_DELIVERY', deliveries: [delivery] });
+    assert.doesNotMatch(text(legacy.render()), /Contact our team/);
+  }
+  const partial = { id: 6, sequence: 1, type: 'STANDARD', status: 'PAYMENT_DUE',
+    total: '195.00', payment: { status: 'PENDING', netPaidBaseAmount: '75.00' } };
+  const managed = fulfillmentPanel({ selection: acceptedDelivery, method: 'COMPANY_DELIVERY', deliveries: [partial] });
+  assert.match(text(managed.render()), /Contact our team/); assert.ok(!managed.labels().includes('Change to free pickup'));
+  assert.ok(fulfillmentPanel({ method: 'COMPANY_DELIVERY', deliveries: [partial] }).labels().includes('Change to free pickup'));
+});
+
+test('pickup and installation remain choices on the estimate until the order becomes eligible', () => {
+  const selection = { choice: 'PICKUP', revision: 'fixture-revision', acceptedAt: '2026-09-01T00:00:00Z' };
+  const early = fulfillmentPanel({ selection, status: 'In production' });
+  assert.match(text(early.render()), /Warehouse pickup selected on the estimate/);
+  assert.ok(!early.labels().includes('Confirm warehouse pickup'));
+  assert.ok(fulfillmentPanel({ selection }).labels().includes('Confirm warehouse pickup'));
+  const installation = fulfillmentPanel({ selection: { ...selection, choice: 'INSTALLATION' }, status: 'In production', locale: 'es' });
+  assert.match(text(installation.render()), /Instalación seleccionada en el estimado/);
+  assert.deepEqual(installation.calls, []);
 });
 
 (async () => {

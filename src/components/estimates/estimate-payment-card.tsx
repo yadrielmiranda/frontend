@@ -19,6 +19,8 @@ import { toast } from "sonner";
 import { createCheckoutSession } from "@/app/api/payments.api";
 import { isApiError } from "@/app/api/_base";
 import { ClientDeliveryReview } from "./client-delivery-review";
+import { fulfillmentBlocksPayment, type FulfillmentState } from "@/lib/estimate-fulfillment-policy";
+import { fulfillmentCopy } from "./estimate-fulfillment-copy";
 import type { DeliveryProfileAddress } from "@/app/api/client-delivery.api";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -217,6 +219,8 @@ function EstimatePaymentCardContent({
   networkPaymentBlocked = false,
   beforePayment,
   onProfileAddressSaved,
+  fulfillmentState,
+  onFulfillmentRefresh,
   className = "",
 }: {
   locale?: CompanyLocale;
@@ -243,6 +247,8 @@ function EstimatePaymentCardContent({
   networkPaymentBlocked?: boolean;
   beforePayment?: () => Promise<boolean>;
   onProfileAddressSaved?: (address: DeliveryProfileAddress) => void;
+  fulfillmentState?: FulfillmentState;
+  onFulfillmentRefresh?: () => Promise<void>;
   className?: string;
 }) {
   const router = useRouter();
@@ -259,6 +265,19 @@ function EstimatePaymentCardContent({
   if (estimateStatus === "Canceled" || paymentSchedule?.estimateCanceled) return null;
 
   const isOwner = currentUserId === estimateOwnerId;
+  const fulfillmentBlocked = fulfillmentBlocksPayment(fulfillmentState);
+  const fulfillment = fulfillmentState?.data;
+  const fulfillmentRevision = fulfillment?.choice === "PICKUP" || fulfillment?.choice === "DELIVERY"
+    ? fulfillment.revision ?? undefined : undefined;
+  const usesFulfillmentFlow = Boolean(fulfillmentState && (fulfillmentState.loading || fulfillmentState.error ||
+    fulfillment?.eligible && !(fulfillment.locked && !fulfillment.choice)));
+  const fulfillmentNotice = fulfillmentBlocked && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+    <a href="#estimate-fulfillment" className="font-semibold underline underline-offset-4">{fulfillmentCopy[locale].review}</a>
+  </p>;
+  const refreshFulfillmentAfterError = (error: unknown) => {
+    if (isApiError(error) && error.data && typeof error.data === "object" && "code" in error.data
+      && String(error.data.code).includes("FULFILLMENT")) void onFulfillmentRefresh?.();
+  };
   const isInternalDealer = dealerNetwork ? dealerNetwork.payerType === "CUSTOMER" : dealerMode === "INTERNAL";
   const canPay = dealerNetwork ? dealerNetwork.canPay : isOwner && !isInternalDealer;
   const defaultAction = resolveEstimatePaymentAction({
@@ -301,8 +320,10 @@ function EstimatePaymentCardContent({
   const firstMaterialOrder = clientOwner && !order && !materialPaidBefore &&
     (!installationJob || installationJob.status === "CANCELED") && (materialAmount > 0 || allowNoCharge);
   const reviewRetry = deliveryRetry?.estimateId === estimateId;
-  const showAddressOption = isOwner && clientOwner && !order && (!hasSavedProfileAddress || reviewRetry);
-  const requiresDeliveryReview = showAddressOption && firstMaterialOrder && canPay && estimateStatus === "Active" &&
+  const optionalPickupAddress = fulfillment?.choice === "PICKUP" && !hasSavedProfileAddress;
+  const showAddressOption = isOwner && clientOwner && !order &&
+    (usesFulfillmentFlow ? optionalPickupAddress : !hasSavedProfileAddress || reviewRetry);
+  const requiresDeliveryReview = !usesFulfillmentFlow && showAddressOption && firstMaterialOrder && canPay && estimateStatus === "Active" &&
     !paymentBlockedReason && !networkPaymentBlocked && (action?.type === "MATERIAL" || action?.type === "INSTALLMENT");
   const deliveryReview = showAddressOption && (
     <div key="profile-address" className="not-first:mt-4 empty:hidden">
@@ -320,6 +341,7 @@ function EstimatePaymentCardContent({
       {showPaymentOptions && !action && installments.canPayFullBalance && paymentSchedule &&
         <FullBalancePrompt locale={locale} schedule={paymentSchedule} onSelect={() => installments.setFullBalance(true)}
           onCustomAmount={custom.available ? custom.enable : undefined} />}
+      {fulfillmentNotice}
     </div>;
   }
 
@@ -348,7 +370,7 @@ function EstimatePaymentCardContent({
   });
 
   const handlePayment = async () => {
-    if (busy || !hasSelection || networkPaymentBlocked) return;
+    if (busy || !hasSelection || networkPaymentBlocked || fulfillmentBlocked) return;
     if (requiresDeliveryReview && deliveryReviewedEstimate !== estimateId) return;
     if (paymentBlockedReason) {
       toast.error(paymentBlockedReason);
@@ -381,9 +403,11 @@ function EstimatePaymentCardContent({
         selectingInstallments && !installments.isFullBalance && !custom.active ? installments.sequences : undefined,
         !custom.active && installments.isFullBalance ? { payFullBalance: true, expectedBalance: installments.amount } : undefined,
         custom.active ? { customAmount: custom.preview.amount, expectedBalance: custom.preview.maximum } : undefined,
+        ...(fulfillmentRevision ? [fulfillmentRevision] as const : [] as const),
       );
       window.location.href = url;
     } catch (error) {
+      refreshFulfillmentAfterError(error);
       if (isApiError(error) && typeof error.data === "object" && error.data !== null &&
         "code" in error.data && error.data.code === "CLIENT_DELIVERY_DECISION_REQUIRED") {
         setDeliveryReviewedEstimate(null);
@@ -421,7 +445,8 @@ function EstimatePaymentCardContent({
 
         <div className="shrink-0 text-left sm:min-w-80 sm:text-right">
           <p className="text-xs font-medium text-slate-500">
-            {t(showCardCheckoutAmounts ? "Payment total" : installments.isFullBalance || custom.active ? "Payment amount" : "Due now")}
+            {fulfillment?.choice && showCardCheckoutAmounts ? (locale === "es" ? "Pago de hoy" : "Payment today")
+              : t(showCardCheckoutAmounts ? "Payment total" : installments.isFullBalance || custom.active ? "Payment amount" : "Due now")}
           </p>
           <p aria-live="polite" className="text-2xl font-semibold tracking-tight text-slate-950">
             {formatMoney(
@@ -490,7 +515,8 @@ function EstimatePaymentCardContent({
       )}
 
       {deliveryReview}
-      {firstMaterialOrder && !hasSavedProfileAddress && canRecordManualPayment && !isOwner && (
+      {fulfillmentNotice}
+      {!usesFulfillmentFlow && firstMaterialOrder && !hasSavedProfileAddress && canRecordManualPayment && !isOwner && (
         <p className="mt-4 text-sm text-slate-600">
           {t("If this client registered online, ask them to add an address or confirm they can pick up in Miami before paying.")}
         </p>
@@ -568,7 +594,7 @@ function EstimatePaymentCardContent({
               type="button"
               className="w-full sm:w-auto"
               disabled={
-                busy || !hasSelection || networkPaymentBlocked ||
+                busy || !hasSelection || networkPaymentBlocked || fulfillmentBlocked ||
                 (requiresDeliveryReview && deliveryReviewedEstimate !== estimateId) ||
                 Boolean(paymentBlockedReason) ||
                 (requiresDepositTerms && !depositTermsSatisfied) ||
@@ -594,20 +620,30 @@ function EstimatePaymentCardContent({
           </>
         ) : isOwner && isInternalDealer && !custom.active ? (
           <div className="space-y-2 text-right">
-            <p className="text-sm text-slate-600">
+            {!fulfillmentBlocked && <p className="text-sm text-slate-600">
               {t("Send this payment link to the final customer.")}
-            </p>
-            <EstimatePaymentLinkActions locale={locale} estimateId={estimateId} showShare beforeAction={beforePayment} disabled={networkPaymentBlocked} />
+            </p>}
+            <EstimatePaymentLinkActions
+              locale={locale}
+              estimateId={estimateId}
+              showShare
+              beforeAction={beforePayment}
+              disabled={networkPaymentBlocked || fulfillmentBlocked || Boolean(fulfillmentState && !fulfillment)}
+              checkFulfillment={usesFulfillmentFlow && !order}
+              onFulfillmentBlocked={onFulfillmentRefresh}
+            />
           </div>
         ) : null}
 
         {canRecordManualPayment && hasSelection && action.amount > 0 && !paymentBlockedReason && (
           <ManualPaymentDialog
             locale={locale}
-            disabled={networkPaymentBlocked}
+            disabled={networkPaymentBlocked || fulfillmentBlocked}
+            fulfillmentRevision={fulfillmentRevision}
+            onPaymentError={refreshFulfillmentAfterError}
             estimateId={estimateId}
             type={action.type}
-            key={`${custom.active}:${installments.sequences.join(",")}:${action.amount}:${cityKey}:${paymentSchedule?.fullBalance?.amount}`}
+            key={`${custom.active}:${installments.sequences.join(",")}:${action.amount}:${cityKey}:${paymentSchedule?.fullBalance?.amount}:${fulfillment?.revision}`}
             sequence={selectingInstallments ? undefined : action.sequence}
             sequences={selectingInstallments && !installments.isFullBalance && !custom.active ? installments.sequences : undefined}
             payFullBalance={!custom.active && installments.isFullBalance}

@@ -137,6 +137,9 @@ baseMocks['@/lib/dealer-service-earnings'] = load('lib/dealer-service-earnings.t
   './formatters': { roundMoney: rounding },
 });
 baseMocks['@/lib/estimate-financial-language'] = load('lib/estimate-financial-language.ts');
+baseMocks['@/lib/estimate-fulfillment-policy'] = load('lib/estimate-fulfillment-policy.ts');
+baseMocks['./estimate-fulfillment-copy'] = load('components/estimates/estimate-fulfillment-copy.ts');
+baseMocks['./estimate-fulfillment-summary'] = load('components/estimates/estimate-fulfillment-summary.tsx');
 const Financial = load('components/estimates/estimate-financial-summary.tsx').EstimateFinancialSummary;
 const Report = load('components/estimates/estimate-details/parts/report-financial-summary.tsx').ReportFinancialSummary;
 const paymentMocks = {
@@ -157,6 +160,22 @@ const reportEstimate = { ...financialProps.installationJob.estimate, user: { rol
     installationTotal: '1000', additionalServices: [], permitIncluded: false } };
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
+
+test('standard delivery is a separate charge in project totals without creating dealer profit', () => {
+  const props = { ...financialProps, installationJob: null, manualDiscount: null, customerChargesSummary: null,
+    fulfillment: { eligible: true, locked: false, choice: 'DELIVERY', revision: 'delivery-1', destination: null, pricing: { total: '100' } } };
+  const tree = expand(Financial(props));
+  const baseline = expand(Financial({ ...props, fulfillment: null }));
+  assert.match(text(tree), /Standard delivery\s*\$100\.00\s*Delivery will be charged separately later\. It is not included in today's payment\./);
+  const totals = value => all(value, node => node.type === 'div' && /^(Customer Project Total|Your Project Cost)/.test(text(node)))
+    .map(node => text(node)).filter(value => /^([^$]+)\$[\d.]+$/.test(value));
+  const amounts = totals(tree), oldAmounts = totals(baseline);
+  assert.equal(amounts.length, 2);
+  for (let i = 0; i < amounts.length; i++) assert.equal(Number(amounts[i].split('$')[1]) - Number(oldAmounts[i].split('$')[1]), 100);
+  const pickup = expand(Financial({ ...props, fulfillment: { ...props.fulfillment, choice: 'PICKUP', pricing: null } }));
+  assert.deepEqual(totals(pickup), oldAmounts);
+  assert.match(text(pickup), /Warehouse pickup\s*No delivery charge/);
+});
 
 test('internal dealer only offers percentage/amount and always includes calculated charges', async () => {
   const f = fixture('SystemChargeRow');

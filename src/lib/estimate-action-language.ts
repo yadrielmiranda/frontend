@@ -26,6 +26,7 @@ const spanish = {
   "Copying...": "Copiando…",
   "Payment link copied.": "Se copió el enlace de pago.",
   "Share payment link": "Compartir enlace de pago",
+  "Confirm installation, delivery or pickup before sharing a payment link.": "Confirma la instalación, la entrega o la recogida antes de compartir un enlace de pago.",
   "Installation is no longer available at this address under the current coverage rules. Choose materials only to continue, or cancel.": "La instalación ya no está disponible en esta dirección. Elige «Solo materiales» para continuar o cancela.",
   "The estimate could not be duplicated. Please try again.": "No se pudo duplicar la cotización. Vuelve a intentarlo.",
   "Could not prepare the estimate. Please try again.": "No se pudo preparar la cotización. Vuelve a intentarlo.",

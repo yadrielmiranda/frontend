@@ -17,6 +17,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { formatMoney } from "@/lib/formatters";
+import { EstimateFulfillmentSummary } from "./estimate-fulfillment-summary";
+import { usePortalLanguage } from "@/contexts/PortalLanguageContext";
 
 const itemKey = (item: PublicPaymentSelection) => `${item.type}:${item.sequence}`;
 const amountCents = (amount: string) => Math.round(Number(amount) * 100);
@@ -27,12 +29,26 @@ export function PublicEstimatePaymentCard({ token, context, agreementId }: {
   agreementId?: string;
 }) {
   const router = useRouter();
+  const { locale } = usePortalLanguage();
   const [busy, setBusy] = useState(false);
   const [selection, setSelection] = useState<{ contextKey: string; key: string } | null>(null);
   const [selectedFullKey, setSelectedFullKey] = useState("");
   const [acceptedTermsKey, setAcceptedTermsKey] = useState("");
   const [acceptedCityKey, setAcceptedCityKey] = useState("");
   const expired = usePromotionExpired(context);
+  const fulfillmentBlocked = context.fulfillmentRequired === true && !context.fulfillment;
+  const projectAmount = context.schedule?.total ?? (context.payment?.type === "MATERIAL" ? context.payment.baseAmount : null);
+  const deliveryAmount = context.fulfillment?.choice === "DELIVERY" ? context.fulfillment.deliveryTotal : null;
+  const fulfillmentNotice = fulfillmentBlocked ? <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm">
+    {locale === "es" ? "Contacta a tu distribuidor para confirmar instalación, entrega o recogida en almacén antes de pagar."
+      : "Contact your dealer to confirm installation, delivery or warehouse pickup before payment."}
+  </p> : <>
+    <EstimateFulfillmentSummary selection={context.fulfillment} locale={locale} />
+    {deliveryAmount != null && projectAmount != null && <p className="flex flex-wrap justify-between gap-2 text-sm font-semibold">
+      <span>{locale === "es" ? "Total del proyecto con entrega" : "Project total including delivery"}</span>
+      <span>{formatMoney((amountCents(projectAmount) + amountCents(deliveryAmount)) / 100)}</span>
+    </p>}
+  </>;
   const materialRevisionPending = Boolean(context.materialRevisionPending || context.schedule?.materialRevisionPending);
   const custom = useCustomPayment(context.schedule, !materialRevisionPending);
   useEffect(() => {
@@ -92,7 +108,7 @@ export function PublicEstimatePaymentCard({ token, context, agreementId }: {
   const surchargeAmount = existingCheckout ? Number(existingCheckout.surchargeAmount) : breakdown.surchargeAmount;
 
   const pay = async () => {
-    if (!hasSelection || busy || paymentPaused || signatureRequired || !citySatisfied || !termsSatisfied) return;
+    if (!hasSelection || busy || paymentPaused || signatureRequired || !citySatisfied || !termsSatisfied || fulfillmentBlocked) return;
     setBusy(true);
     try {
       const { url } = await createPublicCheckoutSession(
@@ -101,6 +117,7 @@ export function PublicEstimatePaymentCard({ token, context, agreementId }: {
         custom.active || isFullBalance ? undefined : { items: selected.map(({ type, sequence }) => ({ type, sequence })), expectedBalance: baseAmount },
         custom.active ? { customAmount: custom.preview.amount, expectedBalance: custom.preview.maximum }
           : isFullBalance ? { customAmount: Number(full!.amount), expectedBalance: Number(full!.amount) } : undefined,
+        context.fulfillment?.revision ?? undefined,
       );
       window.location.href = url;
     } catch (error) {
@@ -121,6 +138,7 @@ export function PublicEstimatePaymentCard({ token, context, agreementId }: {
   if (!options.length && !custom.available) return (
     <div className="mt-6 space-y-5 print:hidden">
       <PaymentScheduleView schedule={context.schedule} />
+      {fulfillmentNotice}
       {context.status === "review" ? (
         <p className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
           A refund is under review. Any remaining amount to pay will appear once the balance is confirmed.
@@ -148,6 +166,7 @@ export function PublicEstimatePaymentCard({ token, context, agreementId }: {
   return (
     <div className="mt-6 space-y-5 print:hidden">
       <PaymentScheduleView schedule={context.schedule} />
+      {fulfillmentNotice}
       <section className="rounded-xl border border-slate-300 bg-white p-5 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-start gap-3">
@@ -162,7 +181,9 @@ export function PublicEstimatePaymentCard({ token, context, agreementId }: {
             </div>
           </div>
           <div className="text-right">
-            <p className="text-xs text-slate-500">Payment total</p>
+            <p className="text-xs text-slate-500">{context.fulfillment
+              ? locale === "es" ? "Pago de hoy" : "Payment today"
+              : "Payment total"}</p>
             <p aria-live="polite" className="text-2xl font-semibold">{formatMoney(totalAmount)}</p>
             {surchargeAmount > 0 && <p className="mt-1 text-xs text-slate-500">Payment {formatMoney(baseAmount)} + processing fee {formatMoney(surchargeAmount)}</p>}
           </div>
@@ -217,7 +238,7 @@ export function PublicEstimatePaymentCard({ token, context, agreementId }: {
             setSelectedFullKey(fullKey); setAcceptedCityKey(""); setAcceptedTermsKey("");
           }}>Pay full balance</Button>}
           <span className="flex items-center gap-1.5 text-xs text-slate-500"><ShieldCheck className="h-3.5 w-3.5" />Secure checkout</span>
-          {(hasSelection || custom.active) && <Button disabled={!hasSelection || busy || paymentPaused || signatureRequired || !citySatisfied || !termsSatisfied} onClick={() => void pay()}>
+          {(hasSelection || custom.active) && <Button disabled={!hasSelection || busy || paymentPaused || signatureRequired || !citySatisfied || !termsSatisfied || fulfillmentBlocked} onClick={() => void pay()}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CreditCard className="h-4 w-4" />}
             {busy ? "Opening checkout..." : !hasSelection ? custom.active ? "Enter a valid amount" : "Select a payment" : existingCheckout ? "Resume payment"
               : baseAmount > 0 ? !reviewingAlternative && currentPayment?.type === "INSTALLMENT" ? "Pay next installment" : "Continue to payment" : cityKey ? "Confirm City Fee"

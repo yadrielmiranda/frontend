@@ -2,6 +2,16 @@ import type { CompanyLocale } from "@/components/company/company-content";
 import type { DeliveryStatus } from "@/lib/types";
 
 const spanish = {
+  "Delivery accepted on the estimate": "Entrega aceptada en el estimado",
+  "Use accepted delivery": "Usar la entrega aceptada",
+  "Use a different delivery address": "Usar otra dirección de entrega",
+  "Warehouse pickup selected on the estimate": "Recogida en almacén seleccionada en el estimado",
+  "Delivery selected on the estimate": "Entrega seleccionada en el estimado",
+  "Confirm warehouse pickup": "Confirmar recogida en almacén",
+  "Installation selected on the estimate": "Instalación seleccionada en el estimado",
+  "Delivery quote": "Cotización de entrega",
+  "Accept delivery quote": "Aceptar cotización de entrega",
+  "Contact our team to review changes to this delivery.": "Contacta a nuestro equipo para revisar cambios en esta entrega.",
   "Pickup & Delivery": "Recogida y entrega",
   "Pickup is free. A valid delivery address, including the correct ZIP code, is required for delivery.": "La recogida es gratuita. Para solicitar la entrega, ingresa una dirección válida con el código postal correcto.",
   "Pay the installments required for material release before pickup or delivery.": "Paga las cuotas necesarias para liberar los materiales antes de recogerlos o recibirlos.",
@@ -102,6 +112,11 @@ export const deliveryStatusEs: Record<DeliveryStatus, string> = {
 
 const spanishErrors = new Map(Object.entries({
   ...spanish,
+  "The accepted delivery selection changed. Refresh the order and review delivery again.": "La entrega aceptada cambió. Actualiza la orden y vuelve a revisarla.",
+  "The request differs from the accepted delivery. Review and confirm a new delivery quote.": "La solicitud difiere de la entrega aceptada. Revisa y confirma una nueva cotización de entrega.",
+  "The order delivery selection changed. Refresh the order and review delivery again.": "La opción de entrega de la orden cambió. Actualiza la orden y vuelve a revisarla.",
+  "The order delivery selection changed. Refresh the order and review pickup again.": "La opción de entrega de la orden cambió. Actualiza la orden y vuelve a revisar la recogida.",
+  "Review the delivery destination and updated price before confirming.": "Revisa el destino de entrega y el precio actualizado antes de confirmar.",
   "Delivery route calculation is temporarily unavailable. Please contact support.": "Por el momento no podemos calcular la ruta de entrega. Contacta a soporte.",
   "A driving route could not be calculated for the verified delivery address. Please contact support.": "No se pudo calcular una ruta por carretera hasta la dirección verificada. Contacta a soporte.",
   "Select a valid location on the map.": "Selecciona una ubicación válida en el mapa.",

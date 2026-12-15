@@ -122,6 +122,7 @@ function pageFixture(http, currentUser = user) {
     "@/components/ui/tooltip": {}, "@/components/ui/dropdown-menu": {},
     "@/components/delete-conf-dialog": {}, "@/app/api/estimates.api": {}, "@/app/api/payments.api": {},
     "@/components/estimates/estimate-payment-link-actions": {}, "./duplicate-estimate-dialog": {},
+    "@/lib/estimate-fulfillment-policy": load("lib/estimate-fulfillment-policy.ts"),
     "./estimate-lifecycle-actions": lifecycle, "./estimate-cost-columns": costs,
     "@/lib/estimate-action-language": actionLanguage,
     "@/lib/estimate-status": load("lib/estimate-status.ts"), "@/lib/formatters": formatters,

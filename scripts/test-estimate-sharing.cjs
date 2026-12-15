@@ -214,6 +214,8 @@ test("Spanish payment controls share the English public payment message and the 
   Object.defineProperty(global, "navigator", { configurable: true, value: { share: async data => { shared = data; } } });
   const { EstimatePaymentLinkActions } = load("components/estimates/estimate-payment-link-actions.tsx", {
     ...ui, react: react.react, "lucide-react": { Copy: "Copy", Loader2: "Loader2", Share2: "Share2" },
+    "@/app/api/estimate-fulfillment.api": { getEstimateFulfillment: assert.fail },
+    "@/lib/estimate-fulfillment-policy": load("lib/estimate-fulfillment-policy.ts", {}),
     sonner: { toast: { error: assert.fail } },
     "@/lib/estimate-action-language": load("lib/estimate-action-language.ts", {}),
     "@/app/api/estimates.api": { getOrCreateEstimatePublicToken: async (id, pricingMode) => {
@@ -228,6 +230,61 @@ test("Spanish payment controls share the English public payment message and the 
   assert.deepEqual(shared, { title: "Project payment #2035", text: "Use this secure link to pay project charge #2035.",
     url: "https://app.example.com/public/payments/original-token" });
 });
+for (const action of ["Copy payment link", "Share payment link"]) {
+  test(`${action} stops before requesting the token when disabled, stale, unconfirmed or unavailable`, async () => {
+    const runtime = hooks(), events = [], errors = [];
+    let ready = null;
+    let before = async () => true;
+    const props = { estimateId: 14, showShare: true, disabled: true, checkFulfillment: true,
+      beforeAction: async () => { events.push("before"); return before(); },
+      onFulfillmentBlocked: () => events.push("refresh") };
+    global.window = { location: { origin: "https://local.invalid" } };
+    Object.defineProperty(global, "navigator", { configurable: true, value: {
+      share: async () => events.push("share"), clipboard: { writeText: async () => events.push("copy") },
+    } });
+    const { EstimatePaymentLinkActions } = load("components/estimates/estimate-payment-link-actions.tsx", {
+      ...ui, react: runtime.react, "lucide-react": { Copy: "Copy", Loader2: "Loader2", Share2: "Share2" },
+      sonner: { toast: { error: message => errors.push(message), success() {} } },
+      "@/lib/estimate-action-language": load("lib/estimate-action-language.ts", {}),
+      "@/lib/estimate-fulfillment-policy": load("lib/estimate-fulfillment-policy.ts", {}),
+      "@/app/api/estimate-fulfillment.api": { getEstimateFulfillment: async id => {
+        assert.equal(id, 14); events.push("check");
+        if (ready instanceof Error) throw ready;
+        return ready;
+      } },
+      "@/app/api/estimates.api": { getOrCreateEstimatePublicToken: async () => {
+        events.push("token"); return { token: "fixture-only" };
+      } },
+    });
+    const render = () => runtime.render(() => EstimatePaymentLinkActions(props));
+    const button = () => nodes(render()).find(n => n.type === "Button" && text(n) === action);
+    assert.equal(button().props.disabled, true);
+    button().props.onClick(); await flush(); assert.deepEqual(events, []);
+    props.disabled = false;
+    for (ready of [null, { eligible: true, locked: false, choice: null }, { eligible: true, choice: "PICKUP", revision: null }]) {
+      events.length = 0; button().props.onClick(); await flush();
+      assert.deepEqual(events, ["before", "check", "refresh"]);
+    }
+    events.length = 0; ready = new Error("offline");
+    button().props.onClick(); await flush(); assert.deepEqual(events, ["before", "check", "refresh"]);
+    assert.equal(errors.length, 4);
+    let release;
+    before = () => new Promise(resolve => { release = resolve; });
+    events.length = 0;
+    const click = button().props.onClick;
+    click(); click();
+    assert.ok(nodes(render()).filter(n => n.type === "Button").every(n => n.props.disabled));
+    props.disabled = true; render(); release(true); await flush();
+    assert.deepEqual(events, ["before"], "a cancellation during the header save invalidates the request");
+    before = async () => true; props.disabled = false;
+    for (const choice of ["PICKUP", "DELIVERY", "INSTALLATION"]) {
+      ready = { eligible: true, locked: false, choice, revision: choice === "INSTALLATION" ? null : "r1" };
+      events.length = 0; button().props.onClick(); await flush();
+      assert.deepEqual(events, ["before", "check", "token", action.startsWith("Copy") ? "copy" : "share"]);
+    }
+    runtime.unmount();
+  });
+}
 test("owner, ancestor dealers and administrators can share; unrelated dealers and operators cannot", () => {
   for (const [role, id, assist, expected] of [
     ["dealer", 7, false, true], ["dealer", 8, true, true], ["admin", 99, false, true],

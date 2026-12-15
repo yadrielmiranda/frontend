@@ -100,6 +100,8 @@ export function completeOrderPickup(orderId: number) {
 }
 
 export type CreateOrderDeliveryInput = {
+  confirmedQuoteKey?: string;
+  acceptedFulfillmentRevision?: string;
   confirmedLocation?: import("@/lib/types").AddressLocation;
   type?: DeliveryType;
   street?: string;
@@ -110,6 +112,23 @@ export type CreateOrderDeliveryInput = {
   taxable?: boolean;
   internalReason?: string;
 };
+
+export type OrderDeliveryQuoteConfirmation = {
+  confirmationKey: string;
+  quote: {
+    destination: import("@/lib/types").InstallationAddress;
+    total: string | number;
+  };
+};
+
+export function getOrderDeliveryQuoteConfirmation(error: unknown): OrderDeliveryQuoteConfirmation | null {
+  if (!error || typeof error !== "object" || !("status" in error) || error.status !== 400 || !("data" in error)) return null;
+  const response = error.data as Partial<OrderDeliveryQuoteConfirmation> & { code?: string } | null;
+  if (response?.code !== "DELIVERY_QUOTE_CONFIRMATION_REQUIRED" || !response.confirmationKey) return null;
+  const quote = response.quote;
+  if (!quote?.destination?.street || quote.total == null || quote.total === "" || !Number.isFinite(Number(quote.total))) return null;
+  return { confirmationKey: response.confirmationKey, quote };
+}
 
 export function createOrderDelivery(
   orderId: number,

@@ -43,7 +43,7 @@ function load(relative, mocks = {}) {
   return module.exports;
 }
 
-async function fixture({ initialJob = null, save, review, beforeRequest, startCollapsed = false, ...extraProps } = {}) {
+async function fixture({ initialJob = null, loadJob, save, review, beforeRequest, startCollapsed = false, ...extraProps } = {}) {
   const states = [], refs = [], memos = [], effects = [], errors = [], successes = [], calls = [], commits = [], reviews = [];
   let si = 0, ri = 0, mi = 0, ei = 0, pending = [], dirty = false;
   const props = { estimateId: 103, estimateOwnerId: 20, currentUserId: 20, suggestedAddress: entered,
@@ -75,10 +75,11 @@ async function fixture({ initialJob = null, save, review, beforeRequest, startCo
     } },
     react: hooks, sonner: { toast: { error: value => errors.push(value), success: value => successes.push(value) } },
     '@/app/api/installations.api': {
-      getEstimateInstallation: async () => initialJob,
+      getEstimateInstallation: async () => loadJob ? loadJob() : initialJob,
       getInstallationServices: async () => [{ id: 7, name: 'Remove bars', availableForRequest: true, billingUnit: 'UNIT', ruleMetric: null }],
       requestInstallation: (id, payload) => request('create', id, payload),
       updateInstallationRequest: (id, payload) => request('update', id, payload),
+      cancelInstallation: async id => { calls.push({ kind: 'remove', id }); return null; },
     },
   }).InstallationEstimatePanel;
   const render = () => {
@@ -106,6 +107,66 @@ async function fixture({ initialJob = null, save, review, beforeRequest, startCo
     async accept() { click('Use suggested address'); await flush(); render(); await calculate(); },
   };
 }
+
+test('the fulfillment installation entry opens the existing request and preserves independent permits', async () => {
+  const f = await fixture({ integrated: true, startCollapsed: true, save: async payload => resultJob(payload.installationAddress) });
+  assert.equal(f.render(), null);
+  f.update({ startRequest: true });
+  assert.ok(text(f.render()).includes('Installation address'));
+  f.click('Use this address'); await flush();
+  f.find(node => node.type === 'RadioGroup').props.onValueChange('INDEPENDENT');
+  await f.calculate();
+  assert.equal(f.calls.length, 1); assert.equal(f.calls[0].payload.permitRequested, false);
+  assert.deepEqual(f.calls[0].payload.installationAddress, entered);
+});
+
+test('canceling an installation draft hides the form without saving or removing a job', async () => {
+  const editing = [];
+  const f = await fixture({ integrated: true, startCollapsed: true, onRequestEditingChange: value => editing.push(value) });
+  assert.equal(f.render(), null);
+  f.update({ startRequest: true });
+  assert.equal(editing.at(-1), true);
+  f.click('Cancel'); f.update({ startRequest: false });
+  assert.equal(editing.at(-1), false); assert.equal(f.render(), null); assert.deepEqual(f.calls, []);
+  f.update({ startRequest: true }); assert.ok(text(f.render()).includes('Installation address'));
+});
+
+test('confirmed installation uses the existing authorized removal dialog, never the delivery action', async () => {
+  const f = await fixture({ integrated: true, startCollapsed: true, initialJob: resultJob() });
+  f.click('Remove installation');
+  const dialog = f.find(node => node.type === 'DeleteConfirmationDialog');
+  assert.equal(dialog.props.isOpen, true);
+  assert.equal(f.calls.length, 0);
+  await dialog.props.onConfirm(); assert.equal(f.render(), null);
+  assert.deepEqual(f.calls, [{ kind: 'remove', id: 55 }]); assert.equal(f.commits.at(-1), null);
+  for (const props of [{ currentUserId: 77, canAssist: true }, { fulfillmentLocked: true }, { order: { id: 1 } }]) {
+    const readOnly = await fixture({ ...props, integrated: true, startCollapsed: true, initialJob: resultJob() });
+    assert.ok(readOnly.render()); assert.doesNotMatch(text(readOnly.render()), /Remove installation/);
+  }
+});
+
+test('a late installation refresh cannot restore a successfully removed installation', async () => {
+  const previous = resultJob();
+  const pending = deferred();
+  const f = await fixture({ integrated: true, startCollapsed: true, initialJob: previous, loadJob: () => pending.promise });
+  f.click('Remove installation');
+  await f.find(node => node.type === 'DeleteConfirmationDialog').props.onConfirm();
+  pending.resolve(previous); await flush();
+  assert.equal(f.render(), null); assert.deepEqual(f.commits, [null]);
+});
+
+test('a competing selection closes an unsubmitted installation and refreshes the selected mode', async () => {
+  let refreshes = 0;
+  const editing = [];
+  const f = await fixture({ integrated: true, startCollapsed: true, onRequestEditingChange: value => editing.push(value),
+    onFulfillmentConflict: async () => { refreshes++; },
+    save: async () => { throw Object.assign(new Error('changed'), { status: 409, data: { code: 'FULFILLMENT_CHANGED' } }); } });
+  f.update({ startRequest: true }); f.click('Use this address'); await flush();
+  f.find(node => node.type === 'RadioGroup').props.onValueChange('INDEPENDENT');
+  f.update({ startRequest: false }); await f.calculate();
+  assert.equal(refreshes, 1); assert.equal(editing.at(-1), false);
+  assert.equal(f.render(), null); assert.deepEqual(f.commits, [null]); assert.match(f.errors.at(-1), /already selected/);
+});
 
 test('the installation request follows the estimate language and preserves entered data across a switch', async () => {
   const f = await fixture({ locale: 'en', startCollapsed: true, save: async payload => resultJob(payload.installationAddress) });

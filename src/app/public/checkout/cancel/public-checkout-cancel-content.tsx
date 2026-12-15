@@ -8,6 +8,7 @@ import {
   cancelPublicCheckoutSession,
   createPublicCheckoutSession,
 } from "@/app/api/payments.api";
+import { isApiError } from "@/app/api/_base";
 import { Button } from "@/components/ui/button";
 import type { PaymentType } from "@/lib/types";
 
@@ -50,6 +51,11 @@ export default function PublicCheckoutCancelContent() {
       );
       window.location.href = url;
     } catch (error) {
+      if (isApiError(error) && error.data && typeof error.data === "object" && "code" in error.data &&
+        ["FULFILLMENT_REQUIRED", "FULFILLMENT_CHANGED"].includes(String(error.data.code))) {
+        router.replace(backUrl);
+        return;
+      }
       toast.error((error as Error).message);
       setBusy(null);
     }

@@ -74,6 +74,8 @@ export function ManualPaymentDialog({
   depositTerms,
   beforeSubmit,
   onRecorded,
+  fulfillmentRevision,
+  onPaymentError,
 }: {
   locale?: CompanyLocale;
   estimateId: number;
@@ -92,6 +94,8 @@ export function ManualPaymentDialog({
   depositTerms?: string | null;
   beforeSubmit?: () => Promise<boolean>;
   onRecorded?: (payment: ManualPaymentResult) => void;
+  fulfillmentRevision?: string;
+  onPaymentError?: (error: unknown) => void;
 }) {
   const spanish = locale === "es";
   const [open, setOpen] = useState(false);
@@ -143,6 +147,7 @@ export function ManualPaymentDialog({
         method,
         fundsVerified: true,
         cityFeeAccepted: acceptsCityFee ? cityFeeAccepted : undefined,
+        fulfillmentRevision,
         reference: reference.trim(),
         note: note.trim() || undefined,
         paidAt: new Date(paidAt).toISOString(),
@@ -154,6 +159,7 @@ export function ManualPaymentDialog({
       setOpen(false);
       onRecorded?.(payment);
     } catch (error) {
+      onPaymentError?.(error);
       const message = error instanceof Error ? error.message : "";
       toast.error(spanish
         ? manualPaymentErrorsEs.get(message) ?? "No se pudo registrar el pago. Revisa los datos y el saldo actual."

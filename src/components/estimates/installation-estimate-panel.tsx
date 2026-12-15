@@ -70,6 +70,8 @@ type EstimatePieceTarget = { id: number; mark: string; qty: number };
 
 const draftText = (value: string | number | null | undefined) =>
   value === null || value === undefined ? "" : String(value);
+const completeAddress = (value: InstallationAddress) =>
+  (["street", "city", "state", "postalCode"] as const).every(key => value[key].trim());
 
 function additionalServiceDraftFromLine(
   line: InstallationQuoteLine,
@@ -107,6 +109,10 @@ export function InstallationEstimatePanel({
   onJobChange,
   onQuoteApproved,
   onRequestEditingChange,
+  integrated = false,
+  startRequest = false,
+  fulfillmentLocked = false,
+  onFulfillmentConflict,
 }: {
   locale?: CompanyLocale;
   estimateId: number;
@@ -129,6 +135,10 @@ export function InstallationEstimatePanel({
   onJobChange?: (job: InstallationJob | null) => void;
   onQuoteApproved?: () => Promise<void>;
   onRequestEditingChange?: (isEditing: boolean) => void;
+  integrated?: boolean;
+  startRequest?: boolean;
+  fulfillmentLocked?: boolean;
+  onFulfillmentConflict?: () => Promise<void>;
 }) {
   const spanish = locale === "es";
   const activeLocale = useRef(locale);
@@ -142,18 +152,8 @@ export function InstallationEstimatePanel({
   const requestContext = JSON.stringify([estimateId, suggestedAddress.street, suggestedAddress.addressLine2, suggestedAddress.city, suggestedAddress.state, suggestedAddress.postalCode, estimateStatus, order?.id, networkPaymentBlocked]);
   const latestContext = useRef(requestContext);
   latestContext.current = requestContext;
-  const completeAddress = (value: InstallationAddress) =>
-    (["street", "city", "state", "postalCode"] as const).every(key => value[key].trim());
-  const beginAddress = (value: InstallationAddress) => {
-    clearAddressSuggestion();
-    const state = value.state.trim().toUpperCase();
-    const complete = completeAddress(value);
-    setAddress(!complete && state && state !== "FL"
-      ? { street: "", city: "", state: "FL", postalCode: "" }
-      : { ...value, state: state || "FL" });
-    setAddressChoice(complete ? null : "different");
-  };
   const [job, setJob] = useState<InstallationJob | null>(initialJob);
+  const jobVersion = useRef(0);
   const [services, setServices] = useState<InstallationService[]>([]);
   const [loading, setLoading] = useState(!initialJob);
   const [busy, setBusy] = useState(false);
@@ -174,6 +174,15 @@ export function InstallationEstimatePanel({
     addressRevision.current++;
     invalidateConfirmation();
   }, [invalidateConfirmation]);
+  const beginAddress = useCallback((value: InstallationAddress) => {
+    clearAddressSuggestion();
+    const state = value.state.trim().toUpperCase();
+    const complete = completeAddress(value);
+    setAddress(!complete && state && state !== "FL"
+      ? { street: "", city: "", state: "FL", postalCode: "" }
+      : { ...value, state: state || "FL" });
+    setAddressChoice(complete ? null : "different");
+  }, [clearAddressSuggestion]);
   const editingAddress = () => {
     clearAddressSuggestion();
     setAddress(current => withoutLocation(current));
@@ -182,6 +191,7 @@ export function InstallationEstimatePanel({
 
   const commitJob = useCallback(
     (nextJob: InstallationJob | null) => {
+      jobVersion.current++;
       setJob(nextJob);
       onJobChange?.(nextJob);
     },
@@ -208,7 +218,7 @@ export function InstallationEstimatePanel({
   }, []);
 
 
-  const checkoutStarted = hasStartedInstallationPayment(estimatePayments);
+  const checkoutStarted = fulfillmentLocked || hasStartedInstallationPayment(estimatePayments);
   const canRequest =
     !job &&
     estimateStatus === "Active" &&
@@ -219,6 +229,7 @@ export function InstallationEstimatePanel({
   const depositPaid = job ? paidBaseFor(job, "INSTALLATION_DEPOSIT") : 0;
   const canEditBeforePayment =
     Boolean(job) &&
+    !fulfillmentLocked &&
     (isOwner || isAdmin || canAssist) &&
     !order &&
     estimateStatus === "Active" &&
@@ -242,13 +253,15 @@ export function InstallationEstimatePanel({
 
   useEffect(() => {
     let active = true;
+    const version = jobVersion.current;
     Promise.all([
       getEstimateInstallation(estimateId),
       getInstallationServices(false),
     ])
       .then(([installation, catalog]) => {
         if (!active) return;
-        commitJob(installation);
+        // A background refresh started before a save or removal can still return the old job.
+        if (version === jobVersion.current) commitJob(installation);
         setServices(catalog.filter((service) => service.availableForRequest));
       })
       .catch((error) => {
@@ -288,12 +301,18 @@ export function InstallationEstimatePanel({
     });
   };
 
-  const beginNewRequest = () => {
+  const beginNewRequest = useCallback(() => {
     beginAddress(suggestedAddress);
     setPermitRequested(null);
     setRows([]);
     setRequestEditing(true);
-  };
+  }, [beginAddress, suggestedAddress, setRequestEditing]);
+
+  useEffect(() => {
+    if (!integrated || !startRequest || loading || showRequest) return;
+    if (canRequest && !networkPaymentBlocked) beginNewRequest();
+    else setRequestEditing(false);
+  }, [integrated, startRequest, loading, showRequest, canRequest, networkPaymentBlocked, beginNewRequest, setRequestEditing]);
 
   const beginEditRequest = () => {
     if (!job || !canEditBeforePayment) return;
@@ -390,6 +409,15 @@ export function InstallationEstimatePanel({
       );
     } catch (error) {
       if (!isCurrent()) return;
+      if (!job && error && typeof error === "object" && "data" in error &&
+          error.data && typeof error.data === "object" && "code" in error.data && error.data.code === "FULFILLMENT_CHANGED") {
+        setRequestEditing(false);
+        toast.error(spanish
+          ? "Ya se eligió una opción para esta cotización. Debes cancelarla antes de solicitar la instalación."
+          : "An option was already selected for this estimate. Cancel it before requesting installation.");
+        await onFulfillmentConflict?.();
+        return;
+      }
       if (!confirmation.handleFinalError(error)) {
         toast.error(estimateActionError(locale, error, spanish ? "No se pudo calcular el precio de instalación." : "Could not calculate the installation price."));
       }
@@ -405,9 +433,9 @@ export function InstallationEstimatePanel({
     try {
       const result = await cancelInstallation(job.id);
       commitJob(result);
-      toast.success(
-        spanish ? "Se quitó la instalación. La cotización incluye solo materiales." : "Installation removed. The estimate remains material only.",
-      );
+      toast.success(integrated
+        ? (spanish ? "Se quitó la instalación." : "Installation removed.")
+        : (spanish ? "Se quitó la instalación. La cotización incluye solo materiales." : "Installation removed. The estimate remains material only."));
     } catch (error) {
       toast.error(estimateActionError(locale, error, spanish ? "No se pudo quitar la instalación." : "Could not remove the installation."));
     } finally {
@@ -415,9 +443,12 @@ export function InstallationEstimatePanel({
     }
   };
 
+  // Keep the job and catalog synchronized without displaying a second entry point.
+  if (integrated && (!job || job.status === "CANCELED") && !showRequest && !(loading && startRequest)) return null;
+
   if (loading) {
     return (
-      <Card className="border-red-200">
+      <Card id="estimate-installation" className="scroll-mt-28 border-red-200">
         <CardContent className="py-6 text-sm text-muted-foreground">
           {spanish ? "Cargando las opciones de instalación…" : "Loading installation options…"}
         </CardContent>
@@ -429,7 +460,7 @@ export function InstallationEstimatePanel({
     if (!job && !canRequest) return null;
 
     return (
-      <Card className="border-red-200">
+      <Card id="estimate-installation" className="scroll-mt-28 border-red-200">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Hammer className="h-5 w-5" /> {spanish ? "Instalación" : "Installation"}
@@ -754,7 +785,7 @@ export function InstallationEstimatePanel({
                 )}
               </fieldset>
 
-              <div className="flex justify-end gap-2">
+              <div className="flex flex-wrap justify-end gap-2">
                 <Button
                   type="button"
                   variant="outline"
@@ -851,7 +882,7 @@ export function InstallationEstimatePanel({
   };
 
   return (
-    <Card className="border-red-200">
+    <Card id="estimate-installation" className="scroll-mt-28 border-red-200">
       <CardHeader>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -925,7 +956,9 @@ export function InstallationEstimatePanel({
         {canEditBeforePayment && (
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
             <p className="mb-3 text-sm text-slate-600">
-              {spanish ? "Antes de pagar, puedes editar la solicitud de instalación o quitarla y continuar solo con materiales." : "Before starting payment, you can edit the installation request or remove it and continue with material only."}
+              {integrated
+                ? (spanish ? "La instalación incluye la entrega. Puedes editar la solicitud antes de pagar." : "Installation includes delivery. You can edit the request before paying.")
+                : (spanish ? "Antes de pagar, puedes editar la solicitud de instalación o quitarla y continuar solo con materiales." : "Before starting payment, you can edit the installation request or remove it and continue with material only.")}
             </p>
             <div className="grid gap-2 sm:grid-cols-2">
               <Button
@@ -938,7 +971,7 @@ export function InstallationEstimatePanel({
                 <Pencil className="h-4 w-4" />
                 {spanish ? "Editar instalación" : "Edit installation"}
               </Button>
-              <Button
+              {(!integrated || canRemoveBeforePayment) && <Button
                 type="button"
                 variant="outline"
                 className="border-red-200 bg-red-50 text-red-700 hover:border-red-300 hover:bg-red-100 hover:text-red-800"
@@ -946,8 +979,10 @@ export function InstallationEstimatePanel({
                 onClick={() => setRemoveDialogOpen(true)}
               >
                 <Trash2 className="h-4 w-4" />
-                {spanish ? "Quitar la instalación y continuar solo con materiales" : "Remove installation and continue with material only"}
-              </Button>
+                {integrated
+                  ? (spanish ? "Quitar instalación" : "Remove installation")
+                  : (spanish ? "Quitar la instalación y continuar solo con materiales" : "Remove installation and continue with material only")}
+              </Button>}
             </div>
           </div>
         )}
@@ -1060,9 +1095,11 @@ export function InstallationEstimatePanel({
           onConfirm={removeRequest}
           lang={locale}
           title={spanish ? "¿Quitar la instalación?" : "Remove installation?"}
-          description={spanish
-            ? "Se quitará la solicitud de instalación de esta cotización. Podrás continuar solo con materiales y no se cobrará el depósito."
-            : "The installation request will be removed from this estimate. You can continue with material only and no deposit will be charged."}
+          description={integrated
+            ? (spanish ? "Podrás elegir otra opción para recibir tu orden. No se cobrará el depósito de instalación." : "You can choose how to receive your order again. No installation deposit will be charged.")
+            : (spanish
+              ? "Se quitará la solicitud de instalación de esta cotización. Podrás continuar solo con materiales y no se cobrará el depósito."
+              : "The installation request will be removed from this estimate. You can continue with material only and no deposit will be charged.")}
           cancelText={spanish ? "Cancelar" : "Cancel"}
           confirmText={spanish ? "Quitar instalación" : "Remove installation"}
         />

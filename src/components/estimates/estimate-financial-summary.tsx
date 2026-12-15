@@ -36,6 +36,9 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { PiecesBreakdownBar } from "./pieces-breakdown-bar";
+import type { EstimateFulfillment } from "@/app/api/estimate-fulfillment.api";
+import { fulfillmentDeliveryTotal } from "@/lib/estimate-fulfillment-policy";
+import { EstimateFulfillmentSummary } from "./estimate-fulfillment-summary";
 
 export type EstimateFinancialMaterialSummary = {
   discountAmount?: number;
@@ -240,6 +243,7 @@ export function EstimateFinancialSummary({
   customerChargesSummary: savedCustomerChargesSummary,
   manualDiscount: savedManualDiscount,
   discountEditor,
+  fulfillment,
 }: {
   locale?: CompanyLocale;
   isAdmin?: boolean;
@@ -263,6 +267,7 @@ export function EstimateFinancialSummary({
   materialSummary: EstimateFinancialMaterialSummary;
   installationJob: InstallationJob | null;
   customerChargesSummary: EstimateCustomerChargeSummary | null;
+  fulfillment?: EstimateFulfillment | null;
 }) {
   const t = summaryText(locale);
   const canShowPersonalProfit = !isDealer || dealerNetwork?.canAssist !== false;
@@ -416,11 +421,12 @@ export function EstimateFinancialSummary({
       : roundMoney(sharedChargesTotal + (isDealerEstimate && customerChargesSummary
           ? numberValue(customerChargesSummary.customerTotal) - numberValue(customerChargesSummary.systemTotal)
           : 0));
+  const deliveryTotal = activeJob ? 0 : fulfillmentDeliveryTotal(fulfillment);
   const internalProjectTotal = roundMoney(
-    (ownerColumn?.total != null ? Number(ownerColumn.total) : internalMaterial.total) + internalServiceTotal,
+    (ownerColumn?.total != null ? Number(ownerColumn.total) : internalMaterial.total) + internalServiceTotal + deliveryTotal,
   );
   const customerProjectTotal = roundMoney(
-    (customerColumn?.total != null ? Number(customerColumn.total) : customerMaterial.total) + customerChargesTotal,
+    (customerColumn?.total != null ? Number(customerColumn.total) : customerMaterial.total) + customerChargesTotal + deliveryTotal,
   );
   const dealerProfit = roundMoney(
     customerMaterial.subtotal - internalMaterial.subtotal + (manualDiscount?.payer === "ACCOUNT_OWNER" ? numberValue(manualDiscount.material.netDiscount) : -numberValue(manualDiscount?.material.netDiscount)), 
@@ -735,6 +741,9 @@ export function EstimateFinancialSummary({
         )}
 
         <ManualDiscountSummary locale={locale} summary={manualDiscount} />
+        <EstimateFulfillmentSummary locale={locale} selection={fulfillment?.choice ? {
+          choice: fulfillment.choice, deliveryTotal: fulfillment.pricing?.total ?? null,
+        } : null} />
         <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
           {isDealerEstimate ? (
             <>

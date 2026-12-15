@@ -11,7 +11,7 @@ const stub = new Proxy({}, { get: () => () => null });
 const ui = new Proxy({}, { get: () => childrenOnly });
 const actual = new Set([
   'lib/rbac.ts', 'lib/formatters.ts', 'lib/estimate-status.ts', 'lib/order-po.ts', 'lib/estimate-action-language.ts',
-  'components/estimates/estimate-cost-columns.tsx',
+  'components/estimates/estimate-cost-columns.tsx', 'lib/estimate-fulfillment-policy.ts',
 ]);
 const mocks = {
   'next/link': { __esModule: true, default: childrenOnly },

@@ -1,13 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Copy, Loader2, Share2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { getOrCreateEstimatePublicToken } from "@/app/api/estimates.api";
+import { getEstimateFulfillment } from "@/app/api/estimate-fulfillment.api";
 import { Button } from "@/components/ui/button";
 import type { CompanyLocale } from "@/components/company/company-content";
 import { estimateActionError, estimateActionText } from "@/lib/estimate-action-language";
+import { fulfillmentBlocksPayment } from "@/lib/estimate-fulfillment-policy";
 
 async function copyText(text: string) {
   if (navigator.clipboard?.writeText) {
@@ -35,6 +37,8 @@ export function EstimatePaymentLinkActions({
   size = "default",
   beforeAction,
   disabled = false,
+  checkFulfillment = false,
+  onFulfillmentBlocked,
   locale = "en",
 }: {
   estimateId: number;
@@ -43,44 +47,49 @@ export function EstimatePaymentLinkActions({
   size?: "default" | "sm";
   beforeAction?: () => Promise<boolean>;
   disabled?: boolean;
+  checkFulfillment?: boolean;
+  onFulfillmentBlocked?: () => void;
   locale?: CompanyLocale;
 }) {
   const [busyAction, setBusyAction] = useState<"copy" | "share" | null>(null);
+  const inFlight = useRef(false);
+  const version = useRef(0);
   const t = estimateActionText.bind(null, locale);
 
-  const getPaymentUrl = async () => {
-    const response = await getOrCreateEstimatePublicToken(
-      estimateId,
-      "detailed",
-    );
-    if (!response.token)
-      throw new Error("Could not generate the payment link.");
-    return `${window.location.origin}/public/payments/${response.token}`;
-  };
+  useEffect(() => {
+    const generation = version;
+    return () => { generation.current++; };
+  }, [estimateId, disabled, checkFulfillment]);
 
-  const copyPaymentLink = async () => {
-    if (disabled) return;
-    setBusyAction("copy");
+  const handlePaymentLink = async (action: "copy" | "share") => {
+    if (disabled || inFlight.current) return;
+    inFlight.current = true;
+    const started = version.current;
+    setBusyAction(action);
     try {
       if (beforeAction && !(await beforeAction())) return;
-      await copyText(await getPaymentUrl());
-      toast.success(t("Payment link copied."));
-    } catch (error) {
-      toast.error(estimateActionError(locale, error, t("Could not copy the payment link.")));
-    } finally {
-      setBusyAction(null);
-    }
-  };
-
-  const sharePaymentLink = async () => {
-    if (disabled) return;
-    setBusyAction("share");
-    try {
-      if (beforeAction && !(await beforeAction())) return;
-      const url = await getPaymentUrl();
-      const label = estimateNumber ? ` #${estimateNumber}` : "";
-
-      if (navigator.share) {
+      if (started !== version.current) return;
+      // The row or editor may predate a cancellation in another tab. Check before requesting
+      // the shared token, which is also used for non-payment estimate links.
+      if (checkFulfillment) {
+        const data = await getEstimateFulfillment(estimateId).catch(error => {
+          if (started === version.current) onFulfillmentBlocked?.();
+          throw error;
+        });
+        if (started !== version.current) return;
+        if (!data || typeof data.eligible !== "boolean" ||
+            fulfillmentBlocksPayment({ data, loading: false, saving: false, error: false })) {
+          onFulfillmentBlocked?.();
+          toast.error(t("Confirm installation, delivery or pickup before sharing a payment link."));
+          return;
+        }
+      }
+      const response = await getOrCreateEstimatePublicToken(estimateId, "detailed");
+      if (started !== version.current) return;
+      if (!response.token) throw new Error("Could not generate the payment link.");
+      const url = `${window.location.origin}/public/payments/${response.token}`;
+      if (action === "share" && navigator.share) {
+        const label = estimateNumber ? ` #${estimateNumber}` : "";
         await navigator.share({
           title: `Project payment${label}`,
           text: `Use this secure link to pay project charge${label}.`,
@@ -91,10 +100,12 @@ export function EstimatePaymentLinkActions({
         toast.success(t("Payment link copied."));
       }
     } catch (error) {
-      if ((error as DOMException).name !== "AbortError") {
-        toast.error(estimateActionError(locale, error, t("Could not share the payment link.")));
+      if (started === version.current && (error as DOMException)?.name !== "AbortError") {
+        toast.error(estimateActionError(locale, error, t(action === "share"
+          ? "Could not share the payment link." : "Could not copy the payment link.")));
       }
     } finally {
+      inFlight.current = false;
       setBusyAction(null);
     }
   };
@@ -106,7 +117,7 @@ export function EstimatePaymentLinkActions({
         size={size}
         variant="outline"
         disabled={disabled || busyAction !== null}
-        onClick={() => void copyPaymentLink()}
+        onClick={() => void handlePaymentLink("copy")}
       >
         {busyAction === "copy" ? (
           <Loader2 className="h-4 w-4 animate-spin" />
@@ -121,7 +132,7 @@ export function EstimatePaymentLinkActions({
           type="button"
           size={size}
           disabled={disabled || busyAction !== null}
-          onClick={() => void sharePaymentLink()}
+          onClick={() => void handlePaymentLink("share")}
         >
           {busyAction === "share" ? (
             <Loader2 className="h-4 w-4 animate-spin" />

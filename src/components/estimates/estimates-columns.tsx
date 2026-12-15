@@ -27,6 +27,7 @@ import {
 
 import { deleteEstimate, recalculateEstimate } from "@/app/api/estimates.api";
 import { createCheckoutSession } from "@/app/api/payments.api";
+import { hasFulfillmentPaymentHistory } from "@/lib/estimate-fulfillment-policy";
 import { DeleteConfirmationDialog } from "@/components/delete-conf-dialog";
 
 import type { EstimateWithRelations } from "@/lib/types";
@@ -478,6 +479,9 @@ function EstimateActionsCell({ row, column }: CellContext<EstimateWithRelations,
     : isActive && !estimate.order && !isPaid && hasPayableMaterial;
   const canCopyPaymentLink =
     !isCanceled && isInternalDealer && isOwner && internalPaymentDue;
+  const checkLinkFulfillment = isActive && !estimate.order && !hasFulfillmentPaymentHistory(estimate.payments) &&
+    !estimate.payments?.some(payment => payment.status === "PENDING" && payment.stripeSessionId);
+  const linkFulfillmentReady = estimate.paymentLinkFulfillmentReady ?? !checkLinkFulfillment;
 
   const canRecalculate =
     isExpired && !estimate.order &&
@@ -495,7 +499,7 @@ function EstimateActionsCell({ row, column }: CellContext<EstimateWithRelations,
   };
 
   const handlePay = async () => {
-    if (estimate.paymentPlanSnapshot || currentUser?.role?.name === "client") {
+    if (estimate.paymentPlanSnapshot || currentUser?.role?.name === "client" || !hasFulfillmentPaymentHistory(estimate.payments)) {
       router.push(`/estimates/${estimate.id}/edit#estimate-payment`);
       return;
     }
@@ -547,7 +551,9 @@ function EstimateActionsCell({ row, column }: CellContext<EstimateWithRelations,
       {canCopyPaymentLink && (
         <EstimatePaymentLinkActions
           locale={locale}
-          disabled={estimate.networkPaymentBlocked}
+          disabled={estimate.networkPaymentBlocked || !linkFulfillmentReady}
+          checkFulfillment={checkLinkFulfillment}
+          onFulfillmentBlocked={() => router.refresh()}
           estimateId={estimate.id}
           estimateNumber={estimate.number}
           size="sm"

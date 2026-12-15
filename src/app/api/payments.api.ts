@@ -22,6 +22,8 @@ export type PublicPaymentSelection = { type: PaymentType; sequence: number };
 export type PublicPaymentOption = NonNullable<PublicPaymentContext["payment"]> & { advanceOnly?: boolean };
 
 export type PublicPaymentContext = {
+  fulfillmentRequired?: boolean;
+  fulfillment?: { choice: "PICKUP" | "DELIVERY" | "INSTALLATION"; deliveryTotal: string | null; revision: string | null } | null;
   materialRevisionPending?: boolean;
   payments?: PublicPaymentOption[];
   fullBalance?: { amount: string; items: PublicPaymentSelection[] } | null;
@@ -77,6 +79,7 @@ export function createCheckoutSession(
   sequences?: number[],
   fullBalance?: FullBalanceRequest,
   customPayment?: CustomAmountRequest,
+  fulfillmentRevision?: string,
 ) {
   return apiFetch<CheckoutSessionResponse>("/api/payments/checkout-session", {
     method: "POST",
@@ -90,6 +93,7 @@ export function createCheckoutSession(
       sequences,
       ...fullBalance,
       ...customPayment,
+      fulfillmentRevision,
     },
   });
 }
@@ -125,12 +129,13 @@ export function createPublicCheckoutSession(
   fullBalance?: FullBalanceRequest,
   selection?: { items: PublicPaymentSelection[]; expectedBalance: number },
   customPayment?: CustomAmountRequest,
+  fulfillmentRevision?: string,
 ) {
   return apiFetch<CheckoutSessionResponse>(
     `/api/payments/public/${encodeURIComponent(token)}/checkout-session`,
     {
       method: "POST",
-      body: { installationDepositTermsAccepted, agreementId, cityFeeAccepted, sequences, ...fullBalance, ...selection, ...customPayment },
+      body: { installationDepositTermsAccepted, agreementId, cityFeeAccepted, sequences, ...fullBalance, ...selection, ...customPayment, fulfillmentRevision },
       suppressAuthEvent: true,
     },
   );
@@ -167,6 +172,7 @@ export function recordManualPayment(data: {
   paidAt?: string;
   installationDepositTermsAccepted?: boolean;
   cityFeeAccepted?: boolean;
+  fulfillmentRevision?: string;
 }) {
   return apiFetch<ManualPaymentResult>("/api/payments/manual", {
     method: "POST",

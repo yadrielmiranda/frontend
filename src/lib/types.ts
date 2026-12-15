@@ -1106,6 +1106,16 @@ export interface Order {
   updateStatus: string;
 
   fulfillmentMethod: OrderFulfillmentMethod;
+  estimateFulfillment?: {
+    choice: "PICKUP" | "DELIVERY" | "INSTALLATION";
+    revision: string;
+    acceptedAt: string;
+    deliveryQuote?: {
+      destination: InstallationAddress;
+      roadMiles: string | number;
+      total: string | number;
+    } | null;
+  } | null;
   fulfillmentSelectedAt?: string | null;
   pickupCompletedAt?: string | null;
 
@@ -1485,6 +1495,7 @@ export interface SystemWithConfigs extends System {
 }
 
 export type EstimateWithRelations = Estimate & {
+  paymentLinkFulfillmentReady?: boolean;
   pieces: PieceWithRelations[];
   user: User;
   branding?: Branding | null;

@@ -496,6 +496,126 @@ test('a captured initial partial payment completes success UI without waiting fo
   } finally { global.setInterval = oldInterval; global.setTimeout = oldTimeout; }
 });
 
+test('eligible fulfillment blocks card and manual payment until a choice is saved without requiring profile address', async () => {
+  const data = { eligible: true, locked: false, choice: null, revision: null, destination: null, pricing: null };
+  const state = { data, loading: false, saving: false, error: false };
+  const f = fixture('authenticated', { fulfillmentState: state, clientOwner: true, ownerRole: 'client' });
+  f.all(f.render(), node => node.props?.id === 'material-acceptance')[0].props.onCheckedChange(true);
+  assert.equal(f.button('Pay next installment').props.disabled, true);
+  assert.equal(f.all(f.render(), node => node.type === 'DeliveryReview').length, 0);
+  assert.equal(f.all(f.render(), node => node.type?.name === 'ManualPaymentDialog')[0].props.disabled, true);
+  f.button('Pay next installment').props.onClick(); await flush(); assert.equal(f.requests.length, 0);
+  f.update({ fulfillmentState: { ...state, data: { ...data, choice: 'PICKUP', revision: 'pickup-r1' } } });
+  assert.equal(f.button('Pay next installment').props.disabled, false);
+  assert.equal(f.all(f.render(), node => node.type?.name === 'ManualPaymentDialog')[0].props.fulfillmentRevision, 'pickup-r1');
+  f.button('Pay next installment').props.onClick(); await flush(); assert.equal(f.requests[0][9], 'pickup-r1'); f.close();
+});
+
+test('internal dealer link actions follow confirmation, edits, cancellation and the existing network block', () => {
+  const empty = { eligible: true, locked: false, choice: null, revision: null, destination: null, pricing: null };
+  const state = { data: empty, loading: false, saving: false, error: false };
+  for (const dealerNetwork of [null, { payerType: 'CUSTOMER', canPay: false, canRecordManualPayment: true }]) {
+    const f = fixture('authenticated', { dealerMode: 'INTERNAL', dealerNetwork, fulfillmentState: state });
+    const links = () => f.all(f.render(), node => node.type === 'PaymentLink')[0].props;
+    assert.equal(links().showShare, true); assert.equal(links().disabled, true);
+    assert.doesNotMatch(f.text(f.render()), /Send this payment link/);
+    for (const choice of ['PICKUP', 'DELIVERY', 'INSTALLATION']) {
+      const confirmed = { ...state, data: { ...empty, choice, revision: choice === 'INSTALLATION' ? null : 'r1' } };
+      f.update({ fulfillmentState: confirmed });
+      assert.equal(links().disabled, false); assert.equal(links().checkFulfillment, true);
+      for (const flag of ['loading', 'saving', 'error']) {
+        f.update({ fulfillmentState: { ...confirmed, [flag]: true } });
+        assert.equal(links().disabled, true, flag);
+      }
+      f.update({ fulfillmentState: confirmed, networkPaymentBlocked: true });
+      assert.equal(links().disabled, true);
+      f.update({ fulfillmentState: state, networkPaymentBlocked: false });
+      assert.equal(links().disabled, true, 'cancellation immediately blocks links again');
+    }
+    for (const data of [null, { ...empty, choice: 'PICKUP' }, { ...empty, choice: 'DELIVERY' }]) {
+      f.update({ fulfillmentState: { ...state, data } });
+      assert.equal(links().disabled, true);
+    }
+    f.close();
+  }
+});
+
+test('existing checkouts, previous payments and orders keep their payment link access', () => {
+  for (const props of [
+    { fulfillmentState: { data: { eligible: true, locked: true, choice: null }, loading: false, saving: false, error: false } },
+    { fulfillmentState: { data: { eligible: false, locked: false, choice: null }, loading: false, saving: false, error: false } },
+    { materialPayments: [{ type: 'INSTALLMENT', status: 'PAID', sequence: 1 }] },
+    { order: { id: 8 }, estimateStatus: 'Ordered' },
+  ]) {
+    const f = fixture('authenticated', { dealerMode: 'INTERNAL', ...props });
+    const links = f.all(f.render(), node => node.type === 'PaymentLink')[0].props;
+    assert.equal(links.disabled, false); assert.equal(links.checkFulfillment, false);
+    f.close();
+  }
+});
+
+test('legacy locked checkout keeps its original address review without demanding a new fulfillment choice', async () => {
+  const f = fixture('authenticated', { clientOwner: true, ownerRole: 'client',
+    materialPayments: [{ type: 'INSTALLMENT', sequence: 1, status: 'PENDING', stripeSessionId: 'legacy-session', baseAmount: '5320.64' }],
+    fulfillmentState: { data: { eligible: true, locked: true, choice: null, revision: null }, loading: false, saving: false, error: false } });
+  f.all(f.render(), node => node.props?.id === 'material-acceptance')[0].props.onCheckedChange(true);
+  const review = f.all(f.render(), node => node.type === 'DeliveryReview')[0];
+  assert.equal(review.props.requiredForCheckout, true);
+  review.props.onAcknowledged();
+  const pay = f.all(f.render(), node => node.type === 'Button' && ['Pay next installment', 'Resume payment'].includes(f.text(node)))[0];
+  assert.equal(pay.props.disabled, false); pay.props.onClick(); await flush();
+  assert.equal(f.requests.length, 1); assert.equal(f.requests[0][9], undefined); f.close();
+});
+
+test('a client can add a missing profile address after pickup without another review or changes to payment', async () => {
+  const data = { eligible: true, locked: false, choice: 'PICKUP', revision: 'pickup-r1', destination: null, pricing: null };
+  const saved = [];
+  const f = fixture('authenticated', { ownerRole: 'client', clientOwner: true, canRecordManualPayment: false,
+    onProfileAddressSaved: address => saved.push(address),
+    fulfillmentState: { data, loading: false, saving: false, error: false } });
+  const review = () => f.all(f.render(), node => node.type === 'DeliveryReview');
+  const pay = () => f.button('Pay next installment');
+  assert.equal(review().length, 1);
+  assert.equal(review()[0].props.requiredForCheckout, false);
+  assert.equal(f.button('Accept terms to continue').props.disabled, true, 'material acceptance is still required');
+  f.all(f.render(), node => node.props?.id === 'material-acceptance')[0].props.onCheckedChange(true);
+  assert.equal(pay().props.disabled, false);
+  const before = f.text(f.render());
+  const address = { street: '100 Example St', city: 'Miami', state: 'FL', postalCode: '33101' };
+  review()[0].props.onProfileAddressSaved(address);
+  assert.deepEqual(saved, [address]);
+  f.update({ hasSavedProfileAddress: true });
+  assert.equal(review().length, 0);
+  assert.equal(f.text(f.render()), before);
+  assert.equal(pay().props.disabled, false);
+  pay().props.onClick(); await flush();
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.requests[0][9], 'pickup-r1');
+  assert.equal(data.choice, 'PICKUP');
+  f.close();
+});
+
+test('optional pickup profile entry stays limited to the client owner with a missing address', () => {
+  for (const overrides of [{ currentUserId: 99 }, { clientOwner: false, ownerRole: 'dealer' },
+    { order: { id: 3 } }, { hasSavedProfileAddress: true }, { choice: 'DELIVERY' }, { choice: 'INSTALLATION' }, { choice: null }]) {
+    const { choice = 'PICKUP', ...props } = overrides;
+    const f = fixture('authenticated', { ownerRole: 'client', clientOwner: true, ...props, fulfillmentState: {
+      data: { eligible: true, locked: false, choice, revision: 'selection-r1' }, loading: false, saving: false, error: false } });
+    assert.equal(f.all(f.render(), node => node.type === 'DeliveryReview').length, 0);
+    f.close();
+  }
+});
+
+test('manual payment and all API wrappers carry the reviewed fulfillment revision', async () => {
+  const f = fixture('manual', { fulfillmentRevision: 'delivery-r2' }); f.verified();
+  f.button('Mark paid').props.onClick(); await flush(); assert.equal(f.requests[0].fulfillmentRevision, 'delivery-r2'); f.close();
+  const calls = []; const api = load('app/api/payments.api.ts', { './_base': { apiFetch: async (url, request) => { calls.push(request.body); return {}; } } });
+  await api.createCheckoutSession(17, 'MATERIAL', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 'r1');
+  await api.createPublicCheckoutSession('token', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 'r1');
+  await api.recordManualPayment({ estimateId: 17, type: 'MATERIAL', method: 'CHECK', reference: 'ref', fundsVerified: true, fulfillmentRevision: 'r1' });
+  assert.deepEqual(calls.map(body => body.fulfillmentRevision), ['r1', 'r1', 'r1']);
+});
+
 (async () => {
   let failures = 0;
   for (const { name, run } of tests) { try { await run(); console.log(`PASS ${name}`); }
