@@ -12,6 +12,7 @@ type PiecesTableProps = {
   pieces: PieceWithRelations[];
   locale?: CompanyLocale;
   showDealerMarkup?: boolean;
+  showDealerCustomerPricing?: boolean;
 } & (
   | {
       showPrices: false;
@@ -71,6 +72,7 @@ export function PiecesTable(props: PiecesTableProps) {
                 displayMark={displayMark}
                 locale={locale}
                 showDealerMarkup={props.showDealerMarkup}
+                showDealerCustomerPricing={props.showDealerCustomerPricing}
                 unitPrice={props.getUnitPrice(piece)}
                 originalUnitPrice={props.getOriginalUnitPrice?.(piece)}
                 subtotal={props.getSubtotal(piece)}

@@ -90,13 +90,54 @@ assert.equal(count(internal, 'Markup'), 2);
 assert.match(internal, /25\.00%/);
 assert.match(internal, /12\.34%/);
 assert.match(internal, /\$100\.00/);
-assert.match(internal, /\$300\.00/);
-assert.match(internal, /\$400\.00/);
+assert.match(text(internal), /Dealer unit cost \$100\.00 Markup 25\.00% Customer unit price \$125\.00 Customer subtotal \$375\.00/);
+assert.match(text(internal), /Dealer unit cost \$100\.00 Markup 12\.34% Customer unit price \$112\.34 Customer subtotal \$449\.36/);
+assert.doesNotMatch(internal, /\$300\.00|\$400\.00/);
 assert.match(text(internal), /Single Hung: 3 \| Mullion: 4/);
 assert.ok(internal.indexOf('Pieces Breakdown') > internal.lastIndexOf('</article>'), 'Breakdown follows the last product card');
 assert.ok(internal.indexOf('Pieces Breakdown') < internal.indexOf('data-financial-summary'), 'Breakdown precedes the pricing summary');
 assert.equal(JSON.stringify(estimate), original, 'Displaying quantities and markups preserves saved pricing');
 console.log('PASS internal report: sums quantities including linear items, per-piece markup percentages, unchanged prices');
+
+const quantityOptions = { ...estimate, pieces: [
+  { ...piece, qty: 1, price: '2269.98', subtotal: '2269.98', dealerMarkup: '.5', customerPrice: '3399.49', customerSubtotal: '3399.50' },
+  { ...piece, id: 2, qty: 2, price: '2269.98', subtotal: '4539.96', dealerMarkup: '.5', customerPrice: '3399.50', customerSubtotal: '6798.99' },
+] };
+const twoCases = render(EstimateViewDealerInternal, { estimate: quantityOptions, isDealer: true });
+assert.match(text(twoCases), /Qty 1 Dealer unit cost \$2,269\.98 Markup 50\.00% Customer subtotal \$3,399\.50/);
+assert.match(text(twoCases), /Qty 2 Dealer unit cost \$2,269\.98 Markup 50\.00% Customer unit price \$3,399\.50 Customer subtotal \$6,798\.99/);
+assert.equal(count(twoCases, 'Customer subtotal'), 2);
+assert.equal(count(twoCases, 'Customer unit price'), 1, 'Do not repeat the unit price for quantity one');
+assert.doesNotMatch(twoCases, /\$3,399\.49/, 'Qty 1 uses the stored subtotal');
+assert.equal((twoCases.match(/bg-emerald-50[^>]*><span[^>]*>Customer subtotal/g) ?? []).length, 2);
+assert.equal(count(twoCases, 'bg-emerald-50'), 2, 'Highlight only the closing amount on each card');
+assert.doesNotMatch(twoCases, /\$3,404\.97|\$6,799\.00/, 'Display stored unit and subtotal independently');
+const negativeMarkup = render(EstimateViewDealerInternal, { estimate: { ...estimate, pieces: [{ ...piece, dealerMarkup: -0.125 }] }, isDealer: true });
+assert.match(text(negativeMarkup), /Markup -12\.50%/);
+const spanish = render(EstimateViewDealerInternal, { estimate: quantityOptions, isDealer: true, locale: 'es' });
+assert.match(spanish, /Costo unitario del dealer/);
+assert.match(spanish, /Precio unitario al cliente/);
+assert.match(spanish, /Subtotal al cliente/);
+const missing = render(EstimateViewDealerInternal, { estimate: { ...estimate, pieces: [
+  { ...piece, customerPrice: '', customerSubtotal: null },
+] }, isDealer: true });
+assert.match(text(missing), /Customer unit price \u2014 Customer subtotal \u2014/);
+assert.doesNotMatch(missing, /\$0\.00/, 'Missing stored amounts are not invented');
+
+for (const level of ['DEALER', 'SUBDEALER', 'DISTRIBUTOR']) {
+  const networkEstimate = { ...quantityOptions, dealerNetwork: { canAssist: true },
+    materialPricing: [{ level, isYourCost: true }, { level: 'CUSTOMER' }] };
+  assert.match(render(EstimateViewDealerInternal, { estimate: networkEstimate, isDealer: true }), /Customer unit price/);
+  for (const restricted of [
+    { ...networkEstimate, materialPricing: [{ level, isYourCost: true }] },
+    { ...networkEstimate, materialPricing: undefined },
+    { ...networkEstimate, dealerNetwork: { canAssist: false } },
+  ]) {
+    assert.doesNotMatch(render(EstimateViewDealerInternal, { estimate: restricted, isDealer: true }),
+      /Customer unit price|Customer subtotal|\$3,399\.50|\$6,798\.99/);
+  }
+}
+console.log('PASS dealer cards: quantity one/two, saved prices, missing amounts, Spanish, and downstream-only pricing');
 
 const grouped = render(PiecesTable, {
   pieces: [...pieces,
@@ -113,6 +154,7 @@ console.log('PASS pieces breakdown: repeated product names combine quantities an
 for (const isAdmin of [true, false]) {
   const admin = render(EstimateViewAdmin, { estimate, isAdmin });
   assertTotal(admin, 7);
+  assert.doesNotMatch(admin, /Dealer unit cost|Customer unit price|Customer subtotal/);
   assert.equal(count(admin, 'Markup'), 2, 'Both admin and operator internal reports show dealer markup');
   assertNoMarkup(render(EstimateViewAdmin, {
     estimate: { ...estimate, user: { role: { name: 'client' } } }, isAdmin,
@@ -126,6 +168,7 @@ for (const dealerMode of ['INTERNAL', 'EXTERNAL']) {
     const customer = render(EstimateViewDealerPublic, { estimate: customerEstimate, pricingMode });
     assertTotal(customer, 7);
     assertNoMarkup(customer);
+    assert.doesNotMatch(customer, /Dealer unit cost|Customer unit price|Customer subtotal|\$100\.00/);
     if (pricingMode === 'detailed') {
       assert.match(customer, /\$125\.00/);
       assert.match(customer, /\$112\.34/);

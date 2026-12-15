@@ -18,6 +18,7 @@ type PieceReportCardProps = {
   displayMark: string;
   locale?: CompanyLocale;
   showDealerMarkup?: boolean;
+  showDealerCustomerPricing?: boolean;
 } & (
   | {
       showPrices: false;
@@ -84,11 +85,13 @@ function PriceRow({
   value,
   strong = false,
   success = false,
+  highlight = false,
 }: {
   label: string;
   value: ReactNode;
   strong?: boolean;
   success?: boolean;
+  highlight?: boolean;
 }) {
   const valueClassName = success
     ? strong
@@ -99,9 +102,9 @@ function PriceRow({
       : "whitespace-nowrap text-right text-sm font-semibold tabular-nums text-black";
 
   return (
-    <div className="flex items-baseline justify-between gap-3">
+    <div className={`flex items-baseline justify-between gap-3 ${highlight ? "rounded-md bg-emerald-50 px-2 py-1.5" : ""}`}>
       <span
-        className={`shrink-0 text-[10px] font-bold uppercase tracking-wide ${
+        className={`min-w-0 text-[10px] font-bold uppercase tracking-wide ${
           success ? "text-emerald-700" : "text-black"
         }`}
       >
@@ -112,19 +115,31 @@ function PriceRow({
   );
 }
 
+function savedReportAmount(value: unknown): number | null {
+  if (typeof value !== "number" && typeof value !== "string") return null;
+  if (typeof value === "string" && !value.trim()) return null;
+  const price = Number(value);
+  return Number.isFinite(price) ? price : null;
+}
+
 export function PieceReportCard(props: PieceReportCardProps) {
   const { piece, displayMark, locale = "en" } = props;
   const t = pieceListText(locale);
   const details = buildPieceReportDetails(piece, locale);
   const showPrices = props.showPrices !== false;
   const dealerMarkup = piece.dealerMarkup == null ? null : Number(piece.dealerMarkup);
+  const dealerPricing = showPrices && props.showDealerCustomerPricing === true;
+  const customerUnitPrice = dealerPricing ? savedReportAmount(piece.customerPrice) : null;
+  const customerSubtotal = dealerPricing ? savedReportAmount(piece.customerSubtotal) : null;
+  const multipleUnits = piece.qty > 1;
+  const es = locale === "es";
 
   return (
     <article
       className="relative break-inside-avoid-page overflow-hidden rounded-xl border border-slate-200 bg-white [page-break-inside:avoid]"
       data-estimate-piece-card={piece.id}
     >
-      <div className="grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)_220px]">
+      <div className={`grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)_var(--piece-price-width)] ${dealerPricing ? "[--piece-price-width:268px]" : "[--piece-price-width:220px]"}`}>
         <div className="p-3">
           <span
             className="mb-0.5 inline-flex min-w-12 items-center justify-center rounded-md bg-[var(--report-brand-color)] px-3 py-1.5 text-center text-xs font-bold text-[var(--report-brand-contrast)]"
@@ -157,12 +172,12 @@ export function PieceReportCard(props: PieceReportCardProps) {
           </div>
         </div>
 
-        <div className="flex flex-col gap-5 border-t border-slate-200 bg-white px-4 py-4 lg:justify-between lg:gap-0 lg:border-l lg:border-t-0">
+        <div className={`flex flex-col border-t border-slate-200 bg-white px-4 py-4 lg:justify-between lg:border-l lg:border-t-0 ${dealerPricing ? "gap-3" : "gap-5 lg:gap-0"}`}>
           <PriceRow label={t("Qty")} value={piece.qty} />
           {showPrices ? (
             <>
               <PriceRow
-                label={locale === "es" ? t("Unit price") : "Unit Price"}
+                label={dealerPricing ? (es ? "Costo unitario del dealer" : "Dealer unit cost") : (es ? t("Unit price") : "Unit Price")}
                 value={
                   <PromotionPrice
                     locale={locale}
@@ -181,22 +196,40 @@ export function PieceReportCard(props: PieceReportCardProps) {
                   }
                 />
               ) : null}
-              <PriceRow
-                label="Subtotal"
-                value={
-                  <PromotionPrice
-                    locale={locale}
-                    amount={props.subtotal}
-                    originalAmount={
-                      props.originalUnitPrice == null
-                        ? undefined
-                        : props.originalUnitPrice * piece.qty
-                    }
+              {dealerPricing ? (
+                <>
+                  {multipleUnits ? (
+                    <PriceRow
+                      label={es ? "Precio unitario al cliente" : "Customer unit price"}
+                      value={customerUnitPrice === null ? "—" : <PromotionPrice locale={locale} amount={customerUnitPrice} />}
+                    />
+                  ) : null}
+                  <PriceRow
+                    label={es ? "Subtotal al cliente" : "Customer subtotal"}
+                    value={customerSubtotal === null ? "—" : <PromotionPrice locale={locale} amount={customerSubtotal} />}
+                    strong
+                    success
+                    highlight
                   />
-                }
-                strong
-                success
-              />
+                </>
+              ) : (
+                <PriceRow
+                  label="Subtotal"
+                  value={
+                    <PromotionPrice
+                      locale={locale}
+                      amount={props.subtotal}
+                      originalAmount={
+                        props.originalUnitPrice == null
+                          ? undefined
+                          : props.originalUnitPrice * piece.qty
+                      }
+                    />
+                  }
+                  strong
+                  success
+                />
+              )}
             </>
           ) : null}
         </div>

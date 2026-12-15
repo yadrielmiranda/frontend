@@ -18,12 +18,19 @@ export function EstimateViewDealerInternal({
   showYourCost?: boolean;
   locale?: CompanyLocale;
 }) {
+  // Keep the same owner/viewer projection and respect the existing downstream
+  // pricing boundary when a dealer account has changed chains.
+  const showDealerCustomerPricing = !isDealer || !estimate.dealerNetwork ||
+    (estimate.dealerNetwork.canAssist === true &&
+      estimate.materialPricing?.some(column => column.level === "CUSTOMER") === true);
+
   return (
     <>
       <PiecesTable
         locale={locale}
         pieces={estimate.pieces}
         showDealerMarkup
+        showDealerCustomerPricing={showDealerCustomerPricing}
         getUnitPrice={(p: Piece) => Number(p.price) || 0}
         getOriginalUnitPrice={(p: Piece) =>
           p.promotionSnapshot && p.regularPrice != null
