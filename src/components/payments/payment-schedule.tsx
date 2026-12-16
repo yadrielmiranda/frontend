@@ -19,15 +19,21 @@ function rowStatus(row: PaymentScheduleRow, locale: CompanyLocale) {
 
 export function PaymentScheduleView({
   schedule,
+  separateDelivery = false,
   termsOnly = false,
   locale = "en",
 }: {
   schedule: PaymentSchedule | null | undefined;
+  separateDelivery?: boolean;
   termsOnly?: boolean;
   locale?: CompanyLocale;
 }) {
   if (!schedule) return null;
   const spanish = locale === "es";
+  const totalLabel = separateDelivery ? (spanish ? "Total del plan de pagos" : "Payment Plan Total")
+    : (spanish ? "Total del proyecto" : "Project total");
+  const balanceLabel = separateDelivery ? (spanish ? "Saldo pendiente" : "Remaining Balance")
+    : (spanish ? "Saldo" : "Balance");
   return (
     <section className="rounded-xl border border-slate-300 bg-white p-5 shadow-sm print:shadow-none">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -96,7 +102,7 @@ export function PaymentScheduleView({
       </div>
       <div className="mt-4 flex flex-wrap justify-end gap-x-8 gap-y-2 border-t pt-3 text-sm">
         <span>
-          {spanish ? "Total del proyecto" : "Project total"} <strong>{formatMoney(Number(schedule.total))}</strong>
+          {totalLabel} <strong>{formatMoney(Number(schedule.total))}</strong>
         </span>
         {!termsOnly && (
           <>
@@ -104,7 +110,7 @@ export function PaymentScheduleView({
               {spanish ? "Pagado" : "Paid"} <strong>{formatMoney(Number(schedule.paid))}</strong>
             </span>
             <span>
-              {spanish ? "Saldo" : "Balance"} <strong>{formatMoney(Number(schedule.balance))}</strong>
+              {balanceLabel} <strong>{formatMoney(Number(schedule.balance))}</strong>
             </span>
           </>
         )}
@@ -115,8 +121,8 @@ export function PaymentScheduleView({
             ? `El importe pagado refleja los reembolsos confirmados. Se reembolsaron ${formatMoney(Number(schedule.refunded))}, incluidas las comisiones de procesamiento devueltas.`
             : `Paid reflects confirmed refunds. Refunded receipts: ${formatMoney(Number(schedule.refunded))}, including any refunded processing fees.`}
           {Number(schedule.approvedRefundCredit) > 0 && (spanish
-            ? ` El total del proyecto incluye una reducción aprobada de ${formatMoney(Number(schedule.approvedRefundCredit))}.`
-            : ` Project total includes an approved reduction of ${formatMoney(Number(schedule.approvedRefundCredit))}.`)}
+            ? ` El total del ${separateDelivery ? "plan" : "proyecto"} incluye una reducción aprobada de ${formatMoney(Number(schedule.approvedRefundCredit))}.`
+            : ` ${totalLabel} includes an approved reduction of ${formatMoney(Number(schedule.approvedRefundCredit))}.`)}
         </p>
       )}
       <p className="mt-3 text-xs text-muted-foreground">

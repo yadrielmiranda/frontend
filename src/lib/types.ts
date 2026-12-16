@@ -1495,7 +1495,13 @@ export interface SystemWithConfigs extends System {
   sysconfs: SysConf[];
 }
 
+export type EstimateFulfillmentSummary = {
+  choice: import("@/app/api/estimate-fulfillment.api").EstimateFulfillmentChoice;
+  deliveryTotal: string | null;
+};
+
 export type EstimateWithRelations = Estimate & {
+  fulfillmentSummary?: EstimateFulfillmentSummary | null;
   paymentLinkFulfillmentReady?: boolean;
   pieces: PieceWithRelations[];
   user: User;

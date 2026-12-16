@@ -234,6 +234,16 @@ test('authenticated default pays only the next installment even when several row
   f.button('Pay next installment').props.onClick(); await flush();
   assert.deepEqual(f.requests[0][6], [1]); assert.equal(f.requests[0][7], undefined); assert.equal(f.requests[0][8], undefined); f.close();
 });
+test('a locked delivery after a partial payment only changes the schedule labels', () => {
+  const plan = schedule([row(1, 'ORDER', '1000.00', 'DUE', { paid: '100.00', balance: '900.00' })]);
+  const f = fixture('portal', { paymentSchedule: plan, materialPayments: [{ type: 'INSTALLMENT', status: 'PAID' }],
+    cardSurchargeFraction: 0, separateDelivery: true });
+  const view = f.all(f.render(), node => node.type === 'Schedule')[0];
+  assert.equal(view.props.separateDelivery, true);
+  assert.deepEqual(view.props.schedule, plan);
+  assert.match(f.text(f.render()), /Payment today\$900\.00/);
+  f.close();
+});
 test('portal language updates the next payment, keeps checked material terms and sends identical checkout data', async () => {
   const title = 'Place order · 100% material';
   const description = 'Required to place the order with the manufacturer.';

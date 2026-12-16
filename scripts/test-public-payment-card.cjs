@@ -272,6 +272,7 @@ test('new public links require a dealer fulfillment choice while existing links 
 test('public delivery summary uses the supplied saved charge without changing installment balances', () => {
   const f = fixture(); f.context.fulfillment = { choice: 'DELIVERY', deliveryTotal: '100.00', revision: 'delivery-r1' };
   const summary = f.all(f.render(), node => node.type === 'FulfillmentSummary')[0];
+  assert.equal(f.all(f.render(), node => node.type === 'Schedule')[0].props.separateDelivery, true);
   assert.deepEqual(summary.props.selection, f.context.fulfillment);
   assert.match(f.text(f.render()), /Payment today\$98\.26/);
   assert.match(f.text(f.render()), /Project total including delivery\$355\.59/);

@@ -1,5 +1,5 @@
 import type { EstimateFulfillment } from "@/app/api/estimate-fulfillment.api";
-import type { Estimate, EstimatePayment } from "@/lib/types";
+import type { Estimate, EstimateFulfillmentSummary, EstimatePayment, EstimateWithRelations } from "@/lib/types";
 
 export type FulfillmentState = {
   data: EstimateFulfillment | null;
@@ -36,7 +36,19 @@ export function fulfillmentBlocksPayment(state?: FulfillmentState) {
     || state.data?.eligible && !(state.data.locked && !state.data.choice) && (!state.data.choice ||
       state.data.choice !== "INSTALLATION" && !state.data.revision)));
 }
-export function fulfillmentDeliveryTotal(data?: Pick<EstimateFulfillment, "choice" | "pricing"> | null) {
-  const total = data?.choice === "DELIVERY" ? Number(data.pricing?.total ?? 0) : 0;
+export function fulfillmentForSummary(
+  estimate?: Pick<EstimateWithRelations, "order" | "fulfillmentSummary">,
+  live?: EstimateFulfillment | null,
+): EstimateFulfillmentSummary | null {
+  if (estimate?.order) return null;
+  if (live?.choice) return { choice: live.choice, deliveryTotal: live.pricing?.total ?? null };
+  // Clearing an editable selection overrides the estimate loaded before the cancellation.
+  if (live?.eligible) return null;
+  return estimate?.fulfillmentSummary ?? null;
+}
+
+export function fulfillmentDeliveryTotal(data?: EstimateFulfillmentSummary | Pick<EstimateFulfillment, "choice" | "pricing"> | null) {
+  if (data?.choice !== "DELIVERY") return 0;
+  const total = Number("deliveryTotal" in data ? data.deliveryTotal : data.pricing?.total);
   return Number.isFinite(total) && total >= 0 ? total : 0;
 }

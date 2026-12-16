@@ -4,6 +4,8 @@ import { financialChargeDescription, summaryText } from "@/lib/estimate-financia
 import { PaymentScheduleView } from "@/components/payments/payment-schedule";
 import { MaterialPricingTable, materialProjectCostLabel } from "@/components/estimates/material-pricing-table";
 import { ManualDiscountSummary } from "../../manual-discount-summary";
+import { EstimateFulfillmentSummary } from "../../estimate-fulfillment-summary";
+import { fulfillmentDeliveryTotal, fulfillmentForSummary } from "@/lib/estimate-fulfillment-policy";
 import type { ReactNode } from "react";
 import { DealerProfitSummary } from "../../dealer-profit-summary";
 import { DealerEarningsSummaryCard } from "../../dealer-earnings-summary";
@@ -741,22 +743,26 @@ export function ReportFinancialSummary({
   const serviceEarnings = internalDealerServiceEarnings({
     dealerMode: estimate.dealerModeSnapshot, network: estimate.dealerNetwork, summary: estimate.customerChargesSummary,
   });
+  const selection = fulfillmentForSummary(estimate);
+  const hasInstallation = Boolean(installationSummary ||
+    (estimate.installationJob && estimate.installationJob.status !== "CANCELED"));
+  const fulfillment = hasInstallation && selection?.choice !== "INSTALLATION" ? null : selection;
+  const deliveryTotal = fulfillmentDeliveryTotal(fulfillment);
+  // A public total-only link already includes delivery and omits its individual price.
+  const includesDelivery = deliveryTotal > 0 ||
+    (projectTotalOnly && estimate.publicProjectTotal != null && fulfillment?.choice === "DELIVERY");
   const internalProjectTotal = roundMoney(
-    internalMaterial.total + internalCharges,
+    internalMaterial.total + internalCharges + deliveryTotal,
   );
-  const ownerProjectTotal = ownerPricing?.total == null ? null
-    : roundMoney(numberValue(ownerPricing.total) + internalCharges);
+  const ownerProjectTotal = !ownerPricing ? internalProjectTotal : ownerPricing.total == null ? null
+    : roundMoney(numberValue(ownerPricing.total) + internalCharges + deliveryTotal);
   const customerProjectTotal = roundMoney(
-    customerMaterial.total + customerServiceCharges,
-  );
-  const calculatedSelectedProjectTotal = roundMoney(
-    selectedMaterial.total +
-      (customerFacing ? customerServiceCharges : internalCharges),
+    customerMaterial.total + customerServiceCharges + deliveryTotal,
   );
   const selectedProjectTotal =
     projectTotalOnly && estimate.publicProjectTotal != null
       ? numberValue(estimate.publicProjectTotal)
-      : calculatedSelectedProjectTotal;
+      : customerFacing ? customerProjectTotal : internalProjectTotal;
   const cityFeePending = Boolean(
     installationSummary?.permitIncluded && installationSummary.cityFee == null,
   );
@@ -783,8 +789,8 @@ export function ReportFinancialSummary({
       ? estimate.publicProjectTotalIncomplete
       : calculatedIncompleteTotal;
   const projectLabel = incompleteTotal
-    ? t("Current Project Total")
-    : t("Project Total");
+    ? t(includesDelivery ? "Current Project Total Including Delivery" : "Current Project Total")
+    : t(includesDelivery ? "Project Total Including Delivery" : "Project Total");
 
   return (
     <section className="mt-10 space-y-4">
@@ -835,6 +841,7 @@ export function ReportFinancialSummary({
 
       {!projectTotalOnly && !externalDealerCharges && otherServiceDiscount > 0 && <MoneyRow label={t("Additional discount · Installation & services")} value={`−${formatMoney(otherServiceDiscount)}`} />}
       {!projectTotalOnly && <ManualDiscountSummary locale={locale} summary={manualDiscount} />}
+      <EstimateFulfillmentSummary locale={locale} selection={fulfillment} variant={projectTotalOnly ? "total" : "report"} />
       <div
         className={`break-inside-avoid rounded-xl border px-5 py-3 ${
           comparisonView
@@ -845,16 +852,12 @@ export function ReportFinancialSummary({
         {comparisonView ? (
           <>
             <MoneyRow
-              label={t("Customer Project Total")}
+              label={t(includesDelivery ? "Customer Project Total Including Delivery" : "Customer Project Total")}
               value={formatMoney(customerProjectTotal)}
               strong
             />
-            {ownerPricing ? (
-              <MoneyRow label={materialProjectCostLabel(locale, ownerPricing)}
-                value={ownerProjectTotal == null ? t("Pending") : formatMoney(ownerProjectTotal)} strong />
-            ) : (
-              <MoneyRow label={t("Your Project Cost")} value={formatMoney(internalProjectTotal)} strong />
-            )}
+            <MoneyRow label={materialProjectCostLabel(locale, ownerPricing, includesDelivery)}
+              value={ownerProjectTotal == null ? t("Pending") : formatMoney(ownerProjectTotal)} strong />
           </>
         ) : (
           <MoneyRow
@@ -908,9 +911,9 @@ export function ReportFinancialSummary({
         <AdminProfitability locale={locale} estimate={estimate} ownerIsDealer={ownerIsDealer} />
       )}
 
-      {!(customerFacing && estimate.dealerModeSnapshot === "EXTERNAL") && (
+      {!(projectTotalOnly && includesDelivery) && !(customerFacing && estimate.dealerModeSnapshot === "EXTERNAL") && (
         <div className={showPaymentSchedule ? undefined : "hidden print:block"}>
-          <PaymentScheduleView locale={locale} schedule={estimate.paymentSchedule} termsOnly />
+          <PaymentScheduleView locale={locale} schedule={estimate.paymentSchedule} separateDelivery={includesDelivery} termsOnly />
         </div>
       )}
 

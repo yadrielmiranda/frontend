@@ -39,6 +39,7 @@ export function PublicEstimatePaymentCard({ token, context, agreementId }: {
   const fulfillmentBlocked = context.fulfillmentRequired === true && !context.fulfillment;
   const projectAmount = context.schedule?.total ?? (context.payment?.type === "MATERIAL" ? context.payment.baseAmount : null);
   const deliveryAmount = context.fulfillment?.choice === "DELIVERY" ? context.fulfillment.deliveryTotal : null;
+  const scheduleView = <PaymentScheduleView schedule={context.schedule} locale={locale} separateDelivery={deliveryAmount != null} />;
   const fulfillmentNotice = fulfillmentBlocked ? <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm">
     {locale === "es" ? "Contacta a tu distribuidor para confirmar instalación, entrega o recogida en almacén antes de pagar."
       : "Contact your dealer to confirm installation, delivery or warehouse pickup before payment."}
@@ -137,7 +138,7 @@ export function PublicEstimatePaymentCard({ token, context, agreementId }: {
   if (!context.enabled) return null;
   if (!options.length && !custom.available) return (
     <div className="mt-6 space-y-5 print:hidden">
-      <PaymentScheduleView schedule={context.schedule} locale={locale} />
+      {scheduleView}
       {fulfillmentNotice}
       {context.status === "review" ? (
         <p className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
@@ -165,7 +166,7 @@ export function PublicEstimatePaymentCard({ token, context, agreementId }: {
   };
   return (
     <div className="mt-6 space-y-5 print:hidden">
-      <PaymentScheduleView schedule={context.schedule} locale={locale} />
+      {scheduleView}
       {fulfillmentNotice}
       <section className="rounded-xl border border-slate-300 bg-white p-5 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-4">

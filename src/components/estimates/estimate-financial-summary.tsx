@@ -11,6 +11,7 @@ import { OriginalPrice } from "@/components/promotions/promotion-price";
 import type {
   DealerMode,
   EstimateCustomerChargeSummary,
+  EstimateFulfillmentSummary as FulfillmentSelection,
   EstimateRevisionTotals,
   InstallationJob,
   InstallationQuote,
@@ -36,7 +37,6 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { PiecesBreakdownBar } from "./pieces-breakdown-bar";
-import type { EstimateFulfillment } from "@/app/api/estimate-fulfillment.api";
 import { fulfillmentDeliveryTotal } from "@/lib/estimate-fulfillment-policy";
 import { EstimateFulfillmentSummary } from "./estimate-fulfillment-summary";
 
@@ -267,7 +267,7 @@ export function EstimateFinancialSummary({
   materialSummary: EstimateFinancialMaterialSummary;
   installationJob: InstallationJob | null;
   customerChargesSummary: EstimateCustomerChargeSummary | null;
-  fulfillment?: EstimateFulfillment | null;
+  fulfillment?: FulfillmentSelection | null;
 }) {
   const t = summaryText(locale);
   const canShowPersonalProfit = !isDealer || dealerNetwork?.canAssist !== false;
@@ -421,7 +421,9 @@ export function EstimateFinancialSummary({
       : roundMoney(sharedChargesTotal + (isDealerEstimate && customerChargesSummary
           ? numberValue(customerChargesSummary.customerTotal) - numberValue(customerChargesSummary.systemTotal)
           : 0));
-  const deliveryTotal = activeJob ? 0 : fulfillmentDeliveryTotal(fulfillment);
+  const selection = activeJob && fulfillment?.choice !== "INSTALLATION" ? null : fulfillment;
+  const deliveryTotal = fulfillmentDeliveryTotal(selection);
+  const includesDelivery = deliveryTotal > 0;
   const internalProjectTotal = roundMoney(
     (ownerColumn?.total != null ? Number(ownerColumn.total) : internalMaterial.total) + internalServiceTotal + deliveryTotal,
   );
@@ -731,26 +733,24 @@ export function EstimateFinancialSummary({
         </div>
 
         <ManualDiscountSummary locale={locale} summary={manualDiscount} />
-        <EstimateFulfillmentSummary locale={locale} selection={fulfillment?.choice ? {
-          choice: fulfillment.choice, deliveryTotal: fulfillment.pricing?.total ?? null,
-        } : null} />
+        <EstimateFulfillmentSummary locale={locale} selection={selection} variant="report" />
         <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
           {isDealerEstimate ? (
             <>
               <SummaryRow
-                label={t("Customer Project Total")}
+                label={t(includesDelivery ? "Customer Project Total Including Delivery" : "Customer Project Total")}
                 value={pricingPending ? t("Pending") : customerColumn?.total === null ? t("Not recorded") : formatMoney(customerProjectTotal)}
                 strong
               />
               <SummaryRow
-                label={ownerColumn ? materialProjectCostLabel(locale, ownerColumn) : t("Your Project Cost")}
+                label={materialProjectCostLabel(locale, ownerColumn, includesDelivery)}
                 value={pricingPending ? t("Pending") : ownerColumn?.total === null ? t("Not recorded") : formatMoney(internalProjectTotal)}
                 strong
               />
             </>
           ) : (
             <SummaryRow
-              label={t("Project Total")}
+              label={t(includesDelivery ? "Project Total Including Delivery" : "Project Total")}
               value={formatMoney(internalProjectTotal)}
               strong
             />

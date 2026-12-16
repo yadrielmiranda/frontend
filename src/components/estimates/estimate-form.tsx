@@ -55,7 +55,7 @@ import { EstimateFinancialSummary } from "./estimate-financial-summary";
 import { EstimatePaymentCard } from "./estimate-payment-card";
 import { EstimateFulfillmentPanel } from "./estimate-fulfillment-panel";
 import { canManageEstimateFulfillment, useEstimateFulfillment } from "@/lib/estimate-fulfillment";
-import { hasFulfillmentPaymentHistory, isEstimatePaymentLocked } from "@/lib/estimate-fulfillment-policy";
+import { fulfillmentForSummary, hasFulfillmentPaymentHistory, isEstimatePaymentLocked } from "@/lib/estimate-fulfillment-policy";
 import { PiecesDealerTable } from "./pieces-dealer-table";
 import { PiecesClientList } from "./pieces-client-list";
 import { PieceModal } from "./piece-modal";
@@ -286,6 +286,8 @@ export function EstimateForm({
     JSON.stringify([financialInstallation?.id, financialInstallation?.status, financialInstallation?.updatedAt,
       savedEstimate?.status?.name, estimate?.payments?.some(payment => payment.status === "PENDING" && payment.stripeSessionId)]));
   const integratedFulfillment = Boolean(fulfillment.state && fulfillment.state.data?.eligible !== false);
+  const fulfillmentSummary = fulfillmentForSummary(estimate, fulfillment.state?.data);
+  const financialInstallationActive = Boolean(financialInstallation && financialInstallation.status !== "CANCELED");
   const [customerChargesSummary, setCustomerChargesSummary] =
     useState<EstimateCustomerChargeSummary | null>(
       estimate?.customerChargesSummary ?? null,
@@ -1759,7 +1761,7 @@ export function EstimateForm({
                 locale={locale}
                 suggestedAddress={suggestedAddress}
                 disabled={Boolean(estimate.networkPaymentBlocked) || needsRecalculation || watchedPieces.length === 0}
-                installationActive={isInstallationRequestEditing || Boolean(financialInstallation && financialInstallation.status !== "CANCELED")}
+                installationActive={isInstallationRequestEditing || financialInstallationActive}
                 installationDisabled={paymentLocked || Boolean(financialInstallation) || !installationPieces.length || hasStartedInstallationPayment(estimate.payments ?? [])}
                 onInstallation={() => setIsInstallationRequestEditing(true)}
                 onReviewStateChange={setFulfillmentReviewPending}
@@ -1831,7 +1833,7 @@ export function EstimateForm({
           )}
 
         <EstimateFinancialSummary
-          fulfillment={fulfillment.state?.data}
+          fulfillment={fulfillmentSummary}
           locale={locale}
           isAdmin={isAdminRole(role)}
           isDealer={isDealerRole(role)}
@@ -1864,6 +1866,7 @@ export function EstimateForm({
 
         {isEditMode && estimate && currentUserId && (
           <EstimatePaymentCard
+            separateDelivery={fulfillmentSummary?.choice === "DELIVERY" && !financialInstallationActive}
             fulfillmentState={fulfillment.state ? { ...fulfillment.state,
               saving: fulfillment.state.saving || fulfillmentReviewPending || (integratedFulfillment && isInstallationRequestEditing),
             } : undefined}

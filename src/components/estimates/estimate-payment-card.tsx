@@ -222,6 +222,7 @@ function EstimatePaymentCardContent({
   networkPaymentBlocked = false,
   beforePayment,
   onProfileAddressSaved,
+  separateDelivery = false,
   fulfillmentState,
   onFulfillmentRefresh,
   className = "",
@@ -250,6 +251,7 @@ function EstimatePaymentCardContent({
   networkPaymentBlocked?: boolean;
   beforePayment?: () => Promise<boolean>;
   onProfileAddressSaved?: (address: DeliveryProfileAddress) => void;
+  separateDelivery?: boolean;
   fulfillmentState?: FulfillmentState;
   onFulfillmentRefresh?: () => Promise<void>;
   className?: string;
@@ -270,6 +272,7 @@ function EstimatePaymentCardContent({
   const isOwner = currentUserId === estimateOwnerId;
   const fulfillmentBlocked = fulfillmentBlocksPayment(fulfillmentState);
   const fulfillment = fulfillmentState?.data;
+  const scheduleView = <PaymentScheduleView schedule={paymentSchedule} locale={locale} separateDelivery={separateDelivery} />;
   const fulfillmentRevision = fulfillment?.choice === "PICKUP" || fulfillment?.choice === "DELIVERY"
     ? fulfillment.revision ?? undefined : undefined;
   const usesFulfillmentFlow = Boolean(fulfillmentState && (fulfillmentState.loading || fulfillmentState.error ||
@@ -339,7 +342,7 @@ function EstimatePaymentCardContent({
   if (!showPaymentOptions || !action || !Number.isFinite(action.amount) || (!custom.active && action.amount <= 0 && !(action.amount === 0 && (paymentSchedule || allowNoCharge || Number(manualDiscount?.discount ?? installationJob?.manualDiscountSummary?.discount) > 0)))) {
     // Keep the same keyed address panel mounted when an editable draft acquires its first payable item.
     return <div className="space-y-5">
-      <PaymentScheduleView schedule={paymentSchedule} locale={locale} />
+      {scheduleView}
       {deliveryReview && <section className="has-[>div:empty]:hidden print:hidden">{deliveryReview}</section>}
       {showPaymentOptions && !action && installments.canPayFullBalance && paymentSchedule &&
         <FullBalancePrompt locale={locale} schedule={paymentSchedule} onSelect={() => installments.setFullBalance(true)}
@@ -423,7 +426,7 @@ function EstimatePaymentCardContent({
 
   return (
     <div className="space-y-5">
-    <PaymentScheduleView schedule={paymentSchedule} locale={locale} />
+    {scheduleView}
     <section
       id="estimate-payment"
       className={`group/payment scroll-mt-28 print:hidden rounded-xl border border-slate-300 bg-gradient-to-br from-white to-slate-50 p-5 shadow-sm ${className}`}
@@ -448,7 +451,7 @@ function EstimatePaymentCardContent({
 
         <div className="shrink-0 text-left sm:min-w-80 sm:text-right">
           <p className="text-xs font-medium text-slate-500">
-            {fulfillment?.choice && showCardCheckoutAmounts ? (locale === "es" ? "Pago de hoy" : "Payment today")
+            {(fulfillment?.choice || separateDelivery) && showCardCheckoutAmounts ? (locale === "es" ? "Pago de hoy" : "Payment today")
               : t(showCardCheckoutAmounts ? "Payment total" : installments.isFullBalance || custom.active ? "Payment amount" : "Due now")}
           </p>
           <p aria-live="polite" className="text-2xl font-semibold tracking-tight text-slate-950">

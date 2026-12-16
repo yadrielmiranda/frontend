@@ -7,11 +7,11 @@ import type { MaterialPricingColumn } from "@/lib/material-pricing";
 
 const levelLabels = { DEALER: "Dealer", SUBDEALER: "Subdealer", DISTRIBUTOR: "Distributor" } as const;
 
-export function materialProjectCostLabel(locale: CompanyLocale, owner?: MaterialPricingColumn) {
+export function materialProjectCostLabel(locale: CompanyLocale, owner?: MaterialPricingColumn, includesDelivery = false) {
   const t = summaryText(locale);
-  if (!owner || owner.isYourCost) return t("Your Project Cost");
+  if (!owner || owner.isYourCost) return t(includesDelivery ? "Your Project Cost Including Delivery" : "Your Project Cost");
   const level = owner.level === "CUSTOMER" ? t("Customer") : t(levelLabels[owner.level]);
-  return `${t("Project cost")} · ${owner.name || level}`;
+  return `${t(includesDelivery ? "Project Cost Including Delivery" : "Project cost")} · ${owner.name || level}`;
 }
 
 export function MaterialPricingTable({ locale, columns, pending = false, showYourCost = false }: {

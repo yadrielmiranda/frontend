@@ -20,9 +20,6 @@ const baseMocks = {
   '@/lib/estimate-customer-promotions': { customerCanSeePromotions: () => true },
   '@/components/promotions/promotion-price': { OriginalPrice: 'OriginalPrice' },
   '@/components/payments/payment-schedule': { PaymentScheduleView: 'PaymentScheduleView' },
-  '@/components/estimates/material-pricing-table': {
-    MaterialPricingTable: 'MaterialPricingTable', materialProjectCostLabel: () => 'Your Project Cost',
-  },
   './manual-discount-summary': { ManualDiscountSummary: 'ManualDiscountSummary' },
   '../../manual-discount-summary': { ManualDiscountSummary: 'ManualDiscountSummary' },
   './dealer-profit-summary': { DealerProfitSummary: 'DealerProfitSummary' },
@@ -136,6 +133,7 @@ baseMocks['@/lib/dealer-service-earnings'] = load('lib/dealer-service-earnings.t
   './formatters': { roundMoney: rounding },
 });
 baseMocks['@/lib/estimate-financial-language'] = load('lib/estimate-financial-language.ts');
+baseMocks['@/components/estimates/material-pricing-table'] = load('components/estimates/material-pricing-table.tsx');
 baseMocks['@/lib/payment-accounting'] = load('lib/payment-accounting.ts', { './formatters': baseMocks['@/lib/formatters'] });
 baseMocks['@/lib/installation-flow'] = load('lib/installation-flow.ts', {
   './payment-accounting': baseMocks['@/lib/payment-accounting'], './estimate-status': load('lib/estimate-status.ts'),
@@ -143,6 +141,7 @@ baseMocks['@/lib/installation-flow'] = load('lib/installation-flow.ts', {
 baseMocks['@/lib/estimate-fulfillment-policy'] = load('lib/estimate-fulfillment-policy.ts');
 baseMocks['./estimate-fulfillment-copy'] = load('components/estimates/estimate-fulfillment-copy.ts');
 baseMocks['./estimate-fulfillment-summary'] = load('components/estimates/estimate-fulfillment-summary.tsx');
+baseMocks['../../estimate-fulfillment-summary'] = baseMocks['./estimate-fulfillment-summary'];
 const Financial = load('components/estimates/estimate-financial-summary.tsx').EstimateFinancialSummary;
 const Report = load('components/estimates/estimate-details/parts/report-financial-summary.tsx').ReportFinancialSummary;
 const paymentMocks = {
@@ -166,18 +165,72 @@ const test = (name, run) => tests.push({ name, run });
 
 test('standard delivery is a separate charge in project totals without creating dealer profit', () => {
   const props = { ...financialProps, installationJob: null, manualDiscount: null, customerChargesSummary: null,
-    fulfillment: { eligible: true, locked: false, choice: 'DELIVERY', revision: 'delivery-1', destination: null, pricing: { total: '100' } } };
+    fulfillment: { choice: 'DELIVERY', deliveryTotal: '100' } };
   const tree = expand(Financial(props));
   const baseline = expand(Financial({ ...props, fulfillment: null }));
-  assert.match(text(tree), /Standard delivery\s*\$100\.00\s*Delivery will be charged separately later\. It is not included in today's payment\./);
+  assert.match(text(tree), /Standard delivery\s*\$100\.00\s*Delivery will be charged separately when the order is ready for delivery\./);
+  assert.match(text(tree), /Customer Project Total Including Delivery\$1300\.00Your Project Cost Including Delivery\$1100\.00/);
   const totals = value => all(value, node => node.type === 'div' && /^(Customer Project Total|Your Project Cost)/.test(text(node)))
     .map(node => text(node)).filter(value => /^([^$]+)\$[\d.]+$/.test(value));
   const amounts = totals(tree), oldAmounts = totals(baseline);
   assert.equal(amounts.length, 2);
   for (let i = 0; i < amounts.length; i++) assert.equal(Number(amounts[i].split('$')[1]) - Number(oldAmounts[i].split('$')[1]), 100);
-  const pickup = expand(Financial({ ...props, fulfillment: { ...props.fulfillment, choice: 'PICKUP', pricing: null } }));
+  const pickup = expand(Financial({ ...props, fulfillment: { choice: 'PICKUP', deliveryTotal: null } }));
   assert.deepEqual(totals(pickup), oldAmounts);
   assert.match(text(pickup), /Warehouse pickup\s*No delivery charge/);
+});
+
+test('the editor retains accepted delivery after a partial payment but respects cancellation, installation and conversion', () => {
+  const { fulfillmentForSummary } = baseMocks['@/lib/estimate-fulfillment-policy'];
+  const estimate = { fulfillmentSummary: { choice: 'DELIVERY', deliveryTotal: '100.25' } };
+  const props = { ...financialProps, installationJob: null, customerChargesSummary: null };
+  const render = live => text(expand(Financial({ ...props, fulfillment: fulfillmentForSummary(estimate, live) })));
+  for (const live of [undefined, { eligible: false, choice: null }, { eligible: true, choice: 'DELIVERY', pricing: { total: '100.25' } }]) {
+    assert.match(render(live), /Customer Project Total Including Delivery\$1300\.25Your Project Cost Including Delivery\$1100\.25/);
+  }
+  assert.doesNotMatch(render({ eligible: true, choice: null }), /Including Delivery|Standard delivery/);
+  assert.match(render({ eligible: true, choice: 'PICKUP' }), /Warehouse pickup.*Customer Project Total\$1200\.00/);
+  assert.equal(fulfillmentForSummary({ ...estimate, order: { id: 1 } }), null);
+  assert.doesNotMatch(text(expand(Financial({ ...financialProps, fulfillment: estimate.fulfillmentSummary }))), /Standard delivery|Including Delivery/);
+});
+
+test('detail, preview and live public totals include the accepted price once without disclosing costs', () => {
+  const estimate = { ...reportEstimate, installationSummary: null, customerChargesSummary: null,
+    fulfillmentSummary: { choice: 'DELIVERY', deliveryTotal: '100.25' } };
+  const render = (reportKind, override = {}, locale = 'en') => text(expand(Report({
+    estimate: { ...estimate, ...override }, reportKind, locale, isDealer: reportKind === 'dealer' })));
+  const scheduleCount = reportKind => all(expand(Report({ reportKind, estimate: { ...estimate,
+    paymentSchedule: { total: '1200' } } })), node => node.type === 'PaymentScheduleView').length;
+  assert.equal(scheduleCount('dealer-customer'), 1);
+  assert.equal(scheduleCount('dealer-customer-total'), 0);
+  assert.match(render('dealer'), /Customer Project Total Including Delivery\$1300\.25Your Project Cost Including Delivery\$1100\.25/);
+  assert.match(render('dealer', { materialPricing: [{ level: 'DEALER', name: 'Acme', total: '850' }] }),
+    /Project Cost Including Delivery · Acme\$950\.25/);
+  assert.match(render('client', { user: { role: { name: 'client' } } }), /Project Total Including Delivery\$1100\.25/);
+  for (const dealerModeSnapshot of ['INTERNAL', 'EXTERNAL']) {
+    const detailed = render('dealer-customer', { dealerModeSnapshot }, 'es');
+    assert.match(detailed, /Entrega estándar\$100\.25La entrega se cobrará por separado.*Total del proyecto con entrega\$1300\.25/);
+    assert.doesNotMatch(detailed, /\$1100\.25|Tu costo/);
+    for (const total of [render('dealer-customer-total', { dealerModeSnapshot }),
+      render('dealer-customer-total', { dealerModeSnapshot, publicProjectTotal: 1300.25,
+        fulfillmentSummary: { choice: 'DELIVERY', deliveryTotal: null } })]) {
+      assert.match(total, /Delivery will be charged separately.*Project Total Including Delivery\$1300\.25/);
+      assert.doesNotMatch(total, /\$100\.25|\$1100\.25|\$1200\.00|Standard delivery/);
+    }
+  }
+  assert.match(render('dealer-customer', { fulfillmentSummary: { choice: 'PICKUP' } }), /No delivery charge.*Project Total\$1200\.00/);
+  assert.match(render('dealer-customer', { ...reportEstimate, fulfillmentSummary: { choice: 'INSTALLATION' } }),
+    /Delivery included with installation.*Project Total\$2550\.00/);
+  assert.doesNotMatch(render('dealer', { order: { id: 1 } }), /Standard delivery|Including Delivery/);
+});
+
+test('payment status labels separate the plan total, paid amount and remaining balance in both languages', () => {
+  const { PaymentScheduleView } = load('components/payments/payment-schedule.tsx', paymentMocks);
+  const schedule = { total: '1000', paid: '100', balance: '900', rows: [] };
+  const render = locale => text(expand(PaymentScheduleView({ schedule, locale, separateDelivery: true })));
+  assert.match(text(expand(PaymentScheduleView({ schedule }))), /Project total\s*\$1000\.00Paid\s*\$100\.00Balance\s*\$900\.00/);
+  assert.match(render('en'), /Payment Plan Total\s*\$1000\.00Paid\s*\$100\.00Remaining Balance\s*\$900\.00/);
+  assert.match(render('es'), /Total del plan de pagos\s*\$1000\.00Pagado\s*\$100\.00Saldo pendiente\s*\$900\.00/);
 });
 
 test('internal dealer only offers percentage/amount and always includes calculated charges', async () => {
