@@ -300,6 +300,21 @@ async function checkAdminRecalculate() {
 }
 
 async function checkPaymentReview() {
+  const payer = { id: 9, role: { name: 'dealer' }, dealerMode: 'EXTERNAL' };
+  const network = { billingAccountId: payer.id, canAssist: true, canPay: true, payerType: 'ACCOUNT_OWNER' };
+  const child = { ...base, dealerModeSnapshot: 'EXTERNAL', dealerNetwork: network };
+  const payButton = (estimate, actor) => all(renderActions(estimate, actor),
+    node => node.type === 'Button' && text(node) === 'Pay now')[0];
+  navigation.length = 0;
+  await payButton(child, payer).props.onClick();
+  assert.deepEqual(navigation, ['/estimates/17/edit#estimate-payment']);
+  assert.equal(payButton({ ...child, networkPaymentBlocked: true }, payer).props.disabled, true);
+  assert.equal(payButton({ ...child, order: { id: 3 } }, payer), undefined);
+  assert.equal(payButton({ ...child, payments: [{ ...paid, netPaidBaseAmount: '100' }] }, payer), undefined);
+  for (const actor of [owner, admin]) {
+    assert.equal(payButton({ ...child, dealerNetwork: { ...network, canPay: false } }, actor), undefined);
+  }
+  console.log('PASS the billed dealer can open payment from a child estimate without bypassing payment restrictions'); count++;
   for (const actor of [{ id: 7, role: { name: 'dealer' }, dealerMode: 'EXTERNAL' }, { id: 7, role: { name: 'client' } }]) {
     navigation.length = 0; state = [];
     const estimate = { ...base, dealerModeSnapshot: 'EXTERNAL', user: { ...base.user, dealerMode: 'EXTERNAL' } };

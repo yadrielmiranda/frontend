@@ -401,7 +401,6 @@ function EstimateActionsCell({ row, column }: CellContext<EstimateWithRelations,
   const statusLower = statusName.trim().toLowerCase();
 
   const isOwner = currentUser?.id === estimate.idUser;
-  const showOwnerActions = isOwner;
   const canDelete = isOwner || isAdminRole(currentUser?.role?.name);
   const isDealer = currentUser?.role?.name === "dealer";
   const effectiveDealerMode = estimate.dealerModeSnapshot ?? null;
@@ -517,7 +516,7 @@ function EstimateActionsCell({ row, column }: CellContext<EstimateWithRelations,
 
   return (
     <div className="flex items-center justify-end gap-2">
-      {showOwnerActions && canPay && (
+      {canPay && (
         <Button
           type="button"
           size="sm"

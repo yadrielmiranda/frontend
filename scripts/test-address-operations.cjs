@@ -24,6 +24,7 @@ function load(relative, mocks = {}) {
     if (id === '@/lib/estimate-action-language') return load('lib/estimate-action-language.ts');
     if (id === '@/lib/estimate-fulfillment-policy') return load('lib/estimate-fulfillment-policy.ts');
     if (id === '@/lib/order-delivery-language') return load('lib/order-delivery-language.ts');
+    if (id === '@/lib/rbac') return load('lib/rbac.ts');
     if (id === '@/lib/estimate-payment-language') return load('lib/estimate-payment-language.ts');
     if (id === '@/app/api/address-confirmations.api') return { reviewAddress: async (_, address) => ({ status: 'VALIDATED', address }) };
     if (id === 'react/jsx-runtime') return { jsx, jsxs: jsx };
@@ -381,9 +382,9 @@ test('programmatic delivery selections cannot bypass address length limits', asy
 function fulfillmentPanel({ selection, method = 'UNDECIDED', status = 'Preparing for pickup', locale = 'en', deliveries = [], createDelivery }) {
   const calls = [];
   const props = {
-    order: { id: 41, idEst: 19, user: { ...oldAddress, role: { name: 'client' } }, estimate: {}, status: { name: status },
+    order: { id: 41, idEst: 19, user: { ...oldAddress, role: { name: 'client' } }, estimate: { idUser: 7 }, status: { name: status },
       deliveries, fulfillmentMethod: method, estimateFulfillment: selection },
-    isOwner: true, isPrivileged: false, isAdmin: false, installation: null, locale, cardSurchargeFraction: 0,
+    currentUserId: 7, isOwner: true, isPrivileged: false, isAdmin: false, installation: null, locale, cardSurchargeFraction: 0,
   };
   const api = load('app/api/orders.api.ts', { './_base': {} });
   const h = harness('components/orders/order-delivery-panel.tsx', 'OrderDeliveryPanel', props, {
@@ -434,6 +435,36 @@ test('a changed or previously dropped delivery requires accepting the server quo
     assert.equal(h.calls.length, 3);
     assert.equal(h.calls[2].confirmedQuoteKey, 'quote-Unit 8'); assert.equal(h.calls[2].addressLine2, 'Unit 8');
   }
+});
+
+test('only the billing account can cancel a delivery checkout, without gaining pickup permission', async () => {
+  const calls = [];
+  function panel(currentUserId, { customer = false, locale = 'en', active = true } = {}) {
+    const dealerNetwork = { billingAccountId: customer ? 7 : 6, canPay: !customer && currentUserId === 6,
+      payerType: customer ? 'CUSTOMER' : 'ACCOUNT_OWNER', canAssist: true };
+    const charge = { id: 8, sequence: 2, total: '195.00', status: 'PAYMENT_DUE', type: 'STANDARD',
+      payment: { status: active ? 'PENDING' : 'CANCELED', stripeSessionId: active ? 'fixture' : null } };
+    const order = { id: 41, idEst: 19, status: { name: 'Ready to pick up' }, user: { role: { name: 'dealer' } },
+      estimate: { idUser: 7, dealerNetwork }, dealerModeSnapshot: customer ? 'INTERNAL' : 'EXTERNAL',
+      deliveries: [charge], fulfillmentMethod: 'COMPANY_DELIVERY' };
+    return harness('components/orders/order-delivery-panel.tsx', 'OrderDeliveryPanel', {
+      order, locale, currentUserId, isOwner: currentUserId === 7, isPrivileged: currentUserId === 1,
+      isAdmin: currentUserId === 1, canRecordManualPayment: customer || currentUserId === 1, cardSurchargeFraction: 0,
+    }, { '@/app/api/payments.api': { cancelCheckoutSession: async (...args) => { calls.push(args); return { status: 'canceled' }; } } });
+  }
+  const payer = panel(6);
+  assert.match(text(payer.render()), /Resume delivery payment/);
+  for (const viewer of [7, 1]) {
+    assert.doesNotMatch(text(panel(viewer).render()), /Cancel payment attempt|Change to free pickup/);
+  }
+  assert.match(text(panel(7, { locale: 'es' }).render()), /El responsable del pago/);
+  payer.click('Cancel payment attempt'); await flush();
+  assert.deepEqual(calls, [[19, 'DELIVERY', 2]]);
+  assert.deepEqual(payer.errors, []);
+  assert.doesNotMatch(text(payer.render()), /Cancel payment attempt|Change to free pickup/);
+  assert.ok(panel(7, { active: false }).button('Change to free pickup'));
+  assert.ok(panel(7, { customer: true, locale: 'es' }).button('Cancelar intento de pago'));
+  assert.doesNotMatch(text(panel(6, { customer: true }).render()), /Cancel payment attempt/);
 });
 
 test('existing orders keep their fulfillment actions and new paid or scheduled deliveries require team review', () => {

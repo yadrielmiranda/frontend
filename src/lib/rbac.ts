@@ -1,3 +1,5 @@
+import type { EstimateDealerNetwork } from "./types";
+
 export type RoleName = "admin" | "operator" | "dealer" | "client" | "technician";
 
 export const canAccessSettings = (role?: RoleName | string | null) =>
@@ -17,6 +19,13 @@ export const canSetCustomerOnEstimate = (role?: RoleName | string | null) =>
 
 export const canCreateEstimate = (role?: RoleName | string | null) =>
   role === "client" || role === "dealer";
+
+// The billing account also manages checkout attempts when the customer pays by link.
+export const isEstimateBillingAccount = (
+  currentUserId: number,
+  estimateOwnerId: number,
+  dealerNetwork?: Pick<EstimateDealerNetwork, "billingAccountId"> | null,
+) => Number.isInteger(currentUserId) && currentUserId === (dealerNetwork ? dealerNetwork.billingAccountId : estimateOwnerId);
 
 export const canViewDealerEstimateProfit = (
   role?: RoleName | string | null,

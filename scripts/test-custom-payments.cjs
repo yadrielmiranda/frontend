@@ -119,22 +119,46 @@ function fixture(kind, overrides = {}, firstCheckoutError) {
   const button = label => { const found = all(render(), node => node.type === 'Button').find(node => text(node) === label); assert.ok(found, label); return found; };
   const input = (name, value) => { const found = all(render(), node => node.type === 'Input' && (node.props.id === name || node.props['aria-label'] === name))[0]; assert.ok(found, name); found.props.onChange({ target: { value } }); };
   return { render, all, text, button, input, requests, notices, routes, props,
+    history() { return all(module.EstimatePaymentCard(props), node => node.type === 'History')[0]; },
     setLanguage(locale) { portalLocale = locale; },
     update(next) { props = { ...props, ...next }; },
     verified() { input('manual-reference', 'test-check'); const box = all(render(), node => node.type === 'Checkbox').at(-1); box.props.onCheckedChange(true); },
     close() { effects.forEach(effect => effect.cleanup?.()); } };
 }
 
+test('history follows the billing account and authorized recorders on estimates and orders', () => {
+  const network = { billingAccountId: 7, payerType: 'ACCOUNT_OWNER', canAssist: true, canPay: false };
+  for (const order of [null, { id: 19 }]) {
+    const f = fixture('portal', { order, currentUserId: 7, dealerNetwork: { ...network, canPay: true }, canRecordManualPayment: false });
+    assert.equal(f.history().props.estimateId, 17);
+    f.update({ currentUserId: 2, dealerNetwork: network });
+    assert.equal(f.history(), undefined, 'creator without billing access');
+    f.update({ currentUserId: 9, canRecordManualPayment: true });
+    assert.ok(f.history(), 'authorized recorder');
+    f.update({ canRecordManualPayment: false, dealerNetwork: null });
+    assert.equal(f.history(), undefined);
+    f.update({ currentUserId: 2 });
+    assert.ok(f.history(), 'owner outside a network');
+    f.close();
+  }
+});
+
 test('a parent can check out the due installment on a child order while a customer-paying dealer can share it', async () => {
   const plan = schedule([row(2, 'RELEASE', '75.00', 'DUE'), row(3, 'INSTALL', '120.00')]);
   const props = { order: { id: 19 }, estimateStatus: 'Ordered', paymentSchedule: plan, canRecordManualPayment: false };
-  const parent = fixture('portal', { ...props, currentUserId: 7, dealerNetwork: { payerType: 'ACCOUNT_OWNER', canPay: true } });
+  const parent = fixture('portal', { ...props, currentUserId: 7, dealerNetwork: { billingAccountId: 7, payerType: 'ACCOUNT_OWNER', canPay: true } });
   const button = parent.button('Pay next installment');
   assert.equal(button.props.disabled, false);
   assert.equal(parent.all(parent.render(), node => node.props?.id === 'estimate-payment').length, 1);
   button.props.onClick(); await flush();
   assert.deepEqual(parent.requests, [[17, 'INSTALLMENT', undefined, undefined, undefined, undefined, [2], undefined, undefined]]);
   parent.close();
+
+  const full = fixture('portal', { ...props, currentUserId: 7, dealerNetwork: { billingAccountId: 7, payerType: 'ACCOUNT_OWNER', canPay: true } });
+  full.button('Pay full balance').props.onClick();
+  full.button('Continue to payment').props.onClick(); await flush();
+  assert.deepEqual(full.requests[0][7], { payFullBalance: true, expectedBalance: 195 });
+  full.close();
 
   const owner = fixture('portal', { ...props, paymentSchedule: null, dealerNetwork: { payerType: 'ACCOUNT_OWNER', canPay: false } });
   assert.equal(owner.all(owner.render(), node => node.type === 'Button' || node.type === 'PaymentLink').length, 0);

@@ -54,6 +54,7 @@ import { EstimatePaymentLinkActions } from "@/components/estimates/estimate-paym
 import { CardFeeBreakdown } from "@/components/payments/card-fee-breakdown";
 import { getCardPaymentBreakdown } from "@/lib/card-payment";
 import { paidPrincipal } from "@/lib/payment-accounting";
+import { isEstimateBillingAccount } from "@/lib/rbac";
 import { OrderPaymentSection } from "./order-payment-section";
 import { WarehousePickupAddress } from "./warehouse-pickup-address";
 
@@ -75,6 +76,7 @@ export function OrderDeliveryPanel({
   paymentTarget,
   order,
   installation,
+  currentUserId,
   isOwner,
   isPrivileged,
   isAdmin,
@@ -85,6 +87,7 @@ export function OrderDeliveryPanel({
   paymentTarget: HTMLDivElement | null;
   order: OrderWithRelations;
   installation: InstallationJob | null;
+  currentUserId: number;
   isOwner: boolean;
   isPrivileged: boolean;
   isAdmin: boolean;
@@ -94,6 +97,7 @@ export function OrderDeliveryPanel({
   const t = deliveryText.bind(null, locale);
   const network = order.estimate.dealerNetwork;
   const canPay = network ? network.canPay : isOwner;
+  const canCancelPaymentAttempt = isEstimateBillingAccount(currentUserId, order.estimate.idUser, network);
   const canSharePaymentLink = order.dealerModeSnapshot === "INTERNAL" &&
     (canPay || (isOwner && network?.payerType === "CUSTOMER"));
   const router = useRouter();
@@ -341,9 +345,7 @@ export function OrderDeliveryPanel({
           },
         });
       }
-      toast.success(
-        t("Payment attempt canceled. You can now change this order to pickup."),
-      );
+      toast.success(t("Payment attempt canceled."));
       router.refresh();
     } catch (error) {
       toast.error(deliveryError(locale, error));
@@ -777,7 +779,7 @@ export function OrderDeliveryPanel({
             delivery.paidAt || delivery.scheduledFor || delivery.payment?.status === "PAID" || delivery.payment?.status === "REFUNDED" ||
             (delivery.payment && paidPrincipal(delivery.payment) > 0) || ["READY_TO_SCHEDULE", "SCHEDULED", "COMPLETED"].includes(delivery.status)
           ));
-          const canReplaceWithPickup =
+          const pickupAllowed =
             canChoose &&
             !requiresTeamReview &&
             !installationActive &&
@@ -785,8 +787,7 @@ export function OrderDeliveryPanel({
             delivery.status === "PAYMENT_DUE" &&
             !delivery.paidAt &&
             delivery.payment?.status !== "PAID" &&
-            delivery.payment?.status !== "REFUNDED" &&
-            !activeCheckout;
+            delivery.payment?.status !== "REFUNDED";
           const cardBreakdown = getCardPaymentBreakdown({
             baseAmount: Number(delivery.total),
             surchargeFraction: cardSurchargeFraction,
@@ -960,9 +961,10 @@ export function OrderDeliveryPanel({
                 <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
                   <strong className="block">{t("Payment checkout is active")}</strong>
                   <p className="mt-1">
-                    {t("Cancel this payment attempt before changing the order to free pickup. Returning to this page alone does not cancel Stripe checkout.")}
+                    {pickupAllowed && t("The billing account must cancel this payment attempt before switching to free pickup.")}{" "}
+                    {t("Returning to this page does not cancel Stripe checkout.")}
                   </p>
-                  {isOwner && (
+                  {canCancelPaymentAttempt && (
                     <Button
                       type="button"
                       variant="destructive"
@@ -977,7 +979,7 @@ export function OrderDeliveryPanel({
                 </div>
               )}
 
-              {canReplaceWithPickup && (
+              {pickupAllowed && !activeCheckout && (
                 <div className="mt-3 flex justify-end">
                   <Button
                     type="button"

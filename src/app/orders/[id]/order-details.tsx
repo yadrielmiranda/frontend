@@ -173,6 +173,7 @@ export function OrderDetails({
         paymentTarget={paymentTarget}
         order={order}
         installation={installation}
+        currentUserId={currentUserId}
         isOwner={isOwner}
         isPrivileged={isPrivileged}
         isAdmin={isAdmin}

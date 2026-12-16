@@ -1,6 +1,7 @@
 "use client";
 
 import { hasRefundHistory, refundedBalance } from "@/lib/payment-accounting";
+import { isEstimateBillingAccount } from "@/lib/rbac";
 import { PaymentHistory } from "@/components/payments/payment-history";
 import { FullBalancePrompt, FullBalanceReview, FullBalanceToggle, selectedInstallmentCheckout, useInstallmentSelection } from "@/components/payments/installment-selection";
 import { PaymentScheduleView } from "@/components/payments/payment-schedule";
@@ -683,8 +684,14 @@ function EstimatePaymentCardContent({
 
 export function EstimatePaymentCard(props: Omit<Parameters<typeof EstimatePaymentCardContent>[0], "locale">) {
   const { locale } = usePortalLanguage();
+  const canViewHistory = props.canRecordManualPayment ||
+    isEstimateBillingAccount(props.currentUserId, props.estimateOwnerId, props.dealerNetwork);
   return <div lang={locale} className="space-y-5"><EstimatePaymentCardContent key={props.estimateId} {...props} locale={locale} />
-    {(props.currentUserId === props.estimateOwnerId || props.canRecordManualPayment) &&
-      <PaymentHistory locale={locale} estimateId={props.estimateId} reviewPending={[...props.materialPayments, ...(props.installationJob?.payments ?? [])].some(p => p.refundReviewPending)} />}
+    {canViewHistory && <PaymentHistory
+      key={`${props.estimateId}-${props.currentUserId}`}
+      locale={locale}
+      estimateId={props.estimateId}
+      reviewPending={[...props.materialPayments, ...(props.installationJob?.payments ?? [])].some(p => p.refundReviewPending)}
+    />}
   </div>;
 }
