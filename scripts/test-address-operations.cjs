@@ -488,6 +488,22 @@ test('existing orders keep their fulfillment actions and new paid or scheduled d
   assert.ok(fulfillmentPanel({ method: 'COMPANY_DELIVERY', deliveries: [partial] }).labels().includes('Change to free pickup'));
 });
 
+test('a legacy order refresh replaces pickup instructions with its live delivery and back', () => {
+  const h = fulfillmentPanel({ method: 'CUSTOMER_PICKUP', status: 'Ready to pick up' });
+  assert.match(text(h.render()), /This order is ready for pickup/);
+  const order = { id: 41, idEst: 19, status: { name: 'Ready to pick up' }, user: { role: { name: 'client' } },
+    estimate: { idUser: 7 }, fulfillmentMethod: 'COMPANY_DELIVERY' };
+  const delivery = { id: 81, sequence: 1, type: 'STANDARD', total: '190.00', status: 'SCHEDULED',
+    scheduledFor: '2026-12-18T15:00:00Z', payment: { status: 'PAID' } };
+  h.update({ order: { ...order, deliveries: [delivery] } });
+  assert.match(text(h.render()), /Scheduled for/);
+  assert.doesNotMatch(text(h.render()), /This order is ready for pickup|Pickup is free/);
+  h.update({ order: { ...order, fulfillmentMethod: 'CUSTOMER_PICKUP', deliveries: [{ ...delivery, status: 'CANCELED' }] } });
+  assert.match(text(h.render()), /This order is ready for pickup/);
+  assert.doesNotMatch(text(h.render()), /Scheduled for/);
+  assert.deepEqual(h.calls, []);
+});
+
 test('pickup and installation remain choices on the estimate until the order becomes eligible', () => {
   const selection = { choice: 'PICKUP', revision: 'fixture-revision', acceptedAt: '2026-09-01T00:00:00Z' };
   const early = fulfillmentPanel({ selection, status: 'In production' });

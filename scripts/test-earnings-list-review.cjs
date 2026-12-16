@@ -10,6 +10,7 @@ const childrenOnly = ({ children }) => React.createElement(React.Fragment, null,
 const stub = new Proxy({}, { get: () => () => null });
 const ui = new Proxy({}, { get: () => childrenOnly });
 const actual = new Set([
+  'components/orders/order-fulfillment-status.tsx',
   'lib/rbac.ts', 'lib/formatters.ts', 'lib/estimate-status.ts', 'lib/order-po.ts', 'lib/estimate-action-language.ts',
   'components/estimates/estimate-cost-columns.tsx', 'lib/estimate-fulfillment-policy.ts',
 ]);

@@ -137,10 +137,8 @@ export function OrderDeliveryPanel({
   const [busy, setBusy] = useState(false);
   const selection = order.estimateFulfillment;
   useEffect(() => {
-    if (order.estimateFulfillment) {
-      setFulfillmentMethod(order.fulfillmentMethod);
-      setDeliveries(order.deliveries ?? []);
-    }
+    setFulfillmentMethod(order.fulfillmentMethod);
+    setDeliveries(order.deliveries ?? []);
   }, [order.estimateFulfillment, order.fulfillmentMethod, order.deliveries]);
   const acceptedQuote = selection?.choice === "DELIVERY" && fulfillmentMethod === "UNDECIDED"
     ? selection.deliveryQuote : null;
@@ -427,9 +425,11 @@ export function OrderDeliveryPanel({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold">{t("Pickup & Delivery")}</h2>
-          <p className="text-sm text-muted-foreground">
-            {t("Pickup is free. A valid delivery address, including the correct ZIP code, is required for delivery.")}
-          </p>
+          {fulfillmentStage && !installationActive && !activePrimaryDelivery && (
+            <p className="text-sm text-muted-foreground">
+              {t("Pickup is free. A valid delivery address, including the correct ZIP code, is required for delivery.")}
+            </p>
+          )}
         </div>
       </div>
 
@@ -479,11 +479,13 @@ export function OrderDeliveryPanel({
                   <strong className="flex items-center gap-2">
                     <Store className="h-4 w-4" /> {t("Pickup selected")}
                   </strong>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    {ready
-                      ? t("This order is ready for pickup.")
-                      : t("An administrator will mark the order Ready to pick up when the materials are available.")}
-                  </p>
+                  {!releaseBlocked && (
+                    <p className="mt-1 text-sm text-muted-foreground">
+                      {ready
+                        ? t("This order is ready for pickup.")
+                        : t("An administrator will mark the order Ready to pick up when the materials are available.")}
+                    </p>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {canCreateStandard && (
@@ -521,11 +523,13 @@ export function OrderDeliveryPanel({
                 <strong className="flex items-center gap-2">
                   <Factory className="h-4 w-4" /> {t("Factory pickup selected")}
                 </strong>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {ready
-                    ? t("Pickup is authorized. Follow the pickup instructions provided by the company.")
-                    : t("Pickup instructions will be provided when the order is ready.")}
-                </p>
+                {!releaseBlocked && (
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {ready
+                      ? t("Pickup is authorized. Follow the pickup instructions provided by the company.")
+                      : t("Pickup instructions will be provided when the order is ready.")}
+                  </p>
+                )}
               </div>
               <div className="flex flex-wrap gap-2">
                 {isPrivileged && preparing && (
@@ -874,10 +878,10 @@ export function OrderDeliveryPanel({
                 </p>
               )}
 
-              {delivery.scheduledFor && (
+              {delivery.status !== "CANCELED" && delivery.scheduledFor && Number.isFinite(Date.parse(delivery.scheduledFor)) && (
                 <p className="mt-3 text-sm">
                   <CalendarDays className="mr-1 inline h-4 w-4" /> {t("Scheduled for")}{" "}
-                  <strong>{displayDateTime(delivery.scheduledFor, locale)}</strong>
+                  <strong><time dateTime={delivery.scheduledFor} suppressHydrationWarning>{displayDateTime(delivery.scheduledFor, locale)}</time></strong>
                 </p>
               )}
 
@@ -1047,7 +1051,10 @@ export function OrderDeliveryPanel({
         })}
       </div>
 
-      {!fulfillmentStage && deliveries.length === 0 && !installationActive && (
+      {order.status.name === "Picked up" && (
+        <p className="mt-4 text-sm font-medium text-emerald-800">{t("Pickup completed.")}</p>
+      )}
+      {["Pending", "In production", "Awaiting release"].includes(order.status.name) && deliveries.length === 0 && !installationActive && (
         <p className="mt-4 text-sm text-muted-foreground">
           {t("Pickup or delivery becomes available after the material release stage.")}
         </p>

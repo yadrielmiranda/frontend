@@ -5,6 +5,7 @@ const path = require('node:path');
 const ts = require('typescript');
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
+const { createTable, getCoreRowModel, getFilteredRowModel } = require('@tanstack/react-table');
 const sourceRoot = path.resolve(__dirname, '../src');
 let currentUser = null;
 let financialReads = 0;
@@ -66,7 +67,63 @@ function load(relative) {
   }, exported);
   return exported;
 }
+function checkOrderStatuses() {
+  const { OrdersClient } = load('app/orders/orders-client.tsx');
+  const appointment = '2026-12-18T15:00:00.000Z';
+  const delivery = { type: 'STANDARD', status: 'SCHEDULED', scheduledFor: appointment };
+  const ready = { ...orderList[0], estimate: { number: 'EST-1', name: 'Test' },
+    status: { name: 'Ready to pick up' }, fulfillmentMethod: 'COMPANY_DELIVERY' };
+  const canceled = { ...delivery, status: 'CANCELED' };
+  const data = [
+    { ...ready, deliveries: [canceled, delivery] },
+    { ...ready, fulfillmentMethod: 'CUSTOMER_PICKUP', deliveries: [canceled] },
+    { ...ready, deliveries: [{ ...delivery, status: 'PAYMENT_DUE' }] },
+    { ...ready, deliveries: [{ ...delivery, type: 'PRE_DELIVERY', status: 'READY_TO_SCHEDULE' }] },
+    { ...ready, fulfillmentMethod: 'FACTORY_PICKUP' },
+    { ...ready, fulfillmentMethod: 'INSTALLATION_DELIVERY', deliveries: [{ type: 'INSTALLATION_OVERRIDE', status: 'READY_TO_SCHEDULE' }] },
+    { ...ready, status: { name: 'Delivered' }, deliveries: [{ ...delivery, status: 'COMPLETED' }, { ...delivery, type: 'REDELIVERY' }] },
+    { ...ready, fulfillmentMethod: 'UNDECIDED', estimateFulfillment: { choice: 'DELIVERY' } },
+    { ...ready, status: { name: 'Awaiting release' }, paymentAnchor: 'estimate-payment' },
+    { ...ready, status: { name: 'In production' } },
+  ];
+  const original = JSON.stringify(data);
+  for (const role of ['admin', 'operator', 'dealer', 'client']) {
+    const staff = role === 'admin' || role === 'operator';
+    for (const language of ['en', 'es']) {
+      locale = language;
+      renderToStaticMarkup(React.createElement(OrdersClient, {
+        initialOrders: data, currentUserRole: role, currentUserId: 1, canEdit: staff, canViewFinancials: staff,
+      }));
+      const { columns, filters } = renderedTable;
+      const option = (id, value) => filters.find(f => f.columnId === id).options.find(o => o.value === value)?.label;
+      const status = staff ? 'Ready to pick up' : 'Materials ready';
+      const badge = locale === 'en' ? status : staff ? 'Lista para recoger' : 'Materiales listos';
+      const scheduled = locale === 'en' ? 'Delivery scheduled' : 'Entrega programada';
+      assert.equal(option('status_name', status), badge);
+      assert.equal(option('pickupDelivery', 'Delivery scheduled'), scheduled);
+      const filtered = columnFilters => createTable({
+        columns, data, state: { columnFilters }, getCoreRowModel: getCoreRowModel(), getFilteredRowModel: getFilteredRowModel(),
+      }).getFilteredRowModel().rows.map(r => r.original);
+      assert.deepEqual(filtered([{ id: 'status_name', value: status }, { id: 'pickupDelivery', value: 'Delivery scheduled' }]), [data[0]]);
+      assert.equal(filtered([{ id: 'status_name', value: 'Ready to pick up' }]).includes(data[0]), staff);
+      const fulfillment = columns.find(c => c.id === 'pickupDelivery');
+      const cell = (column, original) => renderToStaticMarkup(React.createElement(column.cell, { row: { original } }));
+      assert.ok(cell(columns.find(c => c.accessorKey === 'status.name'), data[0]).includes(badge));
+      assert.ok(cell(fulfillment, data[0]).includes(scheduled));
+      assert.ok(cell(fulfillment, data[0]).includes(appointment));
+      for (const row of data.slice(1)) assert.doesNotMatch(cell(fulfillment, row), /<time/);
+      assert.deepEqual(data.map(fulfillment.accessorFn), [
+        'Delivery scheduled', 'Customer pickup', 'Delivery payment pending', 'Delivery awaiting scheduling', 'Factory pickup',
+        'Delivery with installation', 'Delivery completed', 'Delivery selected on estimate', 'Payment pending', '—',
+      ]);
+    }
+  }
+  assert.equal(JSON.stringify(data), original);
+  locale = 'en';
+  console.log('PASS: independent order and delivery columns and filters across four roles and both languages.');
+}
 async function main() {
+  checkOrderStatuses();
   const page = load('app/orders/factory-payments/page.tsx').default;
   const ordersPage = load('app/orders/page.tsx').default;
   for (const role of [null, 'client', 'dealer', 'operator', 'technician']) {

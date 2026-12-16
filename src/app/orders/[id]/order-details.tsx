@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import type { InstallationJob, OrderWithRelations } from "@/lib/types";
 import { formatDateEn, formatDateEs, formatMoney } from "@/lib/formatters";
 import { OrderStatusBadge } from "@/components/orders/order-status-badge";
+import { OrderFulfillmentStatus, visibleOrderStatus } from "@/components/orders/order-fulfillment-status";
 import { OrderInstallationPanel } from "@/components/orders/order-installation-panel";
 import { OrderExtraChargesPanel } from "@/components/orders/order-extra-charges-panel";
 import { OrderMaterialPanel } from "@/components/orders/order-material-panel";
@@ -125,17 +126,21 @@ export function OrderDetails({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 content-start gap-4">
+          <div className="grid grid-cols-[auto_1fr] content-start gap-x-6 gap-y-3">
             <div>
               <div className="text-muted-foreground">{es ? "Unidades" : "Units"}</div>
               <div className="font-medium">{order.units}</div>
             </div>
             <div>
-              <div className="text-muted-foreground">{es ? "Estado" : "Status"}</div>
+              <div className="text-muted-foreground">{es ? "Estado de la orden" : "Order status"}</div>
               <div className="font-medium">
-                <OrderStatusBadge locale={locale} name={order.status?.name} />
+                <OrderStatusBadge locale={locale} name={visibleOrderStatus(order, isPrivileged)} />
                 {order.status?.name === "Installed" && Number(order.paymentSchedule?.balance) > 0 && <span className="ml-2 text-amber-700">{es ? "Saldo pendiente" : "Balance due"}</span>}
               </div>
+            </div>
+            <div className="col-span-2 border-t pt-3">
+              <div className="text-muted-foreground">{es ? "Recogida y entrega" : "Pickup & Delivery"}</div>
+              <OrderFulfillmentStatus order={order} locale={locale} />
             </div>
           </div>
         </div>

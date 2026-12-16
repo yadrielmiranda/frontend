@@ -22,6 +22,8 @@ import type {
 import { formatMoney } from "@/lib/formatters";
 import { updateOrder } from "@/app/api/orders.api";
 import { ConfirmActionDialog } from "@/components/confirm-action-dialog";
+import { OrderFulfillmentStatus } from "@/components/orders/order-fulfillment-status";
+import { usePortalLanguage } from "@/contexts/PortalLanguageContext";
 
 export function OrderForm({
   order,
@@ -33,6 +35,7 @@ export function OrderForm({
   isAdmin: boolean;
 }) {
   const router = useRouter();
+  const { locale } = usePortalLanguage();
   const [pending, setPending] = useState<UpdateOrderData | null>(null);
   const selectableStatuses = useMemo(() => {
     const releaseCovered = order.paymentSchedule?.canRelease ?? true;
@@ -129,6 +132,10 @@ export function OrderForm({
               {errors.statusId.message}
             </p>
           )}
+        </div>
+        <div className="space-y-1 text-sm">
+          <div className="text-muted-foreground">{locale === "es" ? "Recogida y entrega" : "Pickup & Delivery"}</div>
+          <OrderFulfillmentStatus order={order} locale={locale} />
         </div>
         <div className="space-y-3 rounded-lg border bg-slate-50 p-4 text-sm">
           <div className="flex justify-between gap-4">

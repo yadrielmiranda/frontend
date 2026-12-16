@@ -7,6 +7,7 @@ import { getOrders } from "@/app/api/orders.api";
 import { DataTable, type DataTableFilter } from "@/components/data-table";
 import { Button } from "@/components/ui/button";
 import { orderStatusLabel } from "@/components/orders/order-status-badge";
+import { fulfillmentLabel, fulfillmentStatus, visibleOrderStatus } from "@/components/orders/order-fulfillment-status";
 import { usePortalLanguage } from "@/contexts/PortalLanguageContext";
 import type { ColumnFiltersState } from "@tanstack/react-table";
 import type { OrderWithRelations } from "@/lib/types";
@@ -79,7 +80,7 @@ export function OrdersClient({
   );
 
   const filters = useMemo<DataTableFilter[]>(() => {
-    const options = (values: string[], labelFor: (value: string) => string = value => value) => [...new Set(values)]
+    const options = <T extends string,>(values: T[], labelFor: (value: T) => string = value => value) => [...new Set(values)]
       .map((value) => ({ label: labelFor(value), value }))
       .sort((a, b) => a.label.localeCompare(b.label, locale));
     const result: DataTableFilter[] = [
@@ -89,7 +90,13 @@ export function OrdersClient({
       { columnId: "date", type: "date-range", placeholder: spanish ? "Fecha de la orden" : "Order date" },
       {
         columnId: "status_name", type: "select", allLabel: spanish ? "Todos los estados" : "All statuses",
-        options: options(orders.map((order) => order.status.name), value => orderStatusLabel(value, locale)),
+        options: options(orders.map((order) => visibleOrderStatus(order, canEdit)), value => orderStatusLabel(value, locale)),
+      },
+      {
+        columnId: "pickupDelivery", type: "select", allLabel: spanish ? "Todas las opciones" : "All options",
+        placeholder: spanish ? "Filtrar recogida y entrega" : "Filter pickup and delivery",
+        options: options(orders.map((order) => fulfillmentStatus(order).label), value =>
+          value === "—" ? (spanish ? "Sin información" : "No information") : fulfillmentLabel(value, locale)),
       },
     ];
     if (canViewFinancials) {
@@ -109,7 +116,7 @@ export function OrdersClient({
       });
     }
     return result;
-  }, [orders, canViewFinancials, currentUserRole, locale, spanish]);
+  }, [orders, canEdit, canViewFinancials, currentUserRole, locale, spanish]);
 
   const syncPoFilter = (next: ColumnFiltersState) => {
     // El enlace mantiene la selección visible y deja de aplicarla al limpiar filtros.

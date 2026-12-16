@@ -23,6 +23,7 @@ import type { OrderWithRelations } from "@/lib/types";
 import type { CompanyLocale } from "@/components/company/company-content";
 import { formatDateEn, formatDateEs, formatMoney } from "@/lib/formatters";
 import { OrderStatusBadge } from "@/components/orders/order-status-badge";
+import { fulfillmentStatus, OrderFulfillmentStatus, visibleOrderStatus } from "@/components/orders/order-fulfillment-status";
 import { getEstimateCostColumns } from "@/components/estimates/estimate-cost-columns";
 import type { DataTableDateRangeValue, DataTableTextSearch } from "@/components/data-table";
 import { hasFactoryPo, isPendingPoOrder } from "@/lib/order-po";
@@ -70,6 +71,29 @@ export function getOrderColumns({
         </Tooltip>
       ),
     },
+    {
+      accessorKey: "status.name",
+      filterFn: (row, _columnId, filter) => visibleOrderStatus(row.original, canEdit) === filter,
+      header: () => <div className="text-center">{spanish ? "Estado de la orden" : "Order Status"}</div>,
+      cell: ({ row }) => (
+        <div className="text-center">
+          <OrderStatusBadge name={visibleOrderStatus(row.original, canEdit)} locale={locale} />
+          {currentUserRole === "admin" && row.original.earningsReview && (
+            <p className="mx-auto mt-1 max-w-44 whitespace-normal text-xs font-medium text-amber-700" title={spanish && row.original.earningsReview.code === "INVALID_SAVED_EARNINGS_PLAN"
+              ? "Falta el plan de ganancias guardado o el plan no es válido." : row.original.earningsReview.message}>
+              {spanish ? "Ganancias pendientes de revisión" : "Earnings pending review"}
+            </p>
+          )}
+        </div>
+      ),
+    },
+    {
+      id: "pickupDelivery",
+      accessorFn: order => fulfillmentStatus(order).label,
+      filterFn: "equalsString",
+      header: () => <div className="text-center">{spanish ? "Recogida y entrega" : "Pickup & Delivery"}</div>,
+      cell: ({ row }) => <OrderFulfillmentStatus order={row.original} locale={locale} compact />,
+    },
     { accessorKey: "estimate.number", header: spanish ? "N.º de cotización" : "Estimate #", filterFn: "includesString" },
     {
       accessorKey: "date",
@@ -99,26 +123,10 @@ export function getOrderColumns({
       cell: ({ row }) => <div className="text-center tabular-nums">{row.original.units}</div>,
     },
     ...getEstimateCostColumns<OrderWithRelations>((order) => order.estimate, locale),
-    {
-      accessorKey: "status.name",
-      filterFn: "equalsString",
-      header: () => <div className="text-center">{spanish ? "Estado" : "Status"}</div>,
-      cell: ({ row }) => (
-        <div className="text-center">
-          <OrderStatusBadge name={row.original.status?.name} locale={locale} />
-          {currentUserRole === "admin" && row.original.earningsReview && (
-            <p className="mt-1 text-xs font-medium text-amber-700" title={spanish && row.original.earningsReview.code === "INVALID_SAVED_EARNINGS_PLAN"
-              ? "Falta el plan de ganancias guardado o el plan no es válido." : row.original.earningsReview.message}>
-              {spanish ? "Ganancias pendientes de revisión" : "Earnings pending review"}
-            </p>
-          )}
-        </div>
-      ),
-    },
   ];
 
   if (canViewFinancials) {
-    columns.splice(2, 0, {
+    columns.splice(4, 0, {
       accessorKey: "poNumber",
       header: spanish ? "PO de fábrica" : "Factory PO",
       cell: ({ row }) => row.original.poNumber?.trim() || "—",
@@ -129,7 +137,7 @@ export function getOrderColumns({
         return typeof filter === "object" && filterFns.includesString(row, columnId, filter.text, addMeta);
       },
     });
-    columns.splice(-1, 0, {
+    columns.push({
       id: "netProfitReal",
       header: () => <div className="text-center">{spanish ? "Ganancia real de materiales" : "Real Material Profit"}</div>,
       cell: ({ row }) => (
