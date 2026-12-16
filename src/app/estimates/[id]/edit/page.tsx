@@ -20,7 +20,7 @@ import { EstimateForm } from "@/components/estimates/estimate-form";
 import { isApiError } from "@/app/api/_base";
 import { getCurrentUser } from "@/lib/session";
 import { getEstimateInstallation } from "@/app/api/installations.api";
-import { isAdminRole, isOperatorRole } from "@/lib/rbac";
+import { canAccessInstallationDetails, isAdminRole, isOperatorRole } from "@/lib/rbac";
 import { canEditInstallationBeforePayment } from "@/lib/installation-flow";
 import { isEstimatePaymentLocked } from "@/lib/estimate-fulfillment-policy";
 
@@ -50,8 +50,6 @@ export default async function EditEstimatePage({
 
   if (!estimate) notFound();
 
-  const installation = await getEstimateInstallation(estimateId);
-
   const isOwner = user.id === estimate.idUser;
   const isPrivileged =
     isAdminRole(user.role.name) || isOperatorRole(user.role.name);
@@ -62,8 +60,11 @@ export default async function EditEstimatePage({
 
   if (!canAccess) notFound();
 
+  const canViewInstallation = canAccessInstallationDetails(user.role.name, user.id, estimate.idUser);
+  const installation = canViewInstallation ? await getEstimateInstallation(estimateId) : null;
   const baseReadOnly = pendingOrderReview || isEstimatePaymentLocked(estimate) || Boolean(estimate.promotionLockedAt) ||
-    Boolean(estimate.manualDiscount?.lockedAt);
+    Boolean(estimate.manualDiscount?.lockedAt) ||
+    (!canViewInstallation && estimate.installationAllowsMaterialEdit !== true);
   const canEdit = !baseReadOnly && canEditInstallationBeforePayment(installation, estimate.payments);
 
   const [
@@ -106,6 +107,7 @@ export default async function EditEstimatePage({
       <EstimateForm
         estimate={estimate}
         initialInstallation={installation}
+        canViewInstallation={canViewInstallation}
         currentUserId={user.id}
         isPrivileged={isPrivileged}
         readOnly={baseReadOnly}

@@ -39,5 +39,14 @@ export const isAdminRole = (role?: RoleName | string | null) => role === "admin"
 export const isOperatorRole = (role?: RoleName | string | null) => role === "operator";
 export const isDealerRole = (role?: RoleName | string | null) => role === "dealer";
 export const isClientRole = (role?: RoleName | string | null) => role === "client";
+
+// Only for an estimate or order already authorized by the server, including its dealer hierarchy.
+export const canAccessInstallationDetails = (
+  role: RoleName | string | null | undefined,
+  currentUserId: number,
+  estimateOwnerId: number,
+) => isAdminRole(role) || isDealerRole(role) ||
+  (Number.isInteger(currentUserId) && currentUserId === estimateOwnerId);
+
 export const canAccessWarehouse = (role?: RoleName | string | null) =>
   role === "admin" || role === "operator";

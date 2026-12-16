@@ -425,7 +425,7 @@ export function deleteEstimateCustomerCharge(
 }
 
 export function getEstimateDiscount(id: number) {
-  return apiFetch<{
+  return apiFetch<Pick<EstimateWithRelations, "installationJob" | "installationSummary" | "installationAllowsMaterialEdit"> & {
     materialPricing?: import('@/lib/material-pricing').MaterialPricingColumn[];
     networkProfitBreakdown?: import('@/lib/network-profit-breakdown').NetworkProfitBreakdown | null;
     dealerCompanyMaterialProfit?: import('@/lib/network-profit-breakdown').DealerCompanyMaterialProfit;

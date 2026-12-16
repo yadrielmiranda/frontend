@@ -1501,6 +1501,7 @@ export type EstimateFulfillmentSummary = {
 };
 
 export type EstimateWithRelations = Estimate & {
+  installationAllowsMaterialEdit?: boolean;
   fulfillmentSummary?: EstimateFulfillmentSummary | null;
   paymentLinkFulfillmentReady?: boolean;
   pieces: PieceWithRelations[];

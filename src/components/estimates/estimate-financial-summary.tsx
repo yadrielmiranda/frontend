@@ -10,10 +10,13 @@ import { OriginalPrice } from "@/components/promotions/promotion-price";
 
 import type {
   DealerMode,
+  Estimate,
   EstimateCustomerChargeSummary,
   EstimateFulfillmentSummary as FulfillmentSelection,
+  EstimateInstallationReportSummary,
   EstimateRevisionTotals,
   InstallationJob,
+  InstallationJobStatus,
   InstallationQuote,
 } from "@/lib/types";
 import { formatMoney, roundMoney } from "@/lib/formatters";
@@ -240,6 +243,7 @@ export function EstimateFinancialSummary({
   customerTaxRatePercent,
   materialSummary,
   installationJob,
+  restrictedInstallation,
   customerChargesSummary: savedCustomerChargesSummary,
   manualDiscount: savedManualDiscount,
   discountEditor,
@@ -266,6 +270,11 @@ export function EstimateFinancialSummary({
   customerTaxRatePercent: number;
   materialSummary: EstimateFinancialMaterialSummary;
   installationJob: InstallationJob | null;
+  restrictedInstallation?: {
+    status: InstallationJobStatus;
+    summary: EstimateInstallationReportSummary | null;
+    estimate: Estimate;
+  } | null;
   customerChargesSummary: EstimateCustomerChargeSummary | null;
   fulfillment?: FulfillmentSelection | null;
 }) {
@@ -276,17 +285,19 @@ export function EstimateFinancialSummary({
   const showNetworkProfit = (isAdmin && Boolean(networkProfitBreakdown)) || (participantProfits?.length ?? 0) > 1;
   const isDealerEstimate = canSetCustomerOnEstimate(ownerRole);
   const isExternalDealer = isDealerEstimate && dealerMode === "EXTERNAL";
-  const activeJob =
-    installationJob && installationJob.status !== "CANCELED"
-      ? installationJob
-      : null;
+  // El resumen comercial permite mostrar importes sin acceso al expediente de instalación.
+  const installationStatus = installationJob?.status ?? restrictedInstallation?.status;
+  const hasInstallation = installationStatus != null && installationStatus !== "CANCELED";
+  const activeJob = hasInstallation ? installationJob : null;
+  const restrictedActive = hasInstallation && !installationJob;
+  const restrictedSummary = restrictedActive ? restrictedInstallation?.summary : null;
   // Al remover la instalación, ignora los importes anteriores mientras se refrescan.
   const manualDiscount =
-    !activeJob && savedManualDiscount?.scope === "INSTALLATION"
+    !hasInstallation && savedManualDiscount?.scope === "INSTALLATION"
       ? null
       : savedManualDiscount;
   let customerChargesSummary = savedCustomerChargesSummary;
-  if (!activeJob && savedCustomerChargesSummary) {
+  if (!hasInstallation && savedCustomerChargesSummary) {
     const lines = savedCustomerChargesSummary.lines.filter(
       (line) => line.origin === "DEALER",
     );
@@ -320,47 +331,36 @@ export function EstimateFinancialSummary({
     pending: serviceEarningsPending || Boolean(revisionTotals),
   });
 
-  const internalMaterial: MaterialTotals = revisionTotals
+  // Keep the saved material prices and taxes when only the commercial summary is available.
+  const savedMaterials = installationJob?.estimate ?? restrictedInstallation?.estimate;
+  const materialTotals = revisionTotals ?? savedMaterials;
+  const internalMaterial: MaterialTotals = materialTotals
     ? {
-        subtotal: numberValue(revisionTotals.priceT),
-        taxRate: numberValue(revisionTotals.taxRate),
-        taxAmount: numberValue(revisionTotals.taxAmount),
-        total: numberValue(revisionTotals.totalPayable),
+        subtotal: numberValue(materialTotals.priceT),
+        taxRate: numberValue(materialTotals.taxRate),
+        taxAmount: numberValue(materialTotals.taxAmount),
+        total: numberValue(materialTotals.totalPayable),
       }
-    : installationJob
-      ? {
-          subtotal: numberValue(installationJob.estimate.priceT),
-          taxRate: numberValue(installationJob.estimate.taxRate),
-          taxAmount: numberValue(installationJob.estimate.taxAmount),
-          total: numberValue(installationJob.estimate.totalPayable),
-        }
-      : {
-          subtotal: materialSummary.subtotal,
-          taxRate: ownerIsTaxExempt ? 0 : numberValue(taxRate),
-          taxAmount: materialSummary.taxAmount,
-          total: materialSummary.totalPayable,
-        };
+    : {
+        subtotal: materialSummary.subtotal,
+        taxRate: ownerIsTaxExempt ? 0 : numberValue(taxRate),
+        taxAmount: materialSummary.taxAmount,
+        total: materialSummary.totalPayable,
+      };
 
-  const customerMaterial: MaterialTotals = revisionTotals
+  const customerMaterial: MaterialTotals = materialTotals
     ? {
-        subtotal: numberValue(revisionTotals.customerPriceT),
-        taxRate: numberValue(revisionTotals.customerTaxRate),
-        taxAmount: numberValue(revisionTotals.customerTaxAmount),
-        total: numberValue(revisionTotals.customerTotalPayable),
+        subtotal: numberValue(materialTotals.customerPriceT),
+        taxRate: numberValue(materialTotals.customerTaxRate),
+        taxAmount: numberValue(materialTotals.customerTaxAmount),
+        total: numberValue(materialTotals.customerTotalPayable),
       }
-    : installationJob
-      ? {
-          subtotal: numberValue(installationJob.estimate.customerPriceT),
-          taxRate: numberValue(installationJob.estimate.customerTaxRate),
-          taxAmount: numberValue(installationJob.estimate.customerTaxAmount),
-          total: numberValue(installationJob.estimate.customerTotalPayable),
-        }
-      : {
-          subtotal: materialSummary.dealerTotal,
-          taxRate: numberValue(customerTaxRatePercent) / 100,
-          taxAmount: materialSummary.dealerTaxAmount,
-          total: materialSummary.dealerGrandTotal,
-        };
+    : {
+        subtotal: materialSummary.dealerTotal,
+        taxRate: numberValue(customerTaxRatePercent) / 100,
+        taxAmount: materialSummary.dealerTaxAmount,
+        total: materialSummary.dealerGrandTotal,
+      };
 
   const manualMaterial = manualDiscount?.payer === 'CUSTOMER' ? customerMaterial : internalMaterial;
   if (manualDiscount) {
@@ -369,37 +369,49 @@ export function EstimateFinancialSummary({
   }
   const materialDiscount = numberValue(
     revisionTotals?.discountAmount ??
-      installationJob?.estimate.discountAmount ??
+      savedMaterials?.discountAmount ??
       materialSummary.discountAmount,
   );
   const customerMaterialDiscount = numberValue(
     revisionTotals?.customerDiscountAmount ??
-      installationJob?.estimate.customerDiscountAmount ??
+      savedMaterials?.customerDiscountAmount ??
       materialSummary.customerDiscountAmount,
   );
 
-  const extras = additionalServiceTotals(quote);
+  const extras = restrictedSummary?.additionalServices.map(service => ({
+    ...service, amount: numberValue(service.amount),
+  })) ?? additionalServiceTotals(quote);
   const additionalServicesTotal = roundMoney(
     extras.reduce((total, service) => total + service.amount, 0),
   );
-  const quoteTotal = activeJob
-    ? numberValue(manualDiscount?.installation.total ?? quote?.total)
+  const quotedAmount = quote?.total ?? restrictedSummary?.installationTotal;
+  const installationPending = restrictedActive && quotedAmount == null;
+  const showDealerServices = isDealerEstimate && (restrictedActive
+    ? Boolean(customerChargesSummary?.lines.length)
+    : isExternalDealer || Boolean(customerChargesSummary));
+  const installationSurcharge = numberValue(quote?.installationSurcharge ?? restrictedSummary?.installationSurcharge);
+  const quoteTotal = hasInstallation
+    ? numberValue(manualDiscount?.installation.total ?? quotedAmount)
     : 0;
   // The residual is the single Installation amount: every automatic line plus
   // service/profile minimum adjustments that must remain internal.
   const baseInstallationTotal = roundMoney(
-    numberValue(quote?.total) - additionalServicesTotal - numberValue(quote?.installationSurcharge),
+    (restrictedSummary?.installationAmount == null
+      ? numberValue(quotedAmount) - additionalServicesTotal
+      : numberValue(restrictedSummary.installationAmount)) - installationSurcharge,
   );
-  const permitFee = activeJob
-    ? numberValue(manualDiscount?.permit.total ?? activeJob.permit?.permitFeeSnapshot)
+  const permitIncluded = Boolean(activeJob?.permit || restrictedSummary?.permitIncluded);
+  const permitFee = activeJob || permitIncluded
+    ? numberValue(manualDiscount?.permit.total ?? activeJob?.permit?.permitFeeSnapshot ?? restrictedSummary?.permitFee)
     : 0;
+  const quotedCityFee = permitIncluded ? activeJob?.permit?.cityFee ?? restrictedSummary?.cityFee : null;
   const cityFee =
-    activeJob?.permit?.cityFee == null
+    quotedCityFee == null
       ? null
-      : numberValue(manualDiscount?.city.total ?? activeJob.permit.cityFee);
+      : numberValue(manualDiscount?.city.total ?? quotedCityFee);
   const retainedDeposit =
-    installationJob?.status === "CANCELED"
-      ? netInstallationDeposit(installationJob)
+    installationStatus === "CANCELED"
+      ? netInstallationDeposit(installationJob ?? { payments: savedMaterials?.payments ?? [] })
       : 0;
   const depositPaid = activeJob
     ? paidBaseFor(activeJob, "INSTALLATION_DEPOSIT")
@@ -408,7 +420,7 @@ export function EstimateFinancialSummary({
   const installationBalance = activeJob
     ? roundMoney(Math.max(0, quoteTotal + internalAdditions.installation + internalAdditions.custom - paidInstallationCredit(activeJob)))
     : 0;
-  const serviceDiscount = activeJob
+  const serviceDiscount = hasInstallation
     ? numberValue(manualDiscount?.installation.discount) +
       numberValue(manualDiscount?.permit.discount) +
       numberValue(manualDiscount?.city.discount)
@@ -421,7 +433,7 @@ export function EstimateFinancialSummary({
       : roundMoney(sharedChargesTotal + (isDealerEstimate && customerChargesSummary
           ? numberValue(customerChargesSummary.customerTotal) - numberValue(customerChargesSummary.systemTotal)
           : 0));
-  const selection = activeJob && fulfillment?.choice !== "INSTALLATION" ? null : fulfillment;
+  const selection = hasInstallation && fulfillment?.choice !== "INSTALLATION" ? null : fulfillment;
   const deliveryTotal = fulfillmentDeliveryTotal(selection);
   const includesDelivery = deliveryTotal > 0;
   const internalProjectTotal = roundMoney(
@@ -437,10 +449,10 @@ export function EstimateFinancialSummary({
   const dealerServiceProfit = roundMoney(
     customerChargesTotal - internalServiceTotal,
   );
-  const cityFeePending = Boolean(activeJob?.permit && cityFee == null);
+  const cityFeePending = permitIncluded && cityFee == null;
   const proposedRevision = Boolean(revisionTotals);
-  const awaitingDeposit = activeJob?.status === "DEPOSIT_PAYMENT_PENDING";
-  const projected = Boolean(activeJob && quote?.status !== "APPROVED");
+  const awaitingDeposit = installationStatus === "DEPOSIT_PAYMENT_PENDING";
+  const projected = hasInstallation && (quote?.status ?? restrictedSummary?.quoteStatus) !== "APPROVED";
   const paymentMessage = !activeJob
     ? null
     : activeJob.status === "PERMIT_PAYMENT_PENDING"
@@ -647,7 +659,7 @@ export function EstimateFinancialSummary({
             </div>
           )}
 
-          {isDealerEstimate && (isExternalDealer || customerChargesSummary) ? (
+          {showDealerServices ? (
             <div>
               <DealerServiceSummary
                 locale={locale}
@@ -656,7 +668,7 @@ export function EstimateFinancialSummary({
                 customerDiscount={manualDiscount?.payer === "CUSTOMER" ? serviceDiscount : 0}
                 installationDiscount={manualDiscount?.payer === "ACCOUNT_OWNER" ? numberValue(manualDiscount.installation.discount) : 0}
               />
-              {numberValue(quote?.installationSurcharge) > 0 && <p className="mt-2 text-sm text-muted-foreground">{t("Your Installation cost includes an installation surcharge of")} {formatMoney(numberValue(quote?.installationSurcharge))}.</p>}
+              {installationSurcharge > 0 && <p className="mt-2 text-sm text-muted-foreground">{t("Your Installation cost includes an installation surcharge of")} {formatMoney(installationSurcharge)}.</p>}
             </div>
           ) : (
             <div className="rounded-lg border px-4 py-3">
@@ -666,17 +678,16 @@ export function EstimateFinancialSummary({
 
               <SummaryRow label={t("Installation")}>
                 <span className="flex flex-wrap items-center justify-end gap-2">
-                  {activeJob && quote ? (
+                  {quotedAmount != null ? (
                     numberValue(manualDiscount?.installation.discount) > 0
                       ? <OriginalPrice amount={baseInstallationTotal} label={t("Before discount")} />
                       : formatMoney(baseInstallationTotal)
-                  ) : null}
-                  {activeJob && !quote ? t("Pending") : !activeJob ? t("Not included") : null}
+                  ) : hasInstallation ? t("Pending") : t("Not included")}
                 </span>
               </SummaryRow>
 
-              {numberValue(quote?.installationSurcharge) > 0 && <SummaryRow label={t("Installation surcharge")} value={formatMoney(numberValue(quote?.installationSurcharge))} />}
-              {activeJob && (
+              {installationSurcharge > 0 && <SummaryRow label={t("Installation surcharge")} value={formatMoney(installationSurcharge)} />}
+              {(activeJob || (restrictedSummary && (!installationPending || permitIncluded))) && (
                 <>
                   {extras.length > 0 ? (
                     <div className="mt-1 border-t pt-1">
@@ -704,7 +715,7 @@ export function EstimateFinancialSummary({
                     <SummaryRow label={t("Additional discount · Installation")} value={`−${formatMoney(numberValue(manualDiscount?.installation.discount))}`} />
                     <SummaryRow label={t("Installation total")} value={formatMoney(quoteTotal)} strong />
                   </>}
-                  {activeJob.permit ? (
+                  {permitIncluded ? (
                     <div className="mt-1 border-t pt-1">
                       <p className="py-1.5 text-sm font-semibold">
                         {t("Permit management")}
@@ -739,19 +750,19 @@ export function EstimateFinancialSummary({
             <>
               <SummaryRow
                 label={t(includesDelivery ? "Customer Project Total Including Delivery" : "Customer Project Total")}
-                value={pricingPending ? t("Pending") : customerColumn?.total === null ? t("Not recorded") : formatMoney(customerProjectTotal)}
+                value={pricingPending || installationPending ? t("Pending") : customerColumn?.total === null ? t("Not recorded") : formatMoney(customerProjectTotal)}
                 strong
               />
               <SummaryRow
                 label={materialProjectCostLabel(locale, ownerColumn, includesDelivery)}
-                value={pricingPending ? t("Pending") : ownerColumn?.total === null ? t("Not recorded") : formatMoney(internalProjectTotal)}
+                value={pricingPending || installationPending ? t("Pending") : ownerColumn?.total === null ? t("Not recorded") : formatMoney(internalProjectTotal)}
                 strong
               />
             </>
           ) : (
             <SummaryRow
               label={t(includesDelivery ? "Project Total Including Delivery" : "Project Total")}
-              value={formatMoney(internalProjectTotal)}
+              value={installationPending ? t("Pending") : formatMoney(internalProjectTotal)}
               strong
             />
           )}

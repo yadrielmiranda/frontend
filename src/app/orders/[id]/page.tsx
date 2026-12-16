@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { getOrder } from "@/app/api/orders.api";
 import { isApiError } from "@/app/api/_base";
 import { getCurrentUser } from "@/lib/session";
-import { canEditOrders, canViewOrderFinancials, isAdminRole, isDealerRole } from "@/lib/rbac";
+import { canAccessInstallationDetails, canEditOrders, canViewOrderFinancials, isAdminRole, isDealerRole } from "@/lib/rbac";
 import { OrderDetails } from "./order-details";
 import { getEstimateInstallation } from "@/app/api/installations.api";
 import { getGlobalParameters } from "@/app/api/global-parameters.api";
@@ -36,8 +36,9 @@ export default async function OrderDetailsPage({
   }
 
   if (!order) notFound();
+  const canViewInstallation = canAccessInstallationDetails(role, user.id, order.estimate.idUser);
   const [installation, parameters] = await Promise.all([
-    getEstimateInstallation(order.idEst),
+    canViewInstallation ? getEstimateInstallation(order.idEst) : null,
     getGlobalParameters(),
   ]);
   const cardSurchargeFraction = Number(
@@ -50,6 +51,7 @@ export default async function OrderDetailsPage({
       <OrderDetails
         order={order}
         installation={installation}
+        installationDetailsRestricted={!canViewInstallation}
         currentUserId={user.id}
         isOwner={user.id === order.userId}
         isPrivileged={canEdit}

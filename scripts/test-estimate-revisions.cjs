@@ -75,15 +75,13 @@ test('pending review combines payment, revision and administrator approval in on
   assert.equal(f.button('Approve order').props.disabled, false);
   assert.equal(all(f.render(), node => node.props?.['aria-label'] === 'Order review').length, 1);
 });
-test('estimate page mounts the unified panel only once and keeps paid fields read-only', async () => {
-  let status = 'Pending order review';
-  let paymentState = { payments: [] };
+function estimateEditorPage(user, getEstimate, getEstimateInstallation) {
   const empty = async () => [];
   const api = {
-    '@/lib/session': { getCurrentUser: async () => ({ id: 1, role: { name: 'admin' } }) },
-    '@/lib/rbac': { isAdminRole: role => role === 'admin', isOperatorRole: role => role === 'operator' },
-    '@/app/api/estimates.api': { getEstimate: async () => ({ id: 215, number: '191124', idUser: 2, status: { name: status }, ...paymentState, order: null }) },
-    '@/app/api/installations.api': { getEstimateInstallation: async () => null },
+    '@/lib/session': { getCurrentUser: async () => user },
+    '@/app/api/_base': { isApiError: error => Boolean(error.status) },
+    '@/app/api/estimates.api': { getEstimate },
+    '@/app/api/installations.api': { getEstimateInstallation },
     '@/app/api/products.api': { getProductsWithBrands: empty }, '@/app/api/systems.api': { getSystemsWithConfigs: empty },
     '@/app/api/tints.api': { getTints: empty }, '@/app/api/coatings.api': { getCoatings: empty }, '@/app/api/privacies.api': { getPrivacies: empty },
     '@/app/api/fcolors.api': { getFColors: empty, getGlobalFrameColors: empty }, '@/app/api/crystals.api': { getCrystals: empty },
@@ -91,7 +89,14 @@ test('estimate page mounts the unified panel only once and keeps paid fields rea
     '@/app/api/muntin-types.api': { getMuntinTypes: empty },
     'next/navigation': { notFound() { throw new Error('Not found'); } },
   };
-  const Page = load('app/estimates/[id]/edit/page.tsx', api).default;
+  return load('app/estimates/[id]/edit/page.tsx', api).default;
+}
+test('estimate page mounts the unified panel only once and keeps paid fields read-only', async () => {
+  let status = 'Pending order review';
+  let paymentState = { payments: [] };
+  const Page = estimateEditorPage({ id: 1, role: { name: 'admin' } },
+    async () => ({ id: 215, number: '191124', idUser: 2, status: { name: status }, ...paymentState, order: null }),
+    async () => null);
   const pending = await Page({ params: Promise.resolve({ id: '215' }) });
   assert.equal(all(pending, node => node.type === 'OrderReviewPanel').length, 1);
   assert.equal(all(pending, node => node.type === 'MaterialRevisionAccess').length, 0);
@@ -114,6 +119,88 @@ test('estimate page mounts the unified panel only once and keeps paid fields rea
     assert.equal(result.props.mode, locked ? 'locked' : 'edit');
     assert.equal(all(result, node => node.type === 'EstimateForm')[0].props.readOnly, locked);
     assert.equal(all(result, node => node.type === 'MaterialRevisionAccess').length, 1);
+  }
+});
+test('operator opens the estimate without fetching another owner’s installation, even after a refresh', async () => {
+  const user = { id: 1, role: { name: 'operator' } };
+  const policy = load('lib/estimate-fulfillment-policy.ts');
+  for (const [status, allowed, extra, mode] of [
+    [null, true, {}, 'edit'],
+    ['CANCELED', true, {}, 'edit'],
+    ['DEPOSIT_PAYMENT_PENDING', true, {}, 'edit'],
+    ['MATERIAL_PAYMENT_PENDING', true, {}, 'edit'],
+    ['MATERIAL_PAYMENT_PENDING', false, {}, 'locked'],
+    ['DEPOSIT_PAYMENT_PENDING', false, {}, 'locked'],
+    ['SCHEDULED', undefined, {}, 'locked'],
+    ['CANCELED', true, { materialPaymentLocked: true }, 'locked'],
+    ['CANCELED', true, { status: { name: 'Pending order review' } }, 'review'],
+  ]) {
+    const active = status && status !== 'CANCELED';
+    const estimate = { id: 215, number: '191124', name: 'Example', idUser: 2, user: { id: 2 }, pieces: [], payments: [],
+      status: { name: 'Active' }, installationAllowsMaterialEdit: allowed,
+      installationJob: status ? { id: 30, status } : null,
+      installationSummary: active ? { status, installationTotal: '425.00' } : null,
+      paymentSchedule: { rows: [] }, ...extra };
+    const Page = estimateEditorPage(user, async () => estimate, async () => assert.fail('private job requested'));
+    const shell = await Page({ params: Promise.resolve({ id: '215' }) });
+    assert.equal(shell.props.mode, mode);
+    const props = all(shell, n => n.type === 'EstimateForm')[0].props;
+    assert.equal(props.canViewInstallation, false);
+    assert.equal(props.initialInstallation, null);
+    const h = harness('components/estimates/estimate-form.tsx', 'EstimateForm', props, {
+      '@/contexts/AuthContext': { useAuth: () => ({ user }) },
+      '@/contexts/PortalLanguageContext': { usePortalLanguage: () => ({ locale: 'es' }) },
+      '@/components/promotions/promotion-banner': { usePromotionExpired: () => false },
+      '@/lib/estimate-editor-language': {},
+      '@/lib/estimate-fulfillment': { ...policy, useEstimateFulfillment: id => {
+        assert.equal(id, null); return { state: null };
+      } },
+      '@/app/api/estimates.api': { getEstimateDiscount: async () => ({ ...estimate,
+        installationSummary: active ? { status, installationTotal: '545.00' } : null }) },
+      'react-hook-form': {
+        useForm: ({ defaultValues }) => ({ formState: { errors: {} }, register: () => ({}),
+          control: defaultValues, getValues: key => key ? defaultValues[key] : defaultValues }),
+        useWatch: ({ control, name }) => Array.isArray(name) ? name.map(key => control[key]) : control[name],
+        useFieldArray: () => ({ fields: [] }),
+      },
+    });
+    for (const amount of ['425.00', '545.00']) {
+      const tree = h.render();
+      const nodes = type => all(tree, n => n.type === type);
+      assert.equal(nodes('InstallationEstimatePanel').length + nodes('EstimateFulfillmentPanel').length +
+        nodes('EstimatePaymentCard').length, 0);
+      assert.equal(nodes('PaymentScheduleView')[0].props.schedule, estimate.paymentSchedule);
+      assert.equal(nodes('InstallationSummaryPanel').length, status ? 1 : 0);
+      assert.equal(nodes('DuplicateEstimateButton')[0].props.estimate.installationJob, estimate.installationJob);
+      const summary = nodes('EstimateFinancialSummary')[0].props.restrictedInstallation;
+      assert.equal(summary?.status ?? null, status);
+      assert.equal(summary?.summary?.installationTotal, active ? amount : undefined);
+      for (const fieldset of nodes('fieldset')) assert.equal(fieldset.props.disabled, mode !== 'edit');
+      await flush();
+    }
+    h.unmount();
+  }
+});
+test('installation requests are limited to authorized estimates and real API errors still propagate', async () => {
+  const request = { params: Promise.resolve({ id: '215' }) };
+  const estimate = { id: 215, idUser: 2, status: { name: 'Active' } };
+  for (const [name, id] of [['admin', 1], ['operator', 2], ['dealer', 1], ['client', 2]]) {
+    const user = { id, role: { name } };
+    const get = async () => ({ ...estimate, dealerNetwork: { canAssist: name === 'dealer' } });
+    const job = { id: 30, status: 'CANCELED' };
+    const page = await estimateEditorPage(user, get, async () => job)(request);
+    const form = all(page, n => n.type === 'EstimateForm')[0].props;
+    assert.equal(form.canViewInstallation, true);
+    assert.equal(form.initialInstallation, job);
+    await assert.rejects(estimateEditorPage(user, get, async () => { throw new Error('installation unavailable'); })(request),
+      /installation unavailable/);
+  }
+  const denied = async () => assert.fail('installation requested for denied estimate');
+  await assert.rejects(estimateEditorPage({ id: 1, role: { name: 'client' } }, async () => estimate, denied)(request), /Not found/);
+  for (const status of [403, 404, 500]) {
+    const get = async () => { throw Object.assign(new Error('estimate unavailable'), { status }); };
+    await assert.rejects(estimateEditorPage({ id: 1, role: { name: 'operator' } }, get, denied)(request),
+      status === 500 ? /estimate unavailable/ : /Not found/);
   }
 });
 test('approval remains unavailable during a revision, loading, or failed capability lookup', async () => {

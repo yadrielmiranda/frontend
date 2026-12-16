@@ -13,6 +13,7 @@ import { formatDateEn, formatDateEs, formatMoney } from "@/lib/formatters";
 import { OrderStatusBadge } from "@/components/orders/order-status-badge";
 import { OrderFulfillmentStatus, visibleOrderStatus } from "@/components/orders/order-fulfillment-status";
 import { OrderInstallationPanel } from "@/components/orders/order-installation-panel";
+import { InstallationSummaryPanel } from "@/components/orders/installation-summary-panel";
 import { OrderExtraChargesPanel } from "@/components/orders/order-extra-charges-panel";
 import { OrderMaterialPanel } from "@/components/orders/order-material-panel";
 import { OrderDeliveryPanel } from "@/components/orders/order-delivery-panel";
@@ -24,6 +25,7 @@ import { internalDealerServiceEarnings } from "@/lib/dealer-service-earnings";
 export function OrderDetails({
   order,
   installation,
+  installationDetailsRestricted,
   isOwner,
   currentUserId,
   isPrivileged,
@@ -36,6 +38,7 @@ export function OrderDetails({
 }: {
   order: OrderWithRelations;
   installation: InstallationJob | null;
+  installationDetailsRestricted: boolean;
   isOwner: boolean;
   currentUserId: number;
   isPrivileged: boolean;
@@ -51,6 +54,9 @@ export function OrderDetails({
   const t = summaryText(locale);
   const formatDate = es ? formatDateEs : formatDateEn;
   const [paymentTarget, setPaymentTarget] = useState<HTMLDivElement | null>(null);
+  const installationState = installationDetailsRestricted
+    ? order.estimate.installationJob ?? order.estimate.installationSummary ?? null
+    : installation;
   const dealerNetwork = order.dealerNetwork ?? order.estimate?.dealerNetwork;
   const canShowPersonalProfit = !isDealer || dealerNetwork?.canAssist !== false;
   const participantProfits = canShowPersonalProfit && isDealer ? dealerNetwork?.participantProfits : undefined;
@@ -149,7 +155,10 @@ export function OrderDetails({
       <div className="rounded-xl border bg-white p-4 shadow-sm sm:p-5">
         <div className="grid min-w-0 grid-cols-1 items-start gap-5 md:grid-cols-2">
           <OrderMaterialPanel locale={locale} order={order} />
-          {installation ? (
+          {installationDetailsRestricted ? (
+            <InstallationSummaryPanel estimate={order.estimate} locale={locale}
+              estimateStatus={order.estimate.status?.name} paymentSchedule={order.paymentSchedule} />
+          ) : installation ? (
             <OrderInstallationPanel
               locale={locale}
               paymentTarget={paymentTarget}
@@ -177,7 +186,7 @@ export function OrderDetails({
         locale={locale}
         paymentTarget={paymentTarget}
         order={order}
-        installation={installation}
+        installation={installationState}
         currentUserId={currentUserId}
         isOwner={isOwner}
         isPrivileged={isPrivileged}
@@ -186,7 +195,7 @@ export function OrderDetails({
         canRecordManualPayment={canRecordManualPayment}
       />
 
-      {installation && installation.status !== "CANCELED" && (
+      {installationState && installationState.status !== "CANCELED" && (
         <OrderExtraChargesPanel
           locale={locale}
           paymentTarget={paymentTarget}

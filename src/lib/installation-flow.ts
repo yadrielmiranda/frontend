@@ -46,7 +46,15 @@ export function installationStageLabelFromStatus(
   status: InstallationJobStatus,
   approvalReason?: InstallationJob["quotes"][number]["approvalReason"],
   locale: CompanyLocale = "en",
+  context?: { estimateStatus?: string; paymentSchedule?: InstallationJob["paymentSchedule"] },
 ): string {
+  if (context?.estimateStatus === "Canceled") return estimateStatusLabel("Estimate canceled", locale);
+  if (status !== "CANCELED" && context?.estimateStatus === "Pending order review") return estimateStatusLabel("Pending order review", locale);
+  if (context?.paymentSchedule) {
+    if (["MATERIAL_PAYMENT_PENDING", "PERMIT_PAYMENT_PENDING", "PERMIT_PROCESSING"].includes(status)) return estimateStatusLabel("Awaiting first order installment", locale);
+    if (status === "INSTALLATION_PAYMENT_PENDING") return estimateStatusLabel("Awaiting required installments", locale);
+    if (status === "COMPLETED" && Number(context.paymentSchedule.balance) > 0) return estimateStatusLabel("Installed · Balance due", locale);
+  }
   const labels: Record<InstallationJobStatus, string> = {
     REQUESTED: "Installation requested",
     DEPOSIT_PAYMENT_PENDING: "Awaiting installation deposit",
@@ -126,24 +134,13 @@ export function installationQuoteStatusLabel(status: InstallationQuoteStatus, lo
   return locale === "es" ? quoteStatusesEs[status] : titleCase(status);
 }
 
-function installationStage(job: InstallationJob): string {
-  if (job.estimate.status?.name === "Canceled") return "Estimate canceled";
-  if (job.status !== "CANCELED" && job.estimate.status?.name === "Pending order review") return "Pending order review";
-  if (job.paymentSchedule) {
-    if (["MATERIAL_PAYMENT_PENDING", "PERMIT_PAYMENT_PENDING", "PERMIT_PROCESSING"].includes(job.status)) return "Awaiting first order installment";
-    if (job.status === "MATERIAL_PAID") return "Order placed";
-    if (job.status === "INSTALLATION_PAYMENT_PENDING") return "Awaiting required installments";
-    if (job.status === "INSTALLATION_PAID") return "Ready to schedule installation";
-    if (job.status === "COMPLETED" && Number(job.paymentSchedule.balance) > 0) return "Installed · Balance due";
-  }
+export function installationStageLabel(job: InstallationJob, locale: CompanyLocale = "en"): string {
   return installationStageLabelFromStatus(
     job.status,
     job.quotes[0]?.approvalReason,
+    locale,
+    { estimateStatus: job.estimate.status?.name, paymentSchedule: job.paymentSchedule },
   );
-}
-
-export function installationStageLabel(job: InstallationJob, locale: CompanyLocale = "en"): string {
-  return estimateStatusLabel(installationStage(job), locale);
 }
 
 export function paymentTypeLabel(type: PaymentType): string {
@@ -176,7 +173,7 @@ export function paidBaseFor(job: InstallationJob, type: PaymentType): number {
 }
 
 // El importe retenido excluye los recargos y las reducciones aprobadas tras un reembolso.
-export function netInstallationDeposit(job: InstallationJob): number {
+export function netInstallationDeposit(job: Pick<InstallationJob, "payments">): number {
   const net = job.payments
     .filter(payment => payment.type === "INSTALLATION_DEPOSIT")
     .reduce((sum, payment) => sum + paidPrincipal(payment), 0);

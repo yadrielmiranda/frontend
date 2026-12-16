@@ -86,7 +86,7 @@ export function OrderDeliveryPanel({
   locale?: CompanyLocale;
   paymentTarget: HTMLDivElement | null;
   order: OrderWithRelations;
-  installation: InstallationJob | null;
+  installation: Pick<InstallationJob, "status"> | null;
   currentUserId: number;
   isOwner: boolean;
   isPrivileged: boolean;

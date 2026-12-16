@@ -53,6 +53,8 @@ import { EstimateProductApprovals } from "./estimate-product-approvals";
 import { ManualDiscountEditor } from "./manual-discount-editor";
 import { EstimateFinancialSummary } from "./estimate-financial-summary";
 import { EstimatePaymentCard } from "./estimate-payment-card";
+import { PaymentScheduleView } from "@/components/payments/payment-schedule";
+import { InstallationSummaryPanel } from "@/components/orders/installation-summary-panel";
 import { EstimateFulfillmentPanel } from "./estimate-fulfillment-panel";
 import { canManageEstimateFulfillment, useEstimateFulfillment } from "@/lib/estimate-fulfillment";
 import { fulfillmentForSummary, hasFulfillmentPaymentHistory, isEstimatePaymentLocked } from "@/lib/estimate-fulfillment-policy";
@@ -193,6 +195,7 @@ const ESTIMATE_HEADER_FIELDS: Array<keyof EstimateFormValues> = [
 export function EstimateForm({
   estimate,
   initialInstallation,
+  canViewInstallation,
   currentUserId,
   isPrivileged = false,
   readOnly: initialReadOnly = false,
@@ -223,6 +226,9 @@ export function EstimateForm({
     dealerCompanyMaterialProfit: estimate?.dealerCompanyMaterialProfit,
     dealerNetwork: estimate?.dealerNetwork,
     paymentSchedule: initialInstallation?.paymentSchedule ?? estimate?.paymentSchedule ?? null,
+    installationJob: estimate?.installationJob,
+    installationSummary: estimate?.installationSummary,
+    installationAllowsMaterialEdit: estimate?.installationAllowsMaterialEdit,
   });
   const [discountDirty, setDiscountDirty] = useState(false);
   const [discountLoading, setDiscountLoading] = useState(false);
@@ -268,11 +274,20 @@ export function EstimateForm({
   const [financialInstallation, setFinancialInstallation] = useState(
     initialInstallation ?? null,
   );
+  // The totals refresh also returns the commercial summary after the server reprices a piece.
+  const restrictedStatus = canViewInstallation ? null :
+    discountData.installationJob?.status ?? discountData.installationSummary?.status;
+  const restrictedInstallation = restrictedStatus && savedEstimate ? {
+    status: restrictedStatus,
+    summary: discountData.installationSummary ?? null,
+    estimate: savedEstimate,
+  } : null;
   const depositWaived = Boolean(financialInstallation?.dealerMeasurementsAcceptedAt &&
     financialInstallation.status !== "CANCELED");
   const paymentLocked = Boolean(savedEstimate && isEstimatePaymentLocked(savedEstimate));
-  const readOnly = initialReadOnly || paymentLocked ||
-    !canEditInstallationBeforePayment(financialInstallation, estimate?.payments);
+  const readOnly = initialReadOnly || paymentLocked || (canViewInstallation
+    ? !canEditInstallationBeforePayment(financialInstallation, estimate?.payments)
+    : discountData.installationAllowsMaterialEdit !== true);
   const [isInstallationRequestEditing, setIsInstallationRequestEditing] =
     useState(false);
   const [fulfillmentReviewPending, setFulfillmentReviewPending] = useState(false);
@@ -280,14 +295,15 @@ export function EstimateForm({
     role === "dealer" && dealerMode === "INTERNAL" && currentUserId === estimate?.idUser);
   const canManageFulfillment = canManageEstimateFulfillment({ currentUserId, estimateOwnerId: estimate?.idUser,
     isAdmin: isAdminRole(role), canPay: estimate?.dealerNetwork?.canPay, canRecordManualPayment: canRecordPayment });
-  const reviewFulfillment = estimate && !estimate.order && canManageFulfillment &&
+  const reviewFulfillment = canViewInstallation && estimate && !estimate.order && canManageFulfillment &&
     !hasFulfillmentPaymentHistory(estimate.payments) && !hasFulfillmentPaymentHistory(financialInstallation?.payments);
   const fulfillment = useEstimateFulfillment(reviewFulfillment ? estimate.id : null,
     JSON.stringify([financialInstallation?.id, financialInstallation?.status, financialInstallation?.updatedAt,
       savedEstimate?.status?.name, estimate?.payments?.some(payment => payment.status === "PENDING" && payment.stripeSessionId)]));
   const integratedFulfillment = Boolean(fulfillment.state && fulfillment.state.data?.eligible !== false);
   const fulfillmentSummary = fulfillmentForSummary(estimate, fulfillment.state?.data);
-  const financialInstallationActive = Boolean(financialInstallation && financialInstallation.status !== "CANCELED");
+  const installationStatus = financialInstallation?.status ?? restrictedStatus;
+  const financialInstallationActive = Boolean(installationStatus && installationStatus !== "CANCELED");
   const [customerChargesSummary, setCustomerChargesSummary] =
     useState<EstimateCustomerChargeSummary | null>(
       estimate?.customerChargesSummary ?? null,
@@ -1616,7 +1632,7 @@ export function EstimateForm({
                 ...(promotionEstimate ?? estimate),
                 installationJob: financialInstallation
                   ? { id: financialInstallation.id, status: financialInstallation.status }
-                  : null,
+                  : canViewInstallation ? null : discountData.installationJob,
               }}
               actor={user}
               iconOnly
@@ -1751,7 +1767,11 @@ export function EstimateForm({
           </fieldset>
         </div>
 
-        {isEditMode && estimate && currentUserId && (
+        {restrictedInstallation && (
+          <InstallationSummaryPanel estimate={discountData} locale={locale} showAmounts={false}
+            estimateStatus={savedEstimate?.status?.name} paymentSchedule={discountData.paymentSchedule} />
+        )}
+        {canViewInstallation && isEditMode && estimate && currentUserId && (
           <div id={integratedFulfillment ? "estimate-fulfillment" : undefined} className="scroll-mt-28 empty:hidden" lang={locale}>
             {integratedFulfillment && fulfillment.state && (
               <EstimateFulfillmentPanel
@@ -1810,6 +1830,7 @@ export function EstimateForm({
               dealerMode={dealerMode}
               initialSummary={estimate.customerChargesSummary ?? null}
               refreshKey={[
+                restrictedInstallation && JSON.stringify([restrictedStatus, restrictedInstallation.summary]),
                 financialInstallation?.id ?? "none",
                 financialInstallation?.status ?? "none",
                 financialInstallation?.updatedAt ?? "none",
@@ -1861,10 +1882,15 @@ export function EstimateForm({
           customerTaxRatePercent={Number(customerTaxRatePercent) || 0}
           materialSummary={summary}
           installationJob={isEditMode ? financialInstallation : null}
+          restrictedInstallation={restrictedInstallation}
           customerChargesSummary={customerChargesSummary}
         />
 
-        {isEditMode && estimate && currentUserId && (
+        {!canViewInstallation && (
+          <PaymentScheduleView schedule={discountData.paymentSchedule} locale={locale}
+            separateDelivery={fulfillmentSummary?.choice === "DELIVERY" && !financialInstallationActive} />
+        )}
+        {canViewInstallation && isEditMode && estimate && currentUserId && (
           <EstimatePaymentCard
             separateDelivery={fulfillmentSummary?.choice === "DELIVERY" && !financialInstallationActive}
             fulfillmentState={fulfillment.state ? { ...fulfillment.state,

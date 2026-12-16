@@ -294,6 +294,61 @@ test('internal estimate total includes markup and custom charges once, after bas
   assert.match(discounted, /Customer Project Total\$2450\.00Your Project Cost\$2000\.00/);
   assert.match(discounted, /Services total\$1000\.00\$1250\.00/);
 });
+test('restricted installation keeps both dealer totals, promotions and discounts without exposing job payments', () => {
+  for (const dealerMode of ['INTERNAL', 'EXTERNAL']) {
+    const props = { ...financialProps, dealerMode, installationJob: null,
+      restrictedInstallation: { status: 'DEPOSIT_PAYMENT_PENDING', summary: reportEstimate.installationSummary,
+        estimate: { ...reportEstimate, discountAmount: 50, customerDiscountAmount: 75 } },
+      materialSummary: { ...financialProps.materialSummary, totalPayable: 1030, dealerGrandTotal: 1280 },
+      manualDiscount: dealerMode === 'INTERNAL' ? discount : { ...discount, payer: 'ACCOUNT_OWNER',
+        material: { ...discount.material, total: '1000' } },
+      fulfillment: { choice: 'DELIVERY', deliveryTotal: '80' } };
+    const result = text(expand(Financial(props)));
+    assert.match(result, /Promotion discount−\$50\.00−\$75\.00/);
+    assert.match(result, /Installation is proposed/);
+    assert.match(result, /Remove shutters/);
+    assert.doesNotMatch(result, /Not included|Standard delivery|Installation deposit due now|Payment status/);
+    assert.match(result, dealerMode === 'INTERNAL'
+      ? /Customer Project Total\$2450\.00Your Project Cost\$2000\.00/
+      : /Customer Project Total\$2550\.00Your Project Cost\$1900\.00/);
+    const spanish = text(expand(Financial({ ...props, locale: 'es' })));
+    assert.match(spanish, /La instalación se confirma al pagar el depósito/);
+    assert.deepEqual(spanish.match(/\$[\d,.]+/g), result.match(/\$[\d,.]+/g));
+  }
+});
+test('restricted client estimate counts surcharge, services and permit once and preserves pending labels', () => {
+  const installation = { ...reportEstimate.installationSummary, status: 'QUOTE_DRAFT', quoteStatus: 'DRAFT',
+    installationAmount: '900', installationSurcharge: '80', additionalServices: [{ serviceId: 5, name: 'Removal', amount: '100' }],
+    permitIncluded: true, permitFee: '150', cityFee: null };
+  const render = summary => text(expand(Financial({ ...financialProps, ownerRole: 'client', dealerMode: null,
+    installationJob: null, restrictedInstallation: { status: summary?.status ?? 'REQUESTED', summary, estimate: reportEstimate },
+    customerChargesSummary: null })));
+  const draft = render(installation);
+  assert.match(draft, /Installation\$820\.00Installation surcharge\$80\.00Additional servicesRemoval\$100\.00/);
+  assert.match(draft, /Permit Fee\$150\.00City FeePendingProject Total\$2150\.00Final total pending City Fee/);
+  assert.match(draft, /Installation amounts remain preliminary/);
+  const approved = render({ ...installation, status: 'APPROVED', quoteStatus: 'APPROVED', cityFee: '25' });
+  assert.match(approved, /Project Total\$2175\.00/);
+  assert.doesNotMatch(approved, /pending City Fee|remain preliminary/);
+  const clientPermit = render({ ...installation, permitIncluded: false, permitFee: null });
+  assert.match(clientPermit, /Permit managementNot includedProject Total\$2000\.00/);
+  assert.doesNotMatch(clientPermit, /City Fee|Permit Fee/);
+  assert.match(render(null), /InstallationPendingProject TotalPending/);
+  const noQuote = { ...installation, quoteStatus: null, installationAmount: null, installationTotal: null,
+    installationSurcharge: null, additionalServices: [], permitIncluded: false, permitFee: null };
+  assert.match(render(noQuote), /InstallationPendingProject TotalPending/);
+  const free = render({ ...noQuote, quoteStatus: 'APPROVED', installationTotal: '0', installationAmount: '0' });
+  assert.match(free, /Installation\$0\.00.*Project Total\$1000\.00/);
+  assert.doesNotMatch(free, /Pending|remain preliminary/);
+});
+test('restricted canceled installation displays only the net retained deposit separate from materials', () => {
+  const payments = [{ type: 'INSTALLATION_DEPOSIT', status: 'PAID', baseAmount: 250,
+    amount: 257.50, netPaidBaseAmount: 200, refundCreditAmount: 50 }, { type: 'MATERIAL', status: 'PAID', baseAmount: 1000 }];
+  const render = payments => text(expand(Financial({ ...financialProps, installationJob: null, manualDiscount: discount,
+    restrictedInstallation: { status: 'CANCELED', summary: null, estimate: { ...reportEstimate, payments } } })));
+  assert.match(render(payments), /Customer Project Total\$1350\.00Your Project Cost\$1000\.00Deposit retained for remeasurement\$200\.00/);
+  assert.doesNotMatch(render([{ ...payments[0], netPaidBaseAmount: 0 }]), /Deposit retained/);
+});
 test('Spanish summary keeps the written charge description and every amount', () => {
   const written = 'Customer Price / Cocina';
   const props = { ...financialProps, customerChargesSummary: {

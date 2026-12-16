@@ -78,6 +78,7 @@ export interface EstimateFormValues {
 export interface EstimateFormProps {
   estimate?: EstimateWithRelations;
   initialInstallation?: InstallationJob | null;
+  canViewInstallation: boolean;
   currentUserId?: number;
   isPrivileged?: boolean;
   readOnly?: boolean;
