@@ -76,12 +76,34 @@ const drawnSignature = [[{x:.1,y:.1},{x:.2,y:.4},{x:.3,y:.2},{x:.4,y:.5},{x:.6,y
 const run = (changes = {}) => ({ id: 7, status: 'ACTIVE', storeId: 1, storeName: 'Main', createdById: 10, createdBy: 'Test Admin',
   availableStorages: [{ storeId: 1, storeName: 'Main' }],
   createdAt: '2026-11-04T18:00:00Z', updatedAt: '2026-11-04T18:00:00Z', closedAt: null, revision: 'revision-7',
-  orders: [{key:'external:1',poNumber:'293232',source:'EXTERNAL',orderNumber:'',totalPieces:1,totalParts:1,pendingPieces:2,pendingParts:3,unknownPending:false}],
+  orders: [
+    { key: 'external:1', poNumber: '293232', source: 'EXTERNAL', orderNumber: '', totalPieces: 1, totalParts: 1, pendingPieces: 1, pendingParts: 2, unknownPending: false },
+    { key: 'external:2', poNumber: '293233', source: 'EXTERNAL', orderNumber: '', totalPieces: 0, totalParts: 0, pendingPieces: 1, pendingParts: 1, unknownPending: false },
+  ],
   items: receipt().items, pendingItems: receipt().pendingItems, totalPieces:1,totalParts:1,pendingPieces:2,pendingParts:3,hasPending:true,deliveryId:null,delivery:null,...changes });
+function twoPanelRun() {
+  const { orders, items, pendingItems } = run();
+  const origins = [{ storeId: 1, storeName: 'Main' }, { storeId: 2, storeName: 'Overflow' }];
+  return run({
+    multiStore: true, storeId: null, storeName: 'Multiple storages', revision: 'newer-revision',
+    orders: [{ ...orders[0], totalParts: 2, pendingParts: 1 }, orders[1]],
+    items: [{ ...items[0], quantity: 2, parts: { DOOR: 2 } }], totalParts: 2,
+    allocations: origins.map(origin => ({ ...items[0], ...origin })),
+    pendingItems: [{ ...pendingItems[0], quantity: 1, parts: { FRAME: 1 } }, pendingItems[1]], pendingParts: 2,
+  });
+}
+// The delivery now renders its saved lines and correction controls inside the PO accordion.
+function expandChildren(node) {
+  if (Array.isArray(node)) return node.map(expandChildren);
+  if (!React.isValidElement(node)) return node;
+  if (typeof node.type === 'function') return expandChildren(node.type(node.props));
+  return { ...node, props: { ...node.props, children: expandChildren(node.props.children) } };
+}
 let keyId = 0;
 function harness({ initialRun = run(), initialList, api = {}, auth = { user: account, revalidate: async () => account }, props: extraProps = {} } = {}) {
   const states = [], refs = []; let stateIndex = 0, refIndex = 0, mounted = false, effects = [];
   const hooks = {
+    useId: () => 'delivery-progress',
     useState(initial) { const i = stateIndex++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], next => { states[i] = typeof next === 'function' ? next(states[i]) : next; }]; },
     useRef(initial) { const i = refIndex++; if (!(i in refs)) refs[i] = { current: initial }; return refs[i]; },
     useCallback(value) { return value; }, useEffect(effect) { if (!mounted) effects.push(effect); },
@@ -102,7 +124,7 @@ function harness({ initialRun = run(), initialList, api = {}, auth = { user: acc
   };
   const Component = load('app/warehouse/customer-deliveries/customer-delivery-runs-client.tsx',overrides).CustomerDeliveryRunsClient;
   const props = {actorId:10,actorRole:'admin',initialList:initialList??{items:[],total:0,page:1,pageSize:20},initialRun,initialStores:[{id:1,name:'Main',isActive:true}],initialStoreId:'1',...extraProps};
-  const h = { auth, render() { stateIndex=0;refIndex=0;effects=[];const tree=Component(props);if(!mounted){mounted=true;effects.forEach(effect=>effect());return h.render();}return tree; } };
+  const h = { auth, render() { stateIndex=0;refIndex=0;effects=[];const tree=Component(props);if(!mounted){mounted=true;effects.forEach(effect=>effect());return h.render();}return expandChildren(tree); } };
   return h;
 }
 const flatten = (element, predicate, found=[]) => { if(Array.isArray(element)){element.forEach(child=>flatten(child,predicate,found));return found;} if(!element||typeof element!=='object')return found;if(predicate(element))found.push(element);flatten(element.props?.children,predicate,found);return found; };
@@ -112,6 +134,31 @@ const button = (h, name) => flatten(h.render(),node=>node.type==='Button'&&text(
 const click = (h,name) => {const node=button(h,name);assert.ok(node,`Missing ${name}`);assert.ok(!node.props.disabled,`Disabled ${name}`);return node.props.onClick();};
 const ariaButton = (h, name) => flatten(h.render(), node => node.type === 'Button' && node.props['aria-label'] === name)[0];
 const clickAria = (h, name) => { const node = ariaButton(h, name); assert.ok(node, `Missing ${name}`); assert.ok(!node.props.disabled, `Disabled ${name}`); return node.props.onClick(); };
+function openDoorPo(h) {
+  const toggle = () => flatten(h.render(), node => node.type === 'button' &&
+    typeof node.props['aria-expanded'] === 'boolean' && text(node).includes('PO 293232'))[0];
+  const button = toggle();
+  assert.ok(button, 'Missing door PO');
+  if (!button.props['aria-expanded']) button.props.onClick();
+  assert.equal(toggle().props['aria-expanded'], true);
+  const panel = flatten(h.render(), node => node.props.role === 'region' &&
+    node.props.id === button.props['aria-controls'])[0];
+  assert.ok(panel, 'Missing expanded PO details');
+  assert.equal(panel.props.hidden, false);
+  return text(panel);
+}
+function assertSavedProgress(h, label = 'Scanned') {
+  const summary = flatten(h.render(), node => node.props['aria-label'] === 'Delivery progress')[0];
+  assert.ok(summary, 'Missing delivery progress summary');
+  assert.deepEqual(flatten(summary, node => node.type === 'dt' || node.type === 'dd').map(text),
+    [label, '1', 'Expected', '4', 'Pending', '3']);
+  assert.match(text(summary), /Physical parts · 2 pieces/);
+  const details = openDoorPo(h);
+  assert.match(details, /Line 1133926/);
+  assert.ok(details.includes(label + ': 1 door panel'));
+  assert.match(details, /Pending: 1 door panel · 1 frame/);
+  assert.match(details, /From Main · 1 part/);
+}
 const storageDialog = h => flatten(h.render(), node => node.type === 'Dialog' && flatten(node, child => child.type === 'Button' && ['Choose storage', 'Change storage'].includes(text(child))).length)[0];
 const openStorage = async h => {
   const dialog = storageDialog(h);
@@ -128,7 +175,9 @@ async function sign(h) {
   flatten(h.render(),node=>node.type==='input'&&node.props.type==='checkbox').forEach(node=>node.props.onChange({target:{checked:true}}));
 }
 test('opening a saved delivery recovers server scans with no selection checkboxes', () => {
-  storage.clear();const h=harness();assert.match(text(h.render()),/Scanned and saved/);assert.match(text(h.render()),/1133926/);
+  storage.clear(); const h = harness();
+  assert.doesNotMatch(text(h.render()), /Line 1133926/);
+  assertSavedProgress(h);
   assert.equal(flatten(h.render(),node=>node.type==='input'&&node.props.type==='checkbox').length,0);
   assert.equal(type(h,'ScanPad').props.persistent,true);
 });
@@ -170,7 +219,7 @@ test('reopening the storage selector refreshes available locations and includes 
 test('empty and unstocked deliveries explain why no storage can be selected', async () => {
   for (const hasPos of [false, true]) {
     storage.clear(); const h = harness({ initialRun: run({ availableStorages: [],
-      ...(hasPos ? {} : { orders: [], items: [], totalPieces: 0, totalParts: 0 }),
+      ...(hasPos ? {} : { orders: [], items: [], totalPieces: 0, totalParts: 0, pendingItems: [], pendingPieces: 0, pendingParts: 0, hasPending: false }),
     }) });
     await openStorage(h);
     assert.equal(button(h, 'Main'), undefined); assert.equal(button(h, 'Unassigned'), undefined);
@@ -213,7 +262,7 @@ test('manual PO delivery skips scanner and planning but retains all saved parts 
   } } });
   assert.equal(type(h, 'ScanPad'), undefined); assert.equal(button(h, 'Choose storage'), undefined);
   assert.equal(type(h, 'CustomerDeliveryPoPicker'), undefined); assert.ok(button(h, 'Add another PO'));
-  assert.match(text(h.render()), /Parts in this delivery/); assert.match(text(h.render()), /1133926/);
+  assertSavedProgress(h, 'Recorded');
   await click(h, 'Review and close delivery');
   assert.equal(button(h, 'Sign and close delivery').props.disabled, true);
   assert.deepEqual(type(h, 'CustomerDeliveryReceipt').props.delivery.items, run().items);
@@ -236,17 +285,24 @@ test('manual view recovers a pre-existing uncertain scan before allowing signed 
   assert.equal(type(h, 'ScanPad'), undefined); assert.equal(button(h, 'Review and close delivery').props.disabled, false);
 });
 test('PO exclusion discards only the pending scan and keeps earlier saved parts', async () => {
-  storage.clear();const calls=[];const h=harness({api:{scanCustomerDeliveryPart:async(...args)=>{calls.push(args);throw new ApiError('Other PO',409,{code:'DELIVERY_PO_NOT_INCLUDED',poNumber:'293233'});}}});
+  storage.clear();const calls=[];const h=harness({api:{scanCustomerDeliveryPart:async(...args)=>{calls.push(args);throw new ApiError('Other PO',409,{code:'DELIVERY_PO_NOT_INCLUDED',poNumber:'293234'});}}});
   await chooseStorage(h);
-  const scan=type(h,'ScanPad');const pending=scan.props.onRead('1134000-WINDOW','same-scan-key');await flush();
-  assert.match(text(h.render()),/Add PO 293233/);click(h,'No, discard scan');
-  assert.equal(await pending,null);assert.equal(calls.length,1);assert.match(text(h.render()),/1133926/);
+  const scan=type(h,'ScanPad');const pending=scan.props.onRead('1134001-WINDOW','same-scan-key');await flush();
+  assert.match(text(h.render()),/Add PO 293234/);click(h,'No, discard scan');
+  assert.equal(await pending,null);assert.equal(calls.length,1);
+  assert.equal(ariaButton(h, 'Remove PO 293234'), undefined);
+  assertSavedProgress(h);
 });
 test('PO inclusion retries the original reading with explicit consent and the same request key', async () => {
-  storage.clear();const calls=[];const saved=run({totalParts:2});
-  const h=harness({api:{scanCustomerDeliveryPart:async(id,body)=>{calls.push(body);if(!body.addPo)throw new ApiError('Other PO',409,{code:'DELIVERY_PO_NOT_INCLUDED',poNumber:'293233'});return saved;}}});
+  storage.clear();const calls=[];
+  const saved = run({
+    orders: [...run().orders, { ...run().orders[0], key: 'external:3', poNumber: '293234', pendingPieces: 0, pendingParts: 0 }],
+    items: [...run().items, item('1134001', '293234', 1, { description: 'Window', parts: { WINDOW: 1 } })],
+    totalPieces: 2, totalParts: 2,
+  });
+  const h=harness({api:{scanCustomerDeliveryPart:async(id,body)=>{calls.push(body);if(!body.addPo)throw new ApiError('Other PO',409,{code:'DELIVERY_PO_NOT_INCLUDED',poNumber:'293234'});return saved;}}});
   await chooseStorage(h);
-  const pending=type(h,'ScanPad').props.onRead('1134000-WINDOW','same-scan-key');await flush();click(h,'Yes, add PO and part');
+  const pending=type(h,'ScanPad').props.onRead('1134001-WINDOW','same-scan-key');await flush();click(h,'Yes, add PO and part');
   assert.deepEqual(await pending,saved);assert.deepEqual(calls.map(x=>x.requestKey),['same-scan-key','same-scan-key']);assert.equal(calls[1].addPo,true);
 });
 
@@ -331,21 +387,25 @@ test('changing recipient identity invalidates the existing signature and accepta
 test('uncertain close survives reload and reuses exact signed snapshot even if server data changed', async () => {
   storage.clear();const calls=[];const api={closeCustomerDeliveryRun:async(id,body)=>{calls.push(structuredClone(body));throw new Error('Connection lost');}};
   const h=harness({api});await sign(h);await click(h,'Sign and close delivery');assert.ok(button(h,'Check delivery close'));
-  const restored=harness({initialRun:run({revision:'newer-revision',totalParts:2}),api});assert.ok(button(restored,'Check delivery close'));
+  const restored=harness({initialRun:twoPanelRun(),api});assert.ok(button(restored,'Check delivery close'));
   await click(restored,'Check delivery close');assert.equal(calls.length,2);assert.deepEqual(calls[0],calls[1]);assert.equal(calls[1].revision,'revision-7');
   assert.equal(type(restored,'CustomerDeliveryReceipt').props.delivery.totalParts,1);
 });
 test('stock conflict clears signature for fresh review while preserving the saved delivery', async () => {
   storage.clear();const h=harness({api:{closeCustomerDeliveryRun:async()=>{throw new ApiError('Changed stock',409,{code:'DELIVERY_REVIEW_CHANGED'});}}});
-  await sign(h);await click(h,'Sign and close delivery');assert.match(text(h.render()),/Changed stock/);assert.match(text(h.render()),/Scanned and saved/);
+  await sign(h);await click(h,'Sign and close delivery');assert.match(text(h.render()),/Changed stock/);
+  assertSavedProgress(h);
   await click(h,'Review and close delivery');assert.deepEqual(type(h,'SignaturePad').props.value,[]);
 });
 test('changed account cannot view prior receipt or submit a saved scan', async () => {
   storage.clear();let writes=0;const auth={user:account,revalidate:async()=>({id:99,role:{name:'admin'}})};
   const h=harness({auth,api:{scanCustomerDeliveryPart:async()=>{writes++;return run();}}});
   await chooseStorage(h);
+  assertSavedProgress(h);
   await assert.rejects(()=>type(h,'ScanPad').props.onRead('1133926-DOOR','scan'),/account has changed/i);assert.equal(writes,0);
-  auth.user={id:99,role:{name:'admin'}};assert.doesNotMatch(text(h.render()),/1133926|Scanned and saved/);assert.match(text(h.render()),/Sign in/);
+  auth.user={id:99,role:{name:'admin'}};assert.doesNotMatch(text(h.render()),/1133926|Delivery progress|PO 293232/);assert.match(text(h.render()),/Sign in/);
+  assert.equal(type(h, 'ScanPad'), undefined);
+  assert.equal(type(h, 'CustomerDeliveryReceipt'), undefined);
 });
 test('browser storage failure sends no signed stock release', async () => {
   storage.clear();let writes=0;const h=harness({api:{closeCustomerDeliveryRun:async()=>{writes++;return run();}}});await sign(h);
@@ -359,13 +419,21 @@ test('uncertain create recovers the same delivery request after leaving and reop
 });
 test('removing a saved part requires deliberate confirmation and preserves retry identity', async () => {
   storage.clear();const calls=[];const api={removeCustomerDeliveryPart:async(id,body)=>{calls.push(structuredClone(body));throw new Error('Connection lost');}};
-  const initialRun=run({multiStore:true,allocations:[{...receipt().items[0],storeId:1,storeName:'Main'},{...receipt().items[0],storeId:2,storeName:'Overflow'}]});
-  const h=harness({api,initialRun});click(h,'Remove one panel from Overflow');assert.equal(calls.length,0);click(h,'Keep part');assert.equal(calls.length,0);
+  const initialRun = twoPanelRun();
+  const h = harness({api, initialRun});
+  const details = openDoorPo(h);
+  assert.match(details, /Scanned: 2 door panels/);
+  assert.match(details, /From Main · 1 part/);
+  assert.match(details, /From Overflow · 1 part/);
+  click(h,'Remove one panel from Overflow');assert.equal(calls.length,0);click(h,'Keep part');assert.equal(calls.length,0);
   click(h,'Remove one panel from Overflow');await click(h,'Remove one part');assert.equal(calls.length,1);
-  const restored=harness({api,initialRun});await click(restored,'Check part correction');assert.deepEqual(calls[0],calls[1]);assert.equal(calls[0].partType,'DOOR');assert.equal(calls[0].storeId,2);assert.equal(Object.hasOwn(calls[0],'storeName'),false);
+  const restored=harness({api,initialRun});await click(restored,'Check part correction');
+  assert.equal(calls.length, 2); assert.ok(calls[0].requestKey); assert.equal(calls[0].barcode, '1133926-DOOR');
+  assert.deepEqual(calls[0],calls[1]);assert.equal(calls[0].partType,'DOOR');assert.equal(calls[0].storeId,2);assert.equal(Object.hasOwn(calls[0],'storeName'),false);
 });
 const emptyRun = (changes = {}) => run({ canDelete: true, items: [], allocations: [], totalPieces: 0, totalParts: 0,
-  orders: [{ ...run().orders[0], totalPieces: 0, totalParts: 0, canRemove: true }], ...changes });
+  orders: [{ ...run().orders[0], totalPieces: 0, totalParts: 0, pendingParts: 3, canRemove: true }],
+  pendingItems: [item('1133926', '293232', 3, { parts: { DOOR: 2, FRAME: 1 } })], pendingPieces: 1, pendingParts: 3, ...changes });
 
 test('empty delivery deletion requires confirmation and returns to the delivery list', async () => {
   storage.clear(); const deleted = [];
@@ -398,7 +466,7 @@ test('uncertain deletion recovers from the list after reload and reuses the same
 });
 
 test('PO removal requires confirmation and preserves other POs and saved scans', async () => {
-  storage.clear(); const other = { ...emptyRun().orders[0], key: 'order:2', poNumber: '293300', source: 'ORDER' };
+  storage.clear(); const other = { ...emptyRun().orders[0], key: 'order:2', poNumber: '293300', source: 'ORDER', orderNumber: 'SO-2', pendingPieces: 0, pendingParts: 0 };
   const initial = run({ orders: [...run().orders, other] }); const calls = [];
   const h = harness({ initialRun: initial, api: { removeCustomerDeliveryPo: async (id, body) => { calls.push({ id, body }); return run(); } } });
   assert.equal(ariaButton(h, 'Remove PO 293232').props.disabled, true);
@@ -407,7 +475,8 @@ test('PO removal requires confirmation and preserves other POs and saved scans',
   clickAria(h, 'Remove PO 293300'); await click(h, 'Remove PO');
   assert.equal(calls.length, 1); assert.equal(calls[0].body.poKey, 'order:2'); assert.equal(calls[0].id, 7);
   assert.equal(ariaButton(h, 'Remove PO 293300'), undefined); assert.ok(ariaButton(h, 'Remove PO 293232'));
-  assert.match(text(h.render()), /1 pieces · 1 physical parts/);
+  assertSavedProgress(h);
+  assert.ok(ariaButton(h, 'Remove PO 293233'));
 });
 
 test('uncertain PO removal retries the exact request after reload even when PO was re-added', async () => {
@@ -425,6 +494,7 @@ test('server rejects stale PO removal and refreshes its recorded parts without l
   } });
   clickAria(h, 'Remove PO 293232'); await click(h, 'Remove PO'); assert.match(text(h.render()), /This PO has recorded parts/);
   assert.equal(ariaButton(h, 'Remove PO 293232').props.disabled, true); assert.equal(storage.has('customer-delivery-run:10:management'), false);
+  assertSavedProgress(h);
 });
 
 test('delivery management honors technician access, offline state, account identity and local persistence', async () => {
