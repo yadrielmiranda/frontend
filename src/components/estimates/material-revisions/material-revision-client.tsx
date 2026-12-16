@@ -30,6 +30,7 @@ const date = (value: string) => new Date(value).toLocaleString();
 const panel = "rounded-lg border bg-white p-4 sm:p-6";
 
 function Totals({ before, after, dealerPricing }: { before: MaterialRevisionSummary; after: MaterialRevisionSummary | null; dealerPricing: boolean }) {
+  const { locale } = usePortalLanguage();
   if (!after) return null;
   const rows: Array<[string, keyof MaterialRevisionSummary]> = [
     ["Material", "material"], ["Installation and services", "installation"], ["Permit and city fees", "servicesAndFees"],
@@ -45,7 +46,9 @@ function Totals({ before, after, dealerPricing }: { before: MaterialRevisionSumm
     {Number(after.creditBalance) > 0 && <p className="mt-2 text-sm">Credit balance: {money(after.creditBalance)}. No refund is issued automatically.</p>}
     {after.provisionalInstallation && <p className="mt-2 text-sm text-muted-foreground">Installation is provisional until measurement and installation quote approval are complete. New units remain pending measurement.</p>}
     {after.customerTotalIncomplete && <p className="mt-2 text-sm text-muted-foreground">The customer total includes only charges currently available in the project.</p>}
-    <p className="mt-2 text-sm text-muted-foreground">Payments are preserved. The deposit is credited once. Separate delivery and extra charges are not included here.</p>
+    <p className="mt-2 text-sm text-muted-foreground">{locale === "es"
+      ? "Se conservan los pagos anteriores. Este resumen excluye la entrega y los cargos adicionales que se cobran por separado."
+      : "Payments are preserved. Separate delivery and extra charges are not included here."}</p>
   </div>;
 }
 

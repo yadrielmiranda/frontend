@@ -96,7 +96,9 @@ export function resolveEstimatePaymentAction({
   if (!activeJob) materialAmount = roundMoney(materialAmount + additions.custom);
 
   const payments = [...materialPayments, ...(installationJob?.payments ?? [])];
-  const recovery = payments.find(p => p.type !== 'INSTALLMENT' && !p.refundReviewPending && hasRefundHistory(p) && refundedBalance(p) > 0 &&
+  const recovery = payments.find(p => p.type !== 'INSTALLMENT' &&
+    !(p.type === 'INSTALLATION_DEPOSIT' && installationJob?.status === 'CANCELED') &&
+    !p.refundReviewPending && hasRefundHistory(p) && refundedBalance(p) > 0 &&
     (!paymentSchedule || ['DELIVERY', 'EXTRA'].includes(p.type) || (p.type === 'INSTALLATION_DEPOSIT' && activeJob?.status === 'DEPOSIT_PAYMENT_PENDING')));
   if (recovery) return {
     type: recovery.type, sequence: recovery.sequence, amount: refundedBalance(recovery),

@@ -93,6 +93,18 @@ async function test(name, run) { await run(); checks++; console.log(`PASS ${name
     assert.match(text(rendered), /\$400\.00/);
     assert.doesNotMatch(text(rendered), /threshold|limit saved|at or below|material-only/);
   });
+  await test('active installation deposit notes disappear from canceled schedules and detail views', () => {
+    const schedule = { total: '1000', paid: '0', balance: '1000', rows: [], depositPaid: '0.00' };
+    for (const locale of ['en', 'es']) {
+      const depositNote = locale === 'es' ? /se abona a la primera cuota/ : /credited toward the first order installment/;
+      assert.match(text(PaymentScheduleView({ schedule, locale })), depositNote);
+      for (const termsOnly of [true, false]) {
+        const copy = text(PaymentScheduleView({ schedule: { ...schedule, installationCanceled: true }, locale, termsOnly }));
+        assert.doesNotMatch(copy, /depósito|deposit/i);
+        assert.match(copy, locale === 'es' ? /excluye la entrega/ : /Delivery and separate extra charges/);
+      }
+    }
+  });
   await test('the same $931.05 material schedule shows its stage, status and unchanged dollar amounts in English and Spanish', () => {
     const schedule = { provisional: false, total: '931.05', paid: '0', balance: '931.05', rows: [{
       sequence: 1, milestone: 'ORDER', title: 'Place order · 100% material', description: 'Required to place the order with the manufacturer.',

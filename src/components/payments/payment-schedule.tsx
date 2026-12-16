@@ -120,11 +120,14 @@ export function PaymentScheduleView({
         </p>
       )}
       <p className="mt-3 text-xs text-muted-foreground">
+        {!schedule.installationCanceled && (spanish
+          ? "Si ya pagaste un depósito de instalación, se abona a la primera cuota de la orden. Cualquier crédito sobrante se aplica a las cuotas siguientes. El depósito se cuenta una sola vez. "
+          : "Any installation deposit already paid is credited toward the first order installment. Unused credit carries forward. It is counted once. ")}
         {spanish
-          ? "Si ya pagaste un depósito de instalación, se abona a la primera cuota de la orden. Cualquier crédito sobrante se aplica a las cuotas siguientes. El depósito se cuenta una sola vez. Este plan excluye la entrega y los cargos adicionales que se cobran por separado."
-          : "Any installation deposit already paid is credited toward the first order installment. Unused credit carries forward. It is counted once. Delivery and separate extra charges are excluded from this schedule."}
+          ? "Este plan excluye la entrega y los cargos adicionales que se cobran por separado."
+          : "Delivery and separate extra charges are excluded from this schedule."}
       </p>
-      {!termsOnly && Number(schedule.depositPaid) > 0 && (
+      {!termsOnly && !schedule.installationCanceled && Number(schedule.depositPaid) > 0 && (
         <p className="mt-2 text-sm text-emerald-800">
           {spanish ? "Depósito incluido en el importe pagado o acreditado:" : "Deposit included in paid / credited:"}{" "}
           {formatMoney(Number(schedule.depositPaid))}.

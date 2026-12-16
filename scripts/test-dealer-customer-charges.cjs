@@ -16,7 +16,6 @@ const baseMocks = {
   '@/lib/formatters': { formatMoney: money, roundMoney: rounding },
   '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
   '@/lib/rbac': { canSetCustomerOnEstimate: role => ['admin', 'operator', 'dealer'].includes(role), isDealerRole: role => role === 'dealer' },
-  '@/lib/installation-flow': { paidBaseFor: job => job.retainedDeposit ?? 0, paidInstallationCredit: () => 0 },
   '@/lib/installation-service-totals': { additionalServiceTotals: () => [] },
   '@/lib/estimate-customer-promotions': { customerCanSeePromotions: () => true },
   '@/components/promotions/promotion-price': { OriginalPrice: 'OriginalPrice' },
@@ -137,13 +136,17 @@ baseMocks['@/lib/dealer-service-earnings'] = load('lib/dealer-service-earnings.t
   './formatters': { roundMoney: rounding },
 });
 baseMocks['@/lib/estimate-financial-language'] = load('lib/estimate-financial-language.ts');
+baseMocks['@/lib/payment-accounting'] = load('lib/payment-accounting.ts', { './formatters': baseMocks['@/lib/formatters'] });
+baseMocks['@/lib/installation-flow'] = load('lib/installation-flow.ts', {
+  './payment-accounting': baseMocks['@/lib/payment-accounting'], './estimate-status': load('lib/estimate-status.ts'),
+});
 baseMocks['@/lib/estimate-fulfillment-policy'] = load('lib/estimate-fulfillment-policy.ts');
 baseMocks['./estimate-fulfillment-copy'] = load('components/estimates/estimate-fulfillment-copy.ts');
 baseMocks['./estimate-fulfillment-summary'] = load('components/estimates/estimate-fulfillment-summary.tsx');
 const Financial = load('components/estimates/estimate-financial-summary.tsx').EstimateFinancialSummary;
 const Report = load('components/estimates/estimate-details/parts/report-financial-summary.tsx').ReportFinancialSummary;
 const paymentMocks = {
-  react: {}, 'next/navigation': {}, sonner: {}, '@/lib/payment-accounting': { hasRefundHistory: () => false },
+  react: {}, 'next/navigation': {}, sonner: {},
   '@/lib/payment-plan-language': load('lib/payment-plan-language.ts'),
   '@/lib/estimate-payment-language': load('lib/estimate-payment-language.ts'),
   '@/contexts/PortalLanguageContext': { usePortalLanguage: () => ({ locale: 'en' }) },
@@ -266,8 +269,39 @@ test('report languages preserve financial visibility, amounts and custom descrip
 });
 test('removing installation drops its markup but preserves custom charges', () => {
   assert.match(text(expand(Financial({ ...financialProps, installationJob: null }))), /Customer Project Total\$1350\.00Your Project Cost\$1000\.00/);
-  const canceled = { ...financialProps.installationJob, status: 'CANCELED', retainedDeposit: 100 };
-  assert.match(text(expand(Financial({ ...financialProps, installationJob: canceled }))), /Customer Project Total\$1450\.00Your Project Cost\$1100\.00/);
+  const canceled = { ...financialProps.installationJob, status: 'CANCELED',
+    payments: [{ type: 'INSTALLATION_DEPOSIT', status: 'PAID', baseAmount: 250, amount: 257.5 }] };
+  for (const dealerMode of ['INTERNAL', 'EXTERNAL']) {
+    const props = { ...financialProps, dealerMode, installationJob: canceled };
+    const tree = expand(Financial(props));
+    assert.match(text(tree), /Customer Project Total\$1350\.00Your Project Cost\$1000\.00/);
+    assert.match(text(tree), /Deposit retained for remeasurement\$250\.00/);
+    const profit = node => all(node, n => ['DealerProfitSummary', 'DealerEarningsSummaryCard'].includes(n.type))[0].props.serviceProfit;
+    assert.equal(profit(tree), profit(expand(Financial({ ...props, installationJob: null }))));
+  }
+});
+test('canceled installation shows only the net deposit paid for remeasurement, outside material totals', () => {
+  const deposit = { type: 'INSTALLATION_DEPOSIT', status: 'PAID', baseAmount: 250,
+    amount: 257.50, netPaidBaseAmount: 200, refundCreditAmount: 50, refundedAmount: 50 };
+  const render = (locale, payment) => text(expand(Financial({ ...financialProps, locale, ownerRole: 'client',
+    customerChargesSummary: null, installationJob: { ...financialProps.installationJob,
+      status: 'CANCELED', payments: [payment], paymentSchedule: { installationCanceled: true, depositPaid: '0.00' } } })));
+  assert.match(render('en', deposit), /Project Total\$1000\.00.*Deposit retained for remeasurement\$200\.00/);
+  assert.match(render('es', deposit), /Total del proyecto\$1000\.00.*Depósito retenido por la nueva medición\$200\.00/);
+  for (const payment of [{ ...deposit, status: 'REFUNDED', netPaidBaseAmount: 0, refundCreditAmount: 250 },
+    { type: 'INSTALLATION_DEPOSIT', status: 'PAID' }, { ...deposit, status: 'CANCELED', netPaidBaseAmount: null }]) {
+    assert.doesNotMatch(render('en', payment), /Deposit retained|NaN/);
+  }
+});
+test('after cancellation a deposit refund cannot replace the material payment, including after a zero-dollar confirmation', () => {
+  const deposit = { type: 'INSTALLATION_DEPOSIT', status: 'PAID', baseAmount: 250, netPaidBaseAmount: 200, refundedAmount: 50 };
+  const props = { estimateStatus: 'Active', materialAmount: 1000, order: null, materialPayments: [deposit],
+    installationJob: { ...financialProps.installationJob, status: 'CANCELED', payments: [deposit] } };
+  assert.deepEqual([resolvePayment(props).type, resolvePayment(props).amount], ['MATERIAL', 1000]);
+  const action = resolvePayment({ ...props, estimateStatus: 'Pending order review',
+    materialPayments: [deposit, { type: 'INSTALLMENT', status: 'PAID', sequence: 1, baseAmount: 0 }],
+    paymentSchedule: { installationCanceled: true, next: { sequence: 1, status: 'DUE', amount: '500', balance: '500' } } });
+  assert.deepEqual([action.type, action.sequence, action.amount], ['INSTALLMENT', 1, 500]);
 });
 test('internal installation balance includes installation additions and custom charges, excluding permit and city additions', () => {
   const charges = { ...summary, lines: [...summary.lines,

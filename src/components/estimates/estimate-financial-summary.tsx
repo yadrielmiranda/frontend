@@ -16,7 +16,7 @@ import type {
   InstallationQuote,
 } from "@/lib/types";
 import { formatMoney, roundMoney } from "@/lib/formatters";
-import { paidBaseFor, paidInstallationCredit } from "@/lib/installation-flow";
+import { netInstallationDeposit, paidBaseFor, paidInstallationCredit } from "@/lib/installation-flow";
 import { additionalServiceTotals } from "@/lib/installation-service-totals";
 import { customerChargeAdditions } from "@/lib/customer-charge-additions";
 import { canSetCustomerOnEstimate } from "@/lib/rbac";
@@ -399,7 +399,7 @@ export function EstimateFinancialSummary({
       : numberValue(manualDiscount?.city.total ?? activeJob.permit.cityFee);
   const retainedDeposit =
     installationJob?.status === "CANCELED"
-      ? paidBaseFor(installationJob, "INSTALLATION_DEPOSIT")
+      ? netInstallationDeposit(installationJob)
       : 0;
   const depositPaid = activeJob
     ? paidBaseFor(activeJob, "INSTALLATION_DEPOSIT")
@@ -413,7 +413,7 @@ export function EstimateFinancialSummary({
       numberValue(manualDiscount?.permit.discount) +
       numberValue(manualDiscount?.city.discount)
     : 0;
-  const sharedChargesTotal = roundMoney(quoteTotal + permitFee + (cityFee ?? 0) + retainedDeposit);
+  const sharedChargesTotal = roundMoney(quoteTotal + permitFee + (cityFee ?? 0));
   const internalServiceTotal = sharedChargesTotal + (manualDiscount?.payer === 'CUSTOMER' ? serviceDiscount : 0);
   const customerChargesTotal =
     isExternalDealer && customerChargesSummary
@@ -730,16 +730,6 @@ export function EstimateFinancialSummary({
           )}
         </div>
 
-        {retainedDeposit > 0 && (
-          <div className="rounded-lg border px-4 py-3">
-            <h4 className="mb-1 text-sm font-semibold">{t("Other charges")}</h4>
-            <SummaryRow
-              label={t("Non-refundable deposit retained")}
-              value={formatMoney(retainedDeposit)}
-            />
-          </div>
-        )}
-
         <ManualDiscountSummary locale={locale} summary={manualDiscount} />
         <EstimateFulfillmentSummary locale={locale} selection={fulfillment?.choice ? {
           choice: fulfillment.choice, deliveryTotal: fulfillment.pricing?.total ?? null,
@@ -787,6 +777,15 @@ export function EstimateFinancialSummary({
             </p>
           )}
         </div>
+
+        {retainedDeposit > 0 && (
+          <div className="rounded-lg border px-4 py-3">
+            <SummaryRow label={t("Deposit retained for remeasurement")} value={formatMoney(retainedDeposit)} />
+            <p className="text-xs text-muted-foreground">
+              {t("This deposit was already paid. It is separate from the project total and does not reduce the material balance.")}
+            </p>
+          </div>
+        )}
 
         {showNetworkProfit ? (
           <NetworkProfitBreakdownCard locale={locale} breakdown={networkProfitBreakdown} isAdmin={isAdmin} participantProfits={participantProfits} dealerCompanyMaterialProfit={companyMaterial} pendingChanges={earningsPending || serviceEarningsPending || Boolean(revisionTotals)} />

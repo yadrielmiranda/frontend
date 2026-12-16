@@ -89,6 +89,7 @@ import {
   installationPermitStatusLabel,
   installationQuoteStatusLabel,
   installationStageLabel,
+  netInstallationDeposit,
   paidBaseFor,
 } from "@/lib/installation-flow";
 import { PieceModal } from "@/components/estimates/piece-modal";
@@ -923,6 +924,13 @@ export function InstallationDetailClient({
   const selectedService =
     serviceChoices.find((service) => service.id === Number(serviceId)) ?? null;
   const depositPaid = paidBaseFor(job, "INSTALLATION_DEPOSIT");
+  const netDeposit = netInstallationDeposit(job);
+  const cancellationNotice = netDeposit > 0
+    ? t(
+        `The project will continue with materials only. The ${money(netDeposit)} deposit will be retained for remeasurement and will not reduce the material balance.`,
+        `El proyecto seguirá solo con los materiales. El depósito de ${money(netDeposit)} se retendrá por la nueva medición y no reducirá el saldo de materiales.`,
+      )
+    : t("The estimate will continue with materials only.", "La cotización seguirá solo con los materiales.");
   const canManageAdditionalServices =
     !estimateCanceled &&
     !["COMPLETED", "CANCELED"].includes(job.status) &&
@@ -2089,12 +2097,7 @@ export function InstallationDetailClient({
               <Card className="border-red-200">
                 <CardHeader>
                   <CardTitle>{t("Cancel installation", "Cancelar instalación")}</CardTitle>
-                  <CardDescription>
-                    {t(
-                      `The estimate or order will continue with material only. The ${money(depositPaid)} installation deposit remains non-refundable.`,
-                      `La cotización o la orden seguirá solo con los materiales. El depósito de instalación de ${money(depositPaid)} no es reembolsable.`,
-                    )}
-                  </CardDescription>
+                  <CardDescription>{cancellationNotice}</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-3">
                   <Textarea
@@ -2146,10 +2149,7 @@ export function InstallationDetailClient({
         onConfirm={cancelPaidInstallation}
         lang={locale}
         title={t("Cancel this installation?", "¿Cancelar esta instalación?")}
-        description={t(
-          `The ${money(depositPaid)} paid deposit will remain non-refundable. The estimate or order will continue with material only.`,
-          `El depósito pagado de ${money(depositPaid)} no es reembolsable. La cotización o la orden seguirá solo con los materiales.`,
-        )}
+        description={cancellationNotice}
         cancelText={t("Cancel", "Volver")}
         confirmText={t("Cancel installation", "Cancelar instalación")}
       />

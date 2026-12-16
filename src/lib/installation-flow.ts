@@ -175,6 +175,14 @@ export function paidBaseFor(job: InstallationJob, type: PaymentType): number {
     .reduce((sum, payment) => sum + paidPrincipal(payment) + Number(payment.refundCreditAmount ?? 0), 0);
 }
 
+// El importe retenido excluye los recargos y las reducciones aprobadas tras un reembolso.
+export function netInstallationDeposit(job: InstallationJob): number {
+  const net = job.payments
+    .filter(payment => payment.type === "INSTALLATION_DEPOSIT")
+    .reduce((sum, payment) => sum + paidPrincipal(payment), 0);
+  return Number.isFinite(net) ? Math.max(0, net) : 0;
+}
+
 export function hasStartedInstallationPayment(payments: EstimatePayment[]): boolean {
   return payments.some((payment) =>
     payment.status === "PAID" || payment.status === "REFUNDED" ||
