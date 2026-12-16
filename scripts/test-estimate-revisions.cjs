@@ -7,13 +7,14 @@ const { harness, load, text, all, flush, deferred } = new Function('require', '_
 const tests = [], test = (name, run) => tests.push({ name, run });
 const browser = global.window;
 global.window = { confirm: () => true, setInterval: () => 1, addEventListener() {}, removeEventListener() {} };
+const apiBase = load('app/api/_base.ts');
 const customerModule = load('components/estimates/material-revisions/revision-customer-details.tsx');
 const customer = { name: 'Existing estimate', firstName: 'Jo', lastName: 'Owner', email: 'jo@example.test', phone: '+13055550100',
   street: '10 Original Street', addressLine2: 'Apt 4B', city: 'Miami', state: 'FL', postalCode: '33145' };
 const piece = { mark: 'W1', qty: 2, idProd: 1, idBrand: 1, idSyst: 1, idConf: 1, idFC: 1, idCryst: 1,
   width: '36', height: '48', dealerMarkup: 10 };
 const summary = { material: '100', installation: '50', servicesAndFees: '0', projectTotal: '150', paid: '75', approvedCredit: '0', balance: '75', creditBalance: '0', provisionalInstallation: true };
-const revision = { id: 9, version: 1, status: 'DRAFT', reason: 'Requested changes', createdAt: '2026-11-14T12:00:00Z',
+const revision = { id: 9, version: 1, reviewToken: 'a'.repeat(64), status: 'DRAFT', reason: 'Requested changes', createdAt: '2026-11-14T12:00:00Z',
   canEdit: true, canApprove: false, canCancel: true, requiresSignature: false, original: summary, revised: summary, items: [], customer: null, originalCustomer: null };
 const base = { estimateId: 215, estimateNumber: '191124', orderId: null, installationId: 30, isOwner: true,
   canBegin: true, canReviseExisting: true, canEditCustomer: true, canRemovePieces: true, canChangeQuantity: true,
@@ -39,12 +40,12 @@ function client(patch = {}, api = {}, extraProps = {}) {
   };
   const h = harness('components/estimates/material-revisions/material-revision-client.tsx', 'MaterialRevisionClient', {
     initialData: data, ...catalogs, ...extraProps,
-  }, { '@/app/api/material-revisions.api': methods,
+  }, { '@/app/api/material-revisions.api': methods, '@/app/api/_base': apiBase,
     '@/contexts/PortalLanguageContext': { usePortalLanguage: () => ({ locale }) },
     '../piece-modal': { PieceModal: 'PieceModal' },
     './piece-values': load('components/estimates/material-revisions/piece-values.ts'),
     './revision-customer-details': { ...customerModule, RevisionCustomerDetails: 'RevisionCustomerDetails', RevisionCustomerComparison: 'RevisionCustomerComparison' },
-    '../piece-garage-design': {},
+    '../piece-garage-design': { pieceHasSolidGarageDesign: () => false, pieceFrameColor: () => ({}), garageDesignDescription: () => '' },
   });
   h.render();
   return { ...h, calls, customerEditor: () => h.find(node => node.type === 'RevisionCustomerDetails'),
@@ -336,6 +337,155 @@ test('owner approval and required signature remain available for an existing sub
   assert.ok(text(f.render()).includes('until the customer signs the updated agreement'));
   f.find(node => node.type === 'input' && node.props.type === 'checkbox').props.onChange({ target: { checked: true } }); f.render();
   await f.click('Accept revision'); await f.settle(); assert.equal(f.calls.at(-1).decision, 'APPROVE');
+});
+function proposal(qty, reviewToken, pending = false, id = revision.id, price = 50) {
+  const subtotal = qty * price;
+  return { ...base, canBegin: false, canEditCustomer: false, canReviseExisting: false, canChangeQuantity: false, canRemovePieces: false,
+    current: { ...revision, id, version: id === revision.id ? 1 : 2, reviewToken, status: pending ? 'PENDING_APPROVAL' : 'DRAFT', canEdit: !pending, canApprove: pending,
+      items: [{ key: 'added', action: 'ADD', originalPieceId: null, label: 'New window', input: { ...piece, mark: 'W2', qty },
+        price: String(price), subtotal: String(subtotal), changeDescription: ['Added window'] }],
+      revised: { ...summary, material: String(100 + subtotal), projectTotal: String(150 + subtotal), balance: String(75 + subtotal) } } };
+}
+const reviewCheckbox = f => f.find(node => node.type === 'input' && node.props.type === 'checkbox').props;
+function acceptChanges(f) {
+  assert.ok(!reviewCheckbox(f).disabled);
+  reviewCheckbox(f).onChange({ target: { checked: true } });
+  assert.ok(!f.button('Accept revision').props.disabled);
+}
+function needsReview(f, qty) {
+  assert.equal(f.find(node => node.type?.name === 'Specifications').props.input.qty, qty);
+  assert.equal(reviewCheckbox(f).checked, false);
+  assert.equal(f.button('Accept revision').props.disabled, true);
+}
+const reviewApi = apiFetch => load('app/api/material-revisions.api.ts', { './_base': { ...apiBase, apiFetch } });
+test('draft consent follows the exact proposal, even when the revision id and version stay the same', () => {
+  const initial = proposal(2, revision.reviewToken);
+  const f = client(initial);
+  acceptChanges(f);
+  f.update({ initialData: structuredClone(initial) });
+  assert.equal(reviewCheckbox(f).checked, true);
+  f.update({ initialData: proposal(5, 'b'.repeat(64)) });
+  needsReview(f, 5);
+  acceptChanges(f);
+  f.update({ initialData: proposal(5, 'c'.repeat(64), false, revision.id, 60) });
+  needsReview(f, 5);
+});
+test('a grid type change is visible and clears consent even when the price and quantities stay the same', () => {
+  const grid = (idType, token) => {
+    const data = proposal(2, token);
+    data.current.items[0].input.muntin = { idPattern: 1, idType, panels: [{ panelLabel: 'A', horizontalLites: 2, verticalLites: 3 }] };
+    return data;
+  };
+  const f = client(grid(1, revision.reviewToken), {}, {
+    muntinPatterns: [{ id: 1, name: 'Regular' }], muntinTypes: [{ id: 1, name: 'Flat' }, { id: 2, name: 'Contour' }],
+  });
+  const description = () => {
+    const spec = f.find(node => node.type?.name === 'Specifications');
+    return text(spec.type(spec.props));
+  };
+  assert.match(description(), /Regular · Flat · A: 2 × 3/);
+  acceptChanges(f);
+  f.update({ initialData: grid(2, 'b'.repeat(64)) });
+  needsReview(f, 2);
+  assert.match(description(), /Regular · Contour · A: 2 × 3/);
+});
+test('staff request owner approval with the reviewed draft token and never approve on behalf of the owner', async () => {
+  const draft = { ...proposal(3, 'd'.repeat(64)), isOwner: false, canEditCustomer: true, canReviseExisting: true, canChangeQuantity: true, canRemovePieces: true };
+  const calls = [];
+  const f = client(draft, reviewApi(async (url, options) => {
+    calls.push([options.method, url, options.body]);
+    return { ...draft, current: { ...draft.current, status: 'PENDING_APPROVAL', canEdit: false, reviewToken: undefined } };
+  }));
+  assert.equal(f.button('Request owner approval').props.disabled, true);
+  reviewCheckbox(f).onChange({ target: { checked: true } });
+  assert.equal(f.button('Request owner approval').props.disabled, false);
+  await f.click('Request owner approval'); await f.settle();
+  assert.deepEqual(calls, [['POST', '/api/estimates/215/material-revisions/9/submit', { accepted: true, reviewToken: draft.current.reviewToken }]]);
+  assert.ok(!text(f.render()).includes('Accept revision'));
+});
+test('polling a replacement proposal for the same owner requires fresh consent before approval', async () => {
+  const interval = window.setInterval, previousDocument = global.document;
+  let poll, current = proposal(2, revision.reviewToken, true);
+  const calls = [];
+  try {
+    global.document = { hidden: false };
+    window.setInterval = fn => { poll = fn; return 1; };
+    const f = client(current, reviewApi(async (url, options) => {
+      if (options.method === 'POST') calls.push([url, options.body]);
+      return structuredClone(current);
+    }));
+    acceptChanges(f);
+    await poll(); await f.settle();
+    assert.equal(reviewCheckbox(f).checked, true);
+    current = proposal(5, 'c'.repeat(64), true, 10);
+    await poll(); await f.settle();
+    needsReview(f, 5);
+    assert.deepEqual(calls, []);
+    acceptChanges(f);
+    await f.click('Accept revision'); await f.settle();
+    assert.deepEqual(calls, [['/api/estimates/215/material-revisions/10/decision', { decision: 'APPROVE', accepted: true, reviewToken: current.current.reviewToken }]]);
+    f.unmount();
+  } finally {
+    window.setInterval = interval;
+    if (previousDocument === undefined) delete global.document; else global.document = previousDocument;
+  }
+});
+for (const pending of [false, true]) for (const locale of ['en', 'es']) {
+  const action = pending ? 'decision' : 'submit';
+  test(`stale ${action} reloads without retrying and requires renewed consent${pending ? ' after a failed refresh' : ''} (${locale})`, async () => {
+    const initial = proposal(2, revision.reviewToken, pending);
+    const updated = proposal(5, 'b'.repeat(64), pending, pending ? 10 : 9);
+    const calls = [], root = '/api/estimates/215/material-revisions';
+    const f = client(initial, reviewApi(async (url, options) => {
+      calls.push([options.method ?? 'GET', url, options.body]);
+      if (options.method === 'POST' && calls.length === 1)
+        throw new apiBase.ApiError('Review the changed proposal.', 409, { code: 'MATERIAL_REVISION_CHANGED' });
+      if (pending && calls.length === 2) throw new Error('Offline');
+      return structuredClone(updated);
+    }));
+    const payload = reviewToken => ({ ...(pending ? { decision: 'APPROVE' } : {}), accepted: true, reviewToken });
+    f.changePortalLanguage(locale);
+    acceptChanges(f);
+    await f.click('Accept revision'); await f.settle();
+    assert.deepEqual(calls, [['POST', `${root}/9/${action}`, payload(revision.reviewToken)], ['GET', root, undefined]]);
+    const alert = text(f.find(node => node.props?.role === 'alert'));
+    const message = pending
+      ? { en: /could not be loaded.*refresh/i, es: /no se pudo cargar.*actualiza/i }
+      : { en: /review the updated details and total/i, es: /revisa los datos actualizados y el total/i };
+    assert.match(alert, message[locale]);
+    if (pending) {
+      needsReview(f, 2);
+      assert.equal(reviewCheckbox(f).disabled, true);
+      await f.click('Refresh'); await f.settle();
+    }
+    needsReview(f, 5);
+    acceptChanges(f);
+    await f.click('Accept revision'); await f.settle();
+    assert.deepEqual(calls.at(-1), ['POST', `${root}/${updated.current.id}/${action}`, payload(updated.current.reviewToken)]);
+    assert.equal(calls.length, pending ? 4 : 3);
+  });
+}
+test('a revision canceled before the owner confirms disappears after a closed-revision conflict', async () => {
+  const initial = proposal(2, revision.reviewToken, true);
+  const calls = [];
+  const f = client(initial, reviewApi(async (_url, options) => {
+    calls.push(options.method ?? 'GET');
+    if (options.method === 'POST') throw new apiBase.ApiError('This revision is already closed.', 409);
+    return { ...initial, current: null };
+  }));
+  acceptChanges(f);
+  await f.click('Accept revision'); await f.settle();
+  assert.deepEqual(calls, ['POST', 'GET']);
+  assert.ok(!text(f.render()).includes('Accept revision'));
+});
+test('reject and cancel decisions do not send consent or a review token', async () => {
+  for (const decision of ['REJECT', 'CANCEL']) {
+    const data = proposal(2, revision.reviewToken, decision === 'REJECT');
+    const calls = [];
+    const f = client(data, reviewApi(async (url, options) => { calls.push([url, options.body]); return data; }));
+    await f.click(decision === 'REJECT' ? 'Reject revision' : 'Cancel revision'); await f.settle();
+    assert.deepEqual(calls, [['/api/estimates/215/material-revisions/9/decision', { decision, accepted: false }]]);
+  }
 });
 test('customer comparisons show only changed values, including explicit clearing', () => {
   const result = customerModule.RevisionCustomerComparison({ before: customer, after: { ...customer, addressLine2: '', city: 'El Portal' } });

@@ -22,6 +22,7 @@ export type MaterialRevisionItem = {
 };
 export type MaterialRevision = {
   id: number; version: number; status: MaterialRevisionStatus; reason: string;
+  reviewToken?: string;
   createdAt: string; submittedAt: string | null; approvedAt: string | null;
   appliedAt: string | null; closedAt: string | null; requiresSignature: boolean;
   canEdit: boolean; canApprove: boolean; canCancel: boolean;
@@ -51,10 +52,13 @@ export const saveMaterialRevisionPiece = (id: number, revisionId: number, input:
   apiFetch<MaterialRevisionsData>(`${url(id)}/${revisionId}/pieces`, { method: "POST", body: input, timeoutMs: 120000 });
 export const removeMaterialRevisionItem = (id: number, revisionId: number, key: string) =>
   apiFetch<MaterialRevisionsData>(`${url(id)}/${revisionId}/items/${encodeURIComponent(key)}`, { method: "DELETE", timeoutMs: 120000 });
-export const submitMaterialRevision = (id: number, revisionId: number, accepted: boolean) =>
-  apiFetch<MaterialRevisionsData>(`${url(id)}/${revisionId}/submit`, { method: "POST", body: { accepted }, timeoutMs: 120000 });
-export const decideMaterialRevision = (id: number, revisionId: number, decision: "APPROVE" | "REJECT" | "CANCEL", accepted = false) =>
-  apiFetch<MaterialRevisionsData>(`${url(id)}/${revisionId}/decision`, { method: "POST", body: { decision, accepted }, timeoutMs: 120000 });
+export const submitMaterialRevision = (id: number, revisionId: number, accepted: boolean, reviewToken: string) =>
+  apiFetch<MaterialRevisionsData>(`${url(id)}/${revisionId}/submit`, { method: "POST", body: { accepted, reviewToken }, timeoutMs: 120000 });
+export const decideMaterialRevision = (id: number, revisionId: number, ...action: ["APPROVE", true, string] | ["REJECT" | "CANCEL"]) => {
+  const [decision, accepted = false, reviewToken] = action;
+  const body = decision === "APPROVE" ? { decision, accepted, reviewToken } : { decision, accepted };
+  return apiFetch<MaterialRevisionsData>(`${url(id)}/${revisionId}/decision`, { method: "POST", body, timeoutMs: 120000 });
+};
 export const removeMaterialRevisionPiece = (id: number, revisionId: number, originalPieceId: number) =>
   apiFetch<MaterialRevisionsData>(`${url(id)}/${revisionId}/remove-piece`, { method: "POST", body: { originalPieceId }, timeoutMs: 120000 });
 export const saveMaterialRevisionCustomer = (id: number, revisionId: number, customer: Partial<MaterialRevisionCustomer>) =>

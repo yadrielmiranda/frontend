@@ -10,6 +10,7 @@ import type { PieceFormProps } from "../piece-form";
 import type { PieceFormValues } from "../types";
 import type { CreatePieceData } from "@/lib/types";
 import { BackLink } from "@/components/navigation/back-link";
+import { isApiError } from "@/app/api/_base";
 import { revisionPieceForm, revisionPieceInput } from "./piece-values";
 import { garageDesignDescription, pieceFrameColor, pieceHasSolidGarageDesign } from "../piece-garage-design";
 import { RevisionCustomerComparison, RevisionCustomerDetails, revisionCustomerChanges } from "./revision-customer-details";
@@ -80,7 +81,9 @@ function Specifications({ input, catalogs }: { input: CreatePieceData; catalogs:
     {!!input.idCryst && <p>{!hasSolidDesign && <>Glass: {catalogs.crystals.find(item => item.id === input.idCryst)?.glass ?? "—"} · </>}Screen: {input.screen ? "Yes" : "No"}</p>}
     {input.leftPanels != null || input.rightPanels != null || input.panelCount != null ? <p>Panels: {input.panelCount ?? "—"} · Left: {input.leftPanels ?? "—"} · Right: {input.rightPanels ?? "—"}</p> : null}
     {input.horizontalHeights?.length ? <p>Horizontal heights: {input.horizontalHeights.join(", ")} in</p> : null}
-    {input.muntin && <p>Grid: {catalogs.muntinPatterns.find(item => item.id === input.muntin?.idPattern)?.name ?? "Selected pattern"}{input.muntin.panels.map(part => ` · ${part.panelLabel}: ${part.horizontalLites} × ${part.verticalLites}`).join("")}</p>}
+    {input.muntin && <p>Grid: {catalogs.muntinPatterns.find(item => item.id === input.muntin?.idPattern)?.name ?? "Selected pattern"}
+      {input.muntin.idType != null && <> · {catalogs.muntinTypes.find(item => item.id === input.muntin?.idType)?.name ?? `Type #${input.muntin.idType}`}</>}
+      {input.muntin.panels.map(part => ` · ${part.panelLabel}: ${part.horizontalLites} × ${part.verticalLites}`).join("")}</p>}
   </div>;
 }
 
@@ -90,7 +93,7 @@ export function MaterialRevisionClient({ initialData, readOnly = false, ...catal
   const [data, setData] = useState(initialData);
   const [reason, setReason] = useState("");
   const [factoryConfirmed, setFactoryConfirmed] = useState(false);
-  const [accepted, setAccepted] = useState(false);
+  const [acceptedToken, setAcceptedToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -112,6 +115,8 @@ export function MaterialRevisionClient({ initialData, readOnly = false, ...catal
   }, [catalogs.productsWithBrands, data.estimateId, revisionId, editor]);
   const canEdit = Boolean(current?.canEdit && !readOnly);
   const canApprove = Boolean(current?.canApprove && !readOnly);
+  const reviewToken = (canEdit || canApprove) ? current?.reviewToken : undefined;
+  const accepted = !!reviewToken && acceptedToken === reviewToken;
   const effectiveCustomer = data.customer ?? data.currentCustomer;
   const customerDirty = Boolean(canEdit && data.canEditCustomer && effectiveCustomer && customerDraft && revisionCustomerChanges(effectiveCustomer, customerDraft).length);
   const customerDirtyRef = useRef(customerDirty);
@@ -131,9 +136,12 @@ export function MaterialRevisionClient({ initialData, readOnly = false, ...catal
     const sequence = operationSequence;
     sequence.current++;
     operationPending.current = false;
-    setBusy(false); setAccepted(false); setEditor(null); setPieceId(""); setError("");
+    setBusy(false); setAcceptedToken(null); setEditor(null); setPieceId(""); setError("");
     return () => { mounted.current = false; sequence.current++; };
   }, [initialData.estimateId]);
+  useEffect(() => {
+    setAcceptedToken(null);
+  }, [reviewToken]);
   useEffect(() => {
     if (draftContext.current === customerContext) return;
     draftContext.current = customerContext;
@@ -148,7 +156,7 @@ export function MaterialRevisionClient({ initialData, readOnly = false, ...catal
     }, 30000);
     return () => { alive = false; clearInterval(timer); };
   }, [current, readOnly, busy, editor, data.estimateId]);
-  const update = async (operation: () => Promise<MaterialRevisionsData>, success?: string) => {
+  const update = async (operation: () => Promise<MaterialRevisionsData>, options: { success?: string; confirming?: boolean } = {}) => {
     if (busy || operationPending.current) return false;
     const request = ++operationSequence.current;
     const estimateId = data.estimateId;
@@ -158,11 +166,39 @@ export function MaterialRevisionClient({ initialData, readOnly = false, ...catal
     try {
       const next = await operation();
       if (!isCurrent()) return false;
-      setData(next); setAccepted(false); if (success) toast.success(success); return next;
+      setData(next); setAcceptedToken(null); if (options.success) toast.success(options.success); return next;
     } catch (e) {
-      if (isCurrent()) { const message = e instanceof Error ? e.message : "The revision could not be saved."; setError(message); toast.error(message); }
+      if (!isCurrent()) return false;
+      let message = e instanceof Error ? e.message : "The revision could not be saved.";
+      if (options.confirming && isApiError(e) && e.status === 409) {
+        setAcceptedToken(null);
+        const latest = await getMaterialRevisions(estimateId).catch(() => null);
+        if (!isCurrent()) return false;
+        if (latest) {
+          setData(latest);
+          if (!latest.current?.reviewToken) {
+            message = spanish ? "Esta revisión ya no está disponible para confirmar." : "This revision is no longer available for confirmation.";
+          } else if (latest.current.reviewToken !== reviewToken ||
+              (e.data && typeof e.data === "object" && "code" in e.data && e.data.code === "MATERIAL_REVISION_CHANGED")) {
+            message = spanish
+              ? "La revisión de materiales cambió. Revisa los datos actualizados y el total antes de confirmar."
+              : "The material revision has changed. Review the updated details and total before confirming.";
+          }
+        } else {
+          setData(previous => previous.current ? { ...previous, current: { ...previous.current, reviewToken: undefined } } : previous);
+          message = spanish
+            ? "La revisión cambió y no se pudo cargar. Actualiza la página antes de confirmar."
+            : "The revision changed and could not be loaded. Refresh before confirming.";
+        }
+      }
+      setError(message); toast.error(message);
       return false;
     } finally { if (isCurrent()) { operationPending.current = false; setBusy(false); } }
+  };
+  const confirmReview = () => {
+    if (!current || !acceptedToken || !accepted || customerDirty || editor) return;
+    if (canEdit) void update(() => submitMaterialRevision(data.estimateId, current.id, true, acceptedToken), { confirming: true });
+    else if (canApprove) void update(() => decideMaterialRevision(data.estimateId, current.id, "APPROVE", true, acceptedToken), { confirming: true });
   };
   const openPiece = (input?: CreatePieceData, originalPieceId?: number, itemKey?: string) => {
     if (!canEdit || busy || customerDirty) return;
@@ -173,23 +209,23 @@ export function MaterialRevisionClient({ initialData, readOnly = false, ...catal
     if (!current || !editor || !canEdit) return;
     if (await update(() => saveMaterialRevisionPiece(data.estimateId, current.id, {
       originalPieceId: editor.originalPieceId, itemKey: editor.itemKey, piece: revisionPieceInput(values, catalogs.productsWithBrands),
-    }), spanish ? "La pieza se guardó en la revisión. El material original se conserva." : "Piece saved in the revision. Original material remains unchanged.")) setEditor(null);
+    }), { success: spanish ? "La pieza se guardó en la revisión. El material original se conserva." : "Piece saved in the revision. Original material remains unchanged." })) setEditor(null);
   };
   const saveCustomer = async () => {
     if (!current || !canEdit || !data.canEditCustomer || !effectiveCustomer || !customerDraft || !customerDirty) return;
     const patch = Object.fromEntries(revisionCustomerChanges(effectiveCustomer, customerDraft).map(({ key }) => [key, customerDraft[key].trim()]));
     if ("name" in patch && !patch.name) { setError("Enter the estimate name."); return; }
-    const next = await update(() => saveMaterialRevisionCustomer(data.estimateId, current.id, patch), "Customer changes saved in the revision.");
+    const next = await update(() => saveMaterialRevisionCustomer(data.estimateId, current.id, patch), { success: "Customer changes saved in the revision." });
     if (next) setCustomerDraft(next.customer ?? next.currentCustomer);
   };
   const proposeRemoval = async () => {
     if (!current || !canEdit || !data.canRemovePieces || customerDirty || !selectedPiece) return;
     if (!window.confirm(`Remove ${selectedPiece.label} (${selectedPiece.input.qty} units) from the proposed revision? The current piece stays in place until approval.`)) return;
-    if (await update(() => removeMaterialRevisionPiece(data.estimateId, current.id, selectedPiece.id), "Piece removal added to the revision.")) setPieceId("");
+    if (await update(() => removeMaterialRevisionPiece(data.estimateId, current.id, selectedPiece.id), { success: "Piece removal added to the revision." })) setPieceId("");
   };
   const confirmDecision = (decision: "CANCEL" | "REJECT") => {
     if (!current || readOnly || (decision === "CANCEL" ? !current.canCancel : !canApprove) || !window.confirm(`${decision === "CANCEL" ? "Cancel" : "Reject"} this revision? The current estimate and payments will remain unchanged.`)) return;
-    void update(() => decideMaterialRevision(data.estimateId, current.id, decision), "Revision closed. Original material and payments preserved.");
+    void update(() => decideMaterialRevision(data.estimateId, current.id, decision), { success: "Revision closed. Original material and payments preserved." });
   };
   const itemCard = (item: MaterialRevisionItem, editable: boolean) => <article key={item.key} className="rounded-lg border p-4">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-wide">{item.action === "REMOVE" ? "Piece removal" : item.action === "ADD" ? "New piece" : "Changed piece"}</p><h3 className="mt-1 font-semibold">{item.label}</h3></div>
@@ -226,7 +262,7 @@ export function MaterialRevisionClient({ initialData, readOnly = false, ...catal
       <p className="whitespace-pre-wrap text-sm">{current.reason}</p>
       <p className="text-sm text-muted-foreground">Created {date(current.createdAt)}. Production and affected payments remain on hold while the revision is pending.</p>
       {canEdit && data.canEditCustomer && customerDraft && <RevisionCustomerDetails value={customerDraft} disabled={busy || !!editor} dirty={customerDirty}
-        onChange={value => { setCustomerDraft(value); setAccepted(false); }} onSave={() => void saveCustomer()} onDiscard={() => setCustomerDraft(effectiveCustomer)} />}
+        onChange={value => { setCustomerDraft(value); setAcceptedToken(null); }} onSave={() => void saveCustomer()} onDiscard={() => setCustomerDraft(effectiveCustomer)} />}
       <RevisionCustomerComparison before={current.originalCustomer} after={current.customer} />
       <h3 className="text-lg font-semibold">Pieces</h3>
       {customerDirty && <p role="status" className="text-sm text-amber-900">Save or discard customer changes before editing pieces or submitting the revision.</p>}
@@ -247,10 +283,12 @@ export function MaterialRevisionClient({ initialData, readOnly = false, ...catal
       <h3 className="text-lg font-semibold">Review changes</h3>
       <Totals before={current.original} after={current.revised} dealerPricing={data.dealerPricing} />
       {(canEdit || canApprove) && (current.items.length > 0 || customerChanged) && <div className="space-y-4 border-t pt-4">
-        <label className="flex items-start gap-3 text-sm"><input type="checkbox" className="mt-1" disabled={busy || customerDirty} checked={accepted} onChange={event => setAccepted(event.target.checked)} /><span>{data.isOwner ? "I accept the listed customer details, piece changes, quantities, installation and updated project total." : "I have reviewed the listed changes and totals and will submit them to the estimate owner for approval."}</span></label>
+        <label className="flex items-start gap-3 text-sm"><input type="checkbox" className="mt-1" disabled={busy || customerDirty || !reviewToken} checked={accepted} onChange={event => setAcceptedToken(event.target.checked && reviewToken ? reviewToken : null)} /><span>{data.isOwner ? "I accept the listed customer details, piece changes, quantities, installation and updated project total." : "I have reviewed the listed changes and totals and will submit them to the estimate owner for approval."}</span></label>
         {current.requiresSignature && <p className="text-sm text-muted-foreground">A signed agreement already exists. These changes will not apply until the customer signs the updated agreement.</p>}
-        <div className="flex flex-wrap gap-3">{canEdit ? <Button disabled={busy || customerDirty || !accepted} onClick={() => { if (!customerDirty && accepted) void update(() => submitMaterialRevision(data.estimateId, current.id, accepted)); }}>{busy ? "Saving…" : data.isOwner ? "Accept revision" : "Request owner approval"}</Button>
-          : <><Button disabled={busy || !accepted} onClick={() => { if (accepted) void update(() => decideMaterialRevision(data.estimateId, current.id, "APPROVE", accepted)); }}>{busy ? "Saving…" : "Accept revision"}</Button><Button variant="outline" disabled={busy} onClick={() => confirmDecision("REJECT")}>Reject revision</Button></>}</div>
+        <div className="flex flex-wrap gap-3">
+          <Button disabled={busy || customerDirty || !accepted} onClick={confirmReview}>{busy ? "Saving…" : canEdit && !data.isOwner ? "Request owner approval" : "Accept revision"}</Button>
+          {canApprove && <Button variant="outline" disabled={busy} onClick={() => confirmDecision("REJECT")}>Reject revision</Button>}
+        </div>
       </div>}
       {current.status === "PENDING_APPROVAL" && !canApprove && <p className="rounded-lg border bg-slate-50 p-4 text-sm">The estimate owner must review and accept this revision. The current estimate has not changed.</p>}
       {current.status === "AWAITING_SIGNATURE" && <div className="space-y-3 rounded-lg border bg-slate-50 p-4"><p className="font-medium">Customer signature required</p><p className="text-sm">The owner has approved the revision. The original material and signed agreement remain in force until the customer signs the new version.</p>
