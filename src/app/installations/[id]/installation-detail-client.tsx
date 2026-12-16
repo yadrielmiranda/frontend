@@ -5,9 +5,11 @@ import { MaterialRevisionAccess } from "@/components/estimates/material-revision
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { isApiError } from "@/app/api/_base";
 import { usePortalLanguage } from "@/contexts/PortalLanguageContext";
-import { installationActionError } from "@/lib/installation-action-language";
+import { installationActionError, installationCancellationMessage } from "@/lib/installation-action-language";
 import { pieceFormText } from "@/lib/piece-form-language";
+import { isAdminRole, isOperatorRole } from "@/lib/rbac";
 import { toast } from "sonner";
 import {
   AlertTriangle,
@@ -884,8 +886,8 @@ export function InstallationDetailClient({
   } | null>(null);
 
   const estimateCanceled = job.estimate.status?.name === "Canceled";
-  const privileged = !estimateCanceled && (userRole === "admin" || userRole === "operator");
-  const admin = !estimateCanceled && userRole === "admin";
+  const admin = !estimateCanceled && isAdminRole(userRole);
+  const privileged = admin || (!estimateCanceled && isOperatorRole(userRole));
   const owner = !estimateCanceled && job.estimate.idUser === userId;
   const latest = job.quotes[0];
   const addedMeasurementId = addedPieceEditor?.measurementId;
@@ -924,6 +926,13 @@ export function InstallationDetailClient({
   const selectedService =
     serviceChoices.find((service) => service.id === Number(serviceId)) ?? null;
   const depositPaid = paidBaseFor(job, "INSTALLATION_DEPOSIT");
+  const cancellationBlock = privileged ? job.paidInstallationCancellationBlock : null;
+  const canCancelPaidInstallation = privileged && job.canCancelPaidInstallation === true &&
+    !cancellationBlock && depositPaid > 0 && paidBaseFor(job, "INSTALLATION") === 0;
+  useEffect(() => {
+    setCancelDialogOpen(false);
+    setCancellationReason("");
+  }, [canCancelPaidInstallation, job.id]);
   const netDeposit = netInstallationDeposit(job);
   const cancellationNotice = netDeposit > 0
     ? t(
@@ -944,7 +953,6 @@ export function InstallationDetailClient({
       "MEASUREMENT_SCHEDULED",
       "MEASUREMENT_PENDING",
     ].includes(job.status);
-  const installationPaid = paidBaseFor(job, "INSTALLATION");
   const permitUsesPaymentPlan = Boolean(job.paymentSchedule);
   const permitLocked = !permitUsesPaymentPlan && (job.payments ?? []).some(
     (payment) =>
@@ -1108,6 +1116,8 @@ export function InstallationDetailClient({
   };
 
   const cancelPaidInstallation = async () => {
+    if (!canCancelPaidInstallation || !cancelDialogOpen || busy) return;
+    setCancelDialogOpen(false);
     setBusy(true);
     try {
       const result = await cancelInstallation(
@@ -1124,6 +1134,10 @@ export function InstallationDetailClient({
       );
     } catch (error) {
       toast.error(installationActionError(locale, error));
+      // An order or payment may have changed while the confirmation was open.
+      if (isApiError(error) && (error.status === 400 || error.status === 409)) {
+        router.refresh();
+      }
     } finally {
       setBusy(false);
     }
@@ -2090,34 +2104,36 @@ export function InstallationDetailClient({
             </CardContent>
           </Card>
 
-          {privileged &&
-            depositPaid > 0 &&
-            installationPaid === 0 &&
-            !["CANCELED", "IN_PROGRESS", "COMPLETED"].includes(job.status) && (
-              <Card className="border-red-200">
-                <CardHeader>
-                  <CardTitle>{t("Cancel installation", "Cancelar instalación")}</CardTitle>
-                  <CardDescription>{cancellationNotice}</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  <Textarea
-                    value={cancellationReason}
-                    onChange={(event) =>
-                      setCancellationReason(event.target.value)
-                    }
-                    placeholder={t("Cancellation reason", "Motivo de la cancelación")}
-                  />
-                  <Button
-                    variant="destructive"
-                    className="w-full"
-                    disabled={busy}
-                    onClick={() => setCancelDialogOpen(true)}
-                  >
-                    {t("Cancel installation", "Cancelar instalación")}
-                  </Button>
-                </CardContent>
-              </Card>
-            )}
+          {cancellationBlock && (
+            <p role="status" className="rounded-lg border bg-muted/40 p-4 text-sm text-muted-foreground">
+              {installationCancellationMessage(locale, cancellationBlock)}
+            </p>
+          )}
+          {canCancelPaidInstallation && (
+            <Card className="border-red-200">
+              <CardHeader>
+                <CardTitle>{t("Cancel installation", "Cancelar instalación")}</CardTitle>
+                <CardDescription>{cancellationNotice}</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <Textarea
+                  value={cancellationReason}
+                  onChange={(event) =>
+                    setCancellationReason(event.target.value)
+                  }
+                  placeholder={t("Cancellation reason", "Motivo de la cancelación")}
+                />
+                <Button
+                  variant="destructive"
+                  className="w-full"
+                  disabled={busy}
+                  onClick={() => setCancelDialogOpen(true)}
+                >
+                  {t("Cancel installation", "Cancelar instalación")}
+                </Button>
+              </CardContent>
+            </Card>
+          )}
 
           {quoteHistory.length > 1 && (
             <Card>
@@ -2143,16 +2159,18 @@ export function InstallationDetailClient({
 
       {admin && <PaymentScheduleView schedule={job.paymentSchedule} locale={locale} />}
 
-      <DeleteConfirmationDialog
-        isOpen={cancelDialogOpen}
-        onClose={() => setCancelDialogOpen(false)}
-        onConfirm={cancelPaidInstallation}
-        lang={locale}
-        title={t("Cancel this installation?", "¿Cancelar esta instalación?")}
-        description={cancellationNotice}
-        cancelText={t("Cancel", "Volver")}
-        confirmText={t("Cancel installation", "Cancelar instalación")}
-      />
+      {canCancelPaidInstallation && (
+        <DeleteConfirmationDialog
+          isOpen={cancelDialogOpen}
+          onClose={() => setCancelDialogOpen(false)}
+          onConfirm={cancelPaidInstallation}
+          lang={locale}
+          title={t("Cancel this installation?", "¿Cancelar esta instalación?")}
+          description={cancellationNotice}
+          cancelText={t("Cancel", "Volver")}
+          confirmText={t("Cancel installation", "Cancelar instalación")}
+        />
+      )}
 
       {addedPieceEditor && (
         <PieceModal

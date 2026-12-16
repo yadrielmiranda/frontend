@@ -884,7 +884,18 @@ export interface InstallationAppointment {
   respondedBy?: { id: number; firstName: string; lastName: string } | null;
 }
 
+export type PaidInstallationCancellationBlock =
+  | "ORDER_WITH_PLAN"
+  | "OPEN_CHECKOUT"
+  | "MATERIAL_REVISION"
+  | "INSTALLATION_PAID"
+  | "IN_PROGRESS"
+  | "COMPLETED"
+  | "DEPOSIT_REFUNDED";
+
 export interface InstallationJob {
+  canCancelPaidInstallation?: boolean;
+  paidInstallationCancellationBlock?: PaidInstallationCancellationBlock | null;
   installationProcessingSummary?: InstallationProcessingSummary | null;
   customerChargesSummary?: EstimateCustomerChargeSummary | null;
   installationAddress?: InstallationAddress | null;

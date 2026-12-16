@@ -1,5 +1,41 @@
 import type { CompanyLocale } from "@/components/company/company-content";
 import { estimateActionError } from "./estimate-action-language";
+import type { PaidInstallationCancellationBlock } from "./types";
+
+const cancellationMessages: Record<PaidInstallationCancellationBlock, Record<CompanyLocale, string>> = {
+  ORDER_WITH_PLAN: {
+    en: "Installation cannot be canceled because it is part of the payment plan for an existing order.",
+    es: "No se puede cancelar la instalación porque forma parte del plan de pagos de una orden ya creada.",
+  },
+  OPEN_CHECKOUT: {
+    en: "Installation cannot be canceled while there is a payment in progress.",
+    es: "No se puede cancelar la instalación mientras haya un pago en curso.",
+  },
+  MATERIAL_REVISION: {
+    en: "Installation cannot be canceled while a material revision is pending.",
+    es: "No se puede cancelar la instalación mientras haya una revisión de materiales pendiente.",
+  },
+  INSTALLATION_PAID: {
+    en: "Installation cannot be canceled because its balance has been paid.",
+    es: "No se puede cancelar la instalación porque ya se pagó el saldo.",
+  },
+  IN_PROGRESS: {
+    en: "Installation cannot be canceled once work has started.",
+    es: "No se puede cancelar la instalación porque el trabajo ya comenzó.",
+  },
+  COMPLETED: {
+    en: "Installation cannot be canceled once work is complete.",
+    es: "No se puede cancelar la instalación porque el trabajo ya terminó.",
+  },
+  DEPOSIT_REFUNDED: {
+    en: "Installation cannot be canceled here because the deposit was refunded.",
+    es: "No se puede cancelar la instalación desde aquí porque se reembolsó el depósito.",
+  },
+};
+
+export function installationCancellationMessage(locale: CompanyLocale, block: PaidInstallationCancellationBlock) {
+  return cancellationMessages[block]?.[locale];
+}
 
 // These messages originate in the installation workflow. Notes and other saved
 // project data are rendered directly and never pass through this lookup.
@@ -41,7 +77,8 @@ const workflowErrors = new Map<string, string>([
   ["This quote is not pending admin approval.", "Esta cotización ya no está pendiente de aprobación del administrador."],
   ["This material revision is not awaiting customer approval.", "Esta revisión de materiales ya no está pendiente de aprobación del cliente."],
   ["An installation in progress or completed cannot be canceled.", "Una instalación en curso o terminada ya no se puede cancelar."],
-  ["A placed order must keep its agreed installation scope. Use an approved change instead of removing installation.", "La orden ya se creó. Solicita un cambio aprobado para modificar la instalación acordada."],
+  [cancellationMessages.ORDER_WITH_PLAN.en, cancellationMessages.ORDER_WITH_PLAN.es],
+  ["Cancel the open checkout before canceling installation.", cancellationMessages.OPEN_CHECKOUT.es],
   ["Installation cannot be canceled after its balance has been paid.", "La instalación ya está pagada y no se puede cancelar."],
   ["Only administrators or the internal dealer who owns the estimate can waive the deposit.", "Solo un administrador o el distribuidor interno titular de la cotización puede eximir el depósito."],
   ["This exception is only available for dealer estimates.", "Esta excepción solo se aplica a cotizaciones de distribuidores."],
@@ -75,6 +112,9 @@ export function installationActionError(locale: CompanyLocale, error: unknown): 
   if (locale === "en") return message || "Could not update the installation.";
   const known = workflowErrors.get(message);
   if (known) return known;
+  if (/^Cancel the active \w+ checkout before canceling installation\.$/.test(message)) {
+    return cancellationMessages.OPEN_CHECKOUT.es;
+  }
   const pending = /^(\d+) opening\(s\) still require field measurement\.$/.exec(message);
   if (pending) return pending[1] === "1" ? "Falta medir una abertura en obra." : `Faltan por medir ${pending[1]} aberturas en obra.`;
   return estimateActionError(locale, error, message || "No se pudo actualizar la instalación.");

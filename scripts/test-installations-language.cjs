@@ -34,43 +34,62 @@ function descendants(node) {
 }
 
 const flow = load(path.join(root, "lib/installation-flow.ts"));
+function detailRenderer(props, api, { refresh, onError = assert.fail } = {}) {
+  const states = [], effects = [];
+  let index, pending, dirty;
+  const { InstallationDetailClient } = load(path.join(root, "app/installations/[id]/installation-detail-client.tsx"), {
+    "@/contexts/PortalLanguageContext": { usePortalLanguage: () => ({ locale: props.locale }) },
+    "next/navigation": { useRouter: () => ({ refresh }) },
+    sonner: { toast: { success() {}, error: onError } },
+    "@/app/api/_base": { isApiError: error => error instanceof Error && typeof error.status === "number" },
+    "@/app/api/installations.api": api,
+    react: {
+      useEffect(run, deps) {
+        const key = index++, previous = effects[key];
+        if (!previous || deps.some((value, i) => !Object.is(value, previous[i]))) pending.push(run);
+        effects[key] = deps;
+      },
+      useMemo: calculate => calculate(),
+      useCallback: callback => callback,
+      useState(initial) {
+        const key = index++;
+        if (!(key in states)) states[key] = typeof initial === "function" ? initial() : initial;
+        return [states[key], value => {
+          const next = typeof value === "function" ? value(states[key]) : value;
+          if (!Object.is(next, states[key])) { states[key] = next; dirty = true; }
+        }];
+      },
+    },
+  });
+  return updates => {
+    Object.assign(props, updates);
+    let tree, count = 0;
+    do {
+      assert.ok(++count < 10, "Installation detail effects settle");
+      index = 0; pending = []; dirty = false;
+      tree = InstallationDetailClient({ services: [], returnHref: "/installations", ...props });
+      pending.forEach(run => run());
+    } while (dirty);
+    return descendants(tree);
+  };
+}
+
 test("switching languages in a job preserves appointment notes and the response sent to the API", () => {
   const calls = [];
-  let locale = "en";
-  let index = 0;
-  const states = [];
   const initialJob = {
     id: 7, estimateId: 12, status: "MEASUREMENT_SCHEDULED", requestedAt: "2026-01-01",
     measurements: [], quotes: [], payments: [], permit: null,
     estimate: { idUser: 4, number: "EST-8", customerFirstName: "April", customerLastName: "Green", user: { role: { name: "client" } } },
     appointments: [{ id: 31, type: "REMEASUREMENT", status: "PROPOSED", startsAt: "2026-02-02T18:00:00Z", note: "Use the side door" }],
   };
-  const { InstallationDetailClient } = load(path.join(root, "app/installations/[id]/installation-detail-client.tsx"), {
-    "@/contexts/PortalLanguageContext": { usePortalLanguage: () => ({ locale }) },
-    "next/navigation": { useRouter: () => ({}) },
-    sonner: { toast: { success() {}, error: assert.fail } },
-    "@/app/api/installations.api": { async respondInstallationAppointment(...args) { calls.push(args); return initialJob; } },
-    react: {
-      useEffect() {},
-      useMemo: calculate => calculate(),
-      useCallback: callback => callback,
-      useState(initial) {
-        const key = index++;
-        if (!(key in states)) states[key] = typeof initial === "function" ? initial() : initial;
-        return [states[key], value => { states[key] = typeof value === "function" ? value(states[key]) : value; }];
-      },
-    },
+  const render = detailRenderer({ initialJob, userId: 4, userRole: "client", locale: "en" }, {
+    async respondInstallationAppointment(...args) { calls.push(args); return initialJob; },
   });
-  const render = () => {
-    index = 0;
-    return descendants(InstallationDetailClient({ initialJob, services: [], userId: 4, userRole: "client", returnHref: "/installations" }));
-  };
   const english = render();
   assert.ok(english.includes("Appointments"));
   const note = "I prefer Friday / después de las tres";
   english.find(node => node?.props?.placeholder === "Optional response").props.onChange({ target: { value: note } });
-  locale = "es";
-  const spanish = render();
+  const spanish = render({ locale: "es" });
   assert.ok(spanish.includes("Citas"));
   assert.ok(spanish.includes("Use the side door"));
   assert.ok(spanish.includes("April"));
@@ -89,6 +108,150 @@ test("all installation stages and revision reasons have English and Spanish labe
     }
   }
 });
+
+function paidInstallation({ order = false, plan = true, allowed, block = null, status } = {}) {
+  return {
+    id: 7, estimateId: 12, requestedAt: "2026-01-01", status: status ?? (order ? "SCHEDULED" : "MATERIAL_PAYMENT_PENDING"),
+    measurements: [], quotes: [], appointments: [], permit: null,
+    payments: [{ type: "INSTALLATION_DEPOSIT", status: "PAID", baseAmount: 250 }],
+    estimate: {
+      idUser: 4, number: "EST-8", user: { role: { name: "client" } },
+      status: { name: order ? "Ordered" : "Active" },
+      order: order ? { id: 18, status: { name: "Delivered" }, deliveries: [] } : null,
+      paymentPlanSnapshot: plan ? { version: 1 } : null,
+    },
+    canCancelPaidInstallation: allowed,
+    paidInstallationCancellationBlock: block,
+  };
+}
+
+for (const locale of ["en", "es"]) {
+  const es = locale === "es";
+  const cancel = es ? "Cancelar instalación" : "Cancel installation";
+  const button = nodes => nodes.find(n => n?.type === "Button" && n.props.children === cancel);
+  const reason = nodes => nodes.find(n => n?.props?.placeholder === (es ? "Motivo de la cancelación" : "Cancellation reason"));
+  const dialog = nodes => nodes.find(n => n?.type === "DeleteConfirmationDialog" && n.props.confirmText === cancel);
+  const text = nodes => nodes.filter(n => typeof n === "string").join(" ");
+  const notice = nodes => text(nodes.filter(n => n?.props?.role === "status").flatMap(descendants));
+  const blockedPrefix = es ? /No se puede cancelar la instalación/i : /Installation cannot be canceled/i;
+  const assertNoCancellation = nodes => {
+    assert.equal(button(nodes), undefined);
+    assert.equal(reason(nodes), undefined);
+    assert.equal(dialog(nodes), undefined);
+    assert.doesNotMatch(text(nodes), /will continue with materials only|seguirá solo con los materiales/i);
+  };
+
+  test(locale + " hides direct cancellation for an order with a plan while keeping installation controls", () => {
+    const initialJob = paidInstallation({ order: true, allowed: false, block: "ORDER_WITH_PLAN" });
+    const render = detailRenderer({ initialJob, userId: 1, userRole: "admin", locale }, { cancelInstallation: assert.fail });
+    const nodes = render();
+    assertNoCancellation(nodes);
+    assert.match(notice(nodes), blockedPrefix);
+    assert.match(notice(nodes), es ? /plan de pagos/i : /payment plan/i);
+    assert.ok(nodes.includes(es ? "Iniciar instalación" : "Start installation"));
+    assert.ok(nodes.some(n => n?.type === "Link" && n.props.href === "/orders/18"));
+  });
+
+  test(locale + " explains each cancellation block to staff and never offers a confirmation", () => {
+    const render = detailRenderer({ userId: 1, userRole: "admin", locale }, { cancelInstallation: assert.fail });
+    for (const [block, detail] of [
+      ["OPEN_CHECKOUT", es ? /pago en curso/i : /payment in progress/i],
+      ["MATERIAL_REVISION", es ? /revisión de materiales/i : /material revision/i],
+      ["DEPOSIT_REFUNDED", es ? /reembolsó el depósito/i : /deposit was refunded/i],
+      ["INSTALLATION_PAID", es ? /pagó el saldo/i : /balance has been paid/i],
+      ["IN_PROGRESS", es ? /trabajo ya comenzó/i : /work has started/i],
+      ["COMPLETED", es ? /trabajo ya terminó/i : /work is complete/i],
+    ]) {
+      const terminal = ["IN_PROGRESS", "COMPLETED"].includes(block);
+      const initialJob = paidInstallation({ allowed: false, block, order: terminal, plan: !terminal,
+        status: terminal ? block : undefined });
+      if (block === "OPEN_CHECKOUT") initialJob.estimate.payments = [
+        { type: "INSTALLMENT", status: "PENDING", stripeSessionId: "open" },
+      ];
+      if (block === "DEPOSIT_REFUNDED") Object.assign(initialJob.payments[0], {
+        status: "REFUNDED", netPaidBaseAmount: 0, refundCreditAmount: 250,
+      });
+      if (block === "INSTALLATION_PAID") initialJob.payments.push({ type: "INSTALLATION", status: "PAID", baseAmount: 0 });
+      const nodes = render({ initialJob });
+      assertNoCancellation(nodes);
+      assert.match(notice(nodes), blockedPrefix, block);
+      assert.match(notice(nodes), detail);
+    }
+  });
+
+  test(locale + " keeps staff cancellation controls and messages private", () => {
+    const render = detailRenderer({ userId: 4, locale }, { cancelInstallation: assert.fail });
+    for (const userRole of ["client", "dealer"]) {
+      for (const initialJob of [paidInstallation({ allowed: true }),
+        paidInstallation({ order: true, allowed: false, block: "ORDER_WITH_PLAN" })]) {
+        const nodes = render({ userRole, initialJob });
+        assertNoCancellation(nodes);
+        assert.doesNotMatch(text(nodes), blockedPrefix);
+      }
+    }
+  });
+
+  test(locale + " requires a current permission to confirm paid installation cancellation", () => {
+    const render = detailRenderer({ userId: 4, userRole: "operator", locale }, { cancelInstallation: assert.fail });
+    assertNoCancellation(render({ initialJob: paidInstallation() }));
+    const unpaid = paidInstallation({ allowed: false, status: "DEPOSIT_PAYMENT_PENDING" });
+    unpaid.payments = [];
+    const estimate = render({ initialJob: unpaid });
+    assertNoCancellation(estimate);
+    assert.doesNotMatch(text(estimate), blockedPrefix);
+    const initialJob = paidInstallation({ allowed: true });
+    button(render({ initialJob })).props.onClick();
+    assert.equal(dialog(render()).props.isOpen, true);
+    const blocked = render({ initialJob: paidInstallation({ allowed: false, block: "OPEN_CHECKOUT" }) });
+    assertNoCancellation(blocked);
+    assert.match(notice(blocked), blockedPrefix);
+    const restored = render({ initialJob });
+    assert.ok(button(restored));
+    assert.ok(!dialog(restored)?.props.isOpen);
+  });
+
+  test(locale + " preserves allowed pre-order and legacy order cancellations, reason and retained deposit", async () => {
+    for (const order of [false, true]) {
+      const initialJob = paidInstallation({ allowed: true, order, plan: !order });
+      const calls = [];
+      const render = detailRenderer({ initialJob, userId: 1, userRole: "admin", locale }, {
+        async cancelInstallation(...args) {
+          calls.push(args);
+          return { ...initialJob, status: "CANCELED", canCancelPaidInstallation: false };
+        },
+      });
+      reason(render()).props.onChange({ target: { value: "  Customer request  " } });
+      button(render()).props.onClick();
+      const confirmation = dialog(render()).props;
+      assert.equal(confirmation.isOpen, true);
+      assert.match(confirmation.description, /\$250\.00/);
+      assert.match(confirmation.description, es ? /no reducirá el saldo de materiales/ : /will not reduce the material balance/);
+      assert.deepEqual(calls, []);
+      await confirmation.onConfirm();
+      assert.deepEqual(calls, [[7, "Customer request"]]);
+      assertNoCancellation(render());
+    }
+  });
+
+  test(locale + " refreshes the installation if an order was created during confirmation", async () => {
+    const initialJob = paidInstallation({ allowed: true });
+    const errors = [];
+    let refreshes = 0;
+    const render = detailRenderer({ initialJob, userId: 1, userRole: "admin", locale }, {
+      async cancelInstallation() {
+        throw Object.assign(new Error("Installation cannot be canceled because it is part of the payment plan for an existing order."), { status: 400 });
+      },
+    }, { refresh: () => refreshes++, onError: message => errors.push(message) });
+    button(render()).props.onClick();
+    await dialog(render()).props.onConfirm();
+    assert.equal(refreshes, 1);
+    assert.match(errors[0], blockedPrefix);
+    assert.equal(dialog(render()).props.isOpen, false);
+    const updated = render({ initialJob: paidInstallation({ allowed: false, block: "ORDER_WITH_PLAN", order: true }) });
+    assertNoCancellation(updated);
+    assert.equal(notice(updated), errors[0]);
+  });
+}
 
 const job = {
   id: 54, status: "QUOTE_DRAFT", updatedAt: "2026-01-29T20:45:00Z",
