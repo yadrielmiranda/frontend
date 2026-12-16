@@ -1,5 +1,5 @@
 import type { EstimateFulfillment } from "@/app/api/estimate-fulfillment.api";
-import type { EstimatePayment } from "@/lib/types";
+import type { Estimate, EstimatePayment } from "@/lib/types";
 
 export type FulfillmentState = {
   data: EstimateFulfillment | null;
@@ -11,6 +11,15 @@ export function hasFulfillmentPaymentHistory(payments: EstimatePayment[] = []) {
   return payments.some(payment => payment.status === "PAID" || payment.status === "REFUNDED" ||
     payment.paidAt || payment.receipts?.length || Number(payment.netPaidBaseAmount) > 0 ||
     Number(payment.refundedAmount) > 0 || Number(payment.refundCreditAmount) > 0 || payment.refundReviewPending);
+}
+export function isEstimatePaymentLocked(estimate: Pick<Estimate, "materialPaymentLocked" | "payments" | "status">) {
+  const payments = estimate.payments ?? [];
+  // Recalculating an expired estimate also checks non-material payments.
+  if (estimate.status?.name === "Expired" && payments.some(p => p.status === "PAID" || p.stripeSessionId)) return true;
+  // The server evaluates receipts before hiding financial data from non-paying dealers.
+  if (estimate.materialPaymentLocked != null) return estimate.materialPaymentLocked;
+  const material = payments.filter(p => p.type === "MATERIAL" || p.type === "INSTALLMENT");
+  return hasFulfillmentPaymentHistory(material) || material.some(p => p.stripeSessionId);
 }
 export function canManageEstimateFulfillment(input: {
   currentUserId?: number;

@@ -26,7 +26,7 @@ const mocks = {
   },
   '@/app/api/payments.api': { createCheckoutSession: async id => ({ url: `test-checkout-${id}` }) },
   '@/lib/estimate-status': {},
-  '@/lib/formatters': {},
+  '@/lib/formatters': load('lib/formatters.ts'),
   './estimate-cost-columns': { getEstimateCostColumns: () => [] },
   '@/components/estimates/estimate-payment-link-actions': ui,
   './estimate-lifecycle-actions': { estimateLifecycleAction: () => null },
@@ -83,7 +83,7 @@ function check(name, actor, overrides, expected) {
     assert.equal(publicLinks.length, 1, name);
     assert.equal(publicLinks[0].props.href, '/estimates/17?view=public', `${name}: customer report stays separate`);
   }
-  if (estimate.payments.length) assert.doesNotMatch(text(actions), /Delete Estimate/, name);
+  if (expected !== 'Edit Estimate' && estimate.payments.length) assert.doesNotMatch(text(actions), /Delete Estimate/, name);
   console.log(`PASS ${name}`); count++;
 }
 for (const actor of [{ id: 1, role: { name: 'admin' } }, { id: 7, role: { name: 'dealer' } }]) {
@@ -91,6 +91,19 @@ for (const actor of [{ id: 1, role: { name: 'admin' } }, { id: 7, role: { name: 
   check(`${role}: new estimate still allows editing`, actor, {}, 'Edit Estimate');
   check(`${role}: open customer checkout keeps access to manual payments`, actor, { payments: [pending] }, 'Open Estimate');
   check(`${role}: partial payment keeps access to remaining installments`, actor, { payments: [paid] }, 'Open Estimate');
+  for (const status of ['CANCELED', 'EXPIRED', 'FAILED']) {
+    const attempt = { type: 'INSTALLMENT', sequence: 1, status, paidAt: null, stripeSessionId: null, originalBaseAmount: '100' };
+    check(`${role}: ${status} first attempt remains editable`, actor, { payments: [attempt] }, 'Edit Estimate');
+    check(`${role}: ${status} retry preserves a prior payment`, actor,
+      { payments: [{ ...attempt, netPaidBaseAmount: '25' }] }, 'Open Estimate');
+    check(`${role}: ${status} retry honors lock even without visible amounts`, actor,
+      { materialPaymentLocked: true, payments: [attempt] }, 'Open Estimate');
+  }
+  check(`${role}: fully refunded payment does not reopen editing`, actor,
+    { payments: [{ ...paid, status: 'EXPIRED', netPaidBaseAmount: '0', refundedAmount: '25' }] }, 'Open Estimate');
+  check(`${role}: receipt on a later row protects editing`, actor,
+    { payments: [{ type: 'MATERIAL', status: 'CANCELED' }, { type: 'INSTALLMENT', status: 'CANCELED', receipts: [{ id: 4 }] }] },
+    'Open Estimate');
   check(`${role}: pending order review stays accessible`, actor,
     { status: { name: 'Pending order review' }, payments: [paid] }, 'Open Estimate');
   for (const status of ['Canceled', 'Expired', 'Ordered']) {
@@ -123,6 +136,8 @@ for (const [name, changes, blocked, verify] of [
   ['open checkout', { payments: [pending] }, false, false],
   ['open checkout with invalid selection', { payments: [pending], paymentLinkFulfillmentReady: false }, true, false],
   ['history', { payments: [{ ...paid, type: 'INSTALLATION_DEPOSIT' }] }, false, false],
+  ['partial installment', { payments: [paid], materialPaymentLocked: true }, false, false],
+  ['expired retry', { payments: [{ ...paid, status: 'EXPIRED' }], materialPaymentLocked: true }, false, false],
   ['installation confirmed', { paymentLinkFulfillmentReady: true, installationJob: preliminaryInstallation }, false, true],
   ['order', { status: { name: 'Ordered' }, order: { id: 42 }, installationJob: { id: 10, status: 'INSTALLATION_PAYMENT_PENDING' } }, false, false],
 ]) {
@@ -254,6 +269,8 @@ for (const actor of [owner, admin]) {
     { order: { id: 3 } },
     { payments: [paid] },
     { payments: [pending] },
+    { payments: [{ ...paid, status: 'CANCELED' }] },
+    { payments: [{ type: 'INSTALLMENT', status: 'EXPIRED' }], materialPaymentLocked: true },
   ]) {
     checkRecalculate(`${actor.role.name}: retains recalculation restriction ${JSON.stringify(overrides)}`, actor, overrides, false);
   }
@@ -290,6 +307,19 @@ async function checkPaymentReview() {
     assert.ok(pay, `${actor.role.name}: retains authorized payment entry`);
     await pay.props.onClick();
     assert.deepEqual(navigation, ['/estimates/17/edit#estimate-payment'], 'quick pay reviews delivery and current payment selection before checkout');
+    for (const status of ['PAID', 'CANCELED', 'EXPIRED', 'FAILED']) {
+      navigation.length = 0;
+      const partial = { ...estimate, materialPaymentLocked: true, payments: [{ ...paid, status }], paymentPlanSnapshot: {} };
+      const payBalance = all(renderActions(partial, actor), node => node.type === 'Button' && text(node) === 'Pay now')[0];
+      assert.ok(payBalance, `${actor.role.name}: remaining installment after ${status}`);
+      await payBalance.props.onClick();
+      assert.deepEqual(navigation, ['/estimates/17/edit#estimate-payment']);
+      count++;
+    }
+    for (const changes of [{ netPaidBaseAmount: '100' }, { refundCreditAmount: '75' }, { refundReviewPending: true }]) {
+      assert.doesNotMatch(text(renderActions({ ...estimate, payments: [{ ...paid, ...changes }] }, actor)), /Pay now/);
+      count++;
+    }
     state = null; count++;
   }
   console.log('PASS estimate list quick pay opens the authoritative estimate review for clients and dealers');

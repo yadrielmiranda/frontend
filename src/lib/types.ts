@@ -451,6 +451,7 @@ export interface Estimate {
   networkProfitBreakdown?: import("./network-profit-breakdown").NetworkProfitBreakdown | null;
   referralCosts?: import("./dealer-earnings").ReferralCostsSummary | null;
   networkPaymentBlocked?: boolean;
+  materialPaymentLocked?: boolean;
   dealerNetwork?: EstimateDealerNetwork | null;
   networkBillingPriceT?: string | number | null;
   subdealerEarnings?: import("./dealer-earnings").DealerEarningsSummary | null;

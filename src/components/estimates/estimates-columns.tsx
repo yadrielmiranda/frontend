@@ -27,13 +27,13 @@ import {
 
 import { deleteEstimate, recalculateEstimate } from "@/app/api/estimates.api";
 import { createCheckoutSession } from "@/app/api/payments.api";
-import { hasFulfillmentPaymentHistory } from "@/lib/estimate-fulfillment-policy";
+import { hasFulfillmentPaymentHistory, isEstimatePaymentLocked } from "@/lib/estimate-fulfillment-policy";
 import { DeleteConfirmationDialog } from "@/components/delete-conf-dialog";
 
 import type { EstimateWithRelations } from "@/lib/types";
 import type { AuthUser } from "@/app/types/auth";
 import { estimateStatusLabel, getEstimateStatusBadgeAppearance } from "@/lib/estimate-status";
-import { formatDateEn, formatDateEs, formatMoney } from "@/lib/formatters";
+import { formatDateEn, formatDateEs, formatMoney, roundMoney } from "@/lib/formatters";
 import type { CompanyLocale } from "@/components/company/company-content";
 import { estimateActionError } from "@/lib/estimate-action-language";
 import {
@@ -144,12 +144,7 @@ function canEditEstimateFromList(
     currentUser.id === estimate.idUser || estimate.dealerNetwork?.canAssist === true ||
     isAdminRole(currentUser.role?.name) ||
     isOperatorRole(currentUser.role?.name);
-  const materialLocked = estimate.payments?.some(
-    (payment) =>
-      (payment.type === "MATERIAL" || payment.type === "INSTALLMENT") &&
-      (payment.status === "PAID" || Boolean(payment.stripeSessionId)),
-  );
-  if (!canManage || materialLocked) return false;
+  if (!canManage || isEstimatePaymentLocked(estimate)) return false;
 
   const installation = estimate.installationJob;
   if (installation && installation.status !== "CANCELED") {
@@ -417,13 +412,19 @@ function EstimateActionsCell({ row, column }: CellContext<EstimateWithRelations,
   const isCanceled = statusLower === "canceled";
   const isOrdered = statusLower === "ordered" || !!estimate.order;
 
+  const isPaymentLocked = isEstimatePaymentLocked(estimate);
   const materialPayment = estimate.payments?.find(
-    (payment) => (payment.type === "MATERIAL" || payment.type === "INSTALLMENT"),
+    (payment) => payment.type === "MATERIAL" || (payment.type === "INSTALLMENT" && payment.sequence === 1),
   );
-  const isPaid = materialPayment?.status === "PAID";
-  const hasCheckoutStarted = Boolean(materialPayment?.stripeSessionId);
-  const isPaymentLocked = isPaid || hasCheckoutStarted;
+  // A confirmed contribution may still leave the first installment outstanding.
+  const materialCovered = materialPayment?.type === "INSTALLMENT" &&
+    materialPayment.originalBaseAmount != null && materialPayment.netPaidBaseAmount != null
+    ? roundMoney(Number(materialPayment.netPaidBaseAmount) + Number(materialPayment.refundCreditAmount ?? 0))
+      >= Number(materialPayment.originalBaseAmount)
+    : materialPayment?.status === "PAID";
   const hasPayableMaterial = Number(estimate.totalPayable) > 0 || (Number(estimate.totalPayable) === 0 && estimate.units > 0 && Number(estimate.discountAmount) > 0);
+  const materialPaymentDue = isActive && !estimate.order && !materialPayment?.refundReviewPending &&
+    !materialCovered && hasPayableMaterial;
 
   const hasActiveInstallation = Boolean(
     estimate.installationJob &&
@@ -435,27 +436,14 @@ function EstimateActionsCell({ row, column }: CellContext<EstimateWithRelations,
       ["DEPOSIT_PAYMENT_PENDING", "CANCELED"].includes(
         estimate.installationJob.status,
       ));
-  const hasDeletePaymentBlock = estimate.payments?.some(
-    (payment) =>
-      ["PAID", "REFUNDED"].includes(payment.status) ||
-      payment.paidAt ||
-      payment.stripeSessionId ||
-      payment.stripePaymentIntentId ||
-      Number(payment.netPaidBaseAmount) > 0 ||
-      Number(payment.refundedAmount) > 0 ||
-      Number(payment.refundCreditAmount) > 0 ||
-      payment.refundReviewPending ||
-      payment.receipts?.length,
-  );
+  const hasDeletePaymentBlock = isPaymentLocked || hasFulfillmentPaymentHistory(estimate.payments) ||
+    estimate.payments?.some(payment => payment.stripeSessionId || payment.stripePaymentIntentId);
 
   const primaryAction = getEstimateListAction(estimate, currentUser);
 
   const canPay =
-    isActive &&
-    !estimate.order &&
+    materialPaymentDue &&
     (estimate.dealerNetwork ? estimate.dealerNetwork.canPay : isOwner && !isInternalDealer) &&
-    !isPaid &&
-    hasPayableMaterial &&
     (!estimate.installationJob ||
       estimate.installationJob.status === "CANCELED" ||
       estimate.installationJob.status === "MATERIAL_PAYMENT_PENDING" ||
@@ -476,7 +464,7 @@ function EstimateActionsCell({ row, column }: CellContext<EstimateWithRelations,
       ].includes(paymentInstallation.status) ||
       (Boolean(estimate.paymentPlanSnapshot) &&
         paymentInstallation.status === "PERMIT_PROCESSING")
-    : isActive && !estimate.order && !isPaid && hasPayableMaterial;
+    : materialPaymentDue;
   const canCopyPaymentLink =
     !isCanceled && isInternalDealer && isOwner && internalPaymentDue;
   const checkLinkFulfillment = isActive && !estimate.order && !hasFulfillmentPaymentHistory(estimate.payments) &&
@@ -499,7 +487,7 @@ function EstimateActionsCell({ row, column }: CellContext<EstimateWithRelations,
   };
 
   const handlePay = async () => {
-    if (estimate.paymentPlanSnapshot || currentUser?.role?.name === "client" || !hasFulfillmentPaymentHistory(estimate.payments)) {
+    if (estimate.paymentPlanSnapshot || materialPayment?.type === "INSTALLMENT" || currentUser?.role?.name === "client" || !hasFulfillmentPaymentHistory(estimate.payments)) {
       router.push(`/estimates/${estimate.id}/edit#estimate-payment`);
       return;
     }

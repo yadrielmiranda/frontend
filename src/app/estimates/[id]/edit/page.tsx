@@ -22,6 +22,7 @@ import { getCurrentUser } from "@/lib/session";
 import { getEstimateInstallation } from "@/app/api/installations.api";
 import { isAdminRole, isOperatorRole } from "@/lib/rbac";
 import { canEditInstallationBeforePayment } from "@/lib/installation-flow";
+import { isEstimatePaymentLocked } from "@/lib/estimate-fulfillment-policy";
 
 export default async function EditEstimatePage({
   params,
@@ -57,16 +58,11 @@ export default async function EditEstimatePage({
   const isActive = estimate.status?.name === "Active";
   const pendingOrderReview = estimate.status?.name === "Pending order review";
 
-  const isPaymentLocked = (estimate.payments ?? []).some((payment) =>
-    (payment.type === "MATERIAL" || payment.type === "INSTALLMENT") &&
-    (payment.status === "PAID" || payment.status === "REFUNDED" ||
-      Boolean(payment.paidAt) || Boolean(payment.stripeSessionId)));
-
   const canAccess = (isOwner || isPrivileged || estimate.dealerNetwork?.canAssist) && (isActive || pendingOrderReview || (estimate.status?.name === "Expired" && !!estimate.promotionExpiresAt)) && !estimate.order;
 
   if (!canAccess) notFound();
 
-  const baseReadOnly = pendingOrderReview || isPaymentLocked || Boolean(estimate.promotionLockedAt) ||
+  const baseReadOnly = pendingOrderReview || isEstimatePaymentLocked(estimate) || Boolean(estimate.promotionLockedAt) ||
     Boolean(estimate.manualDiscount?.lockedAt);
   const canEdit = !baseReadOnly && canEditInstallationBeforePayment(installation, estimate.payments);
 

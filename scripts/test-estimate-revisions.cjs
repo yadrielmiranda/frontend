@@ -77,11 +77,12 @@ test('pending review combines payment, revision and administrator approval in on
 });
 test('estimate page mounts the unified panel only once and keeps paid fields read-only', async () => {
   let status = 'Pending order review';
+  let paymentState = { payments: [] };
   const empty = async () => [];
   const api = {
     '@/lib/session': { getCurrentUser: async () => ({ id: 1, role: { name: 'admin' } }) },
     '@/lib/rbac': { isAdminRole: role => role === 'admin', isOperatorRole: role => role === 'operator' },
-    '@/app/api/estimates.api': { getEstimate: async () => ({ id: 215, number: '191124', idUser: 2, status: { name: status }, payments: [], order: null }) },
+    '@/app/api/estimates.api': { getEstimate: async () => ({ id: 215, number: '191124', idUser: 2, status: { name: status }, ...paymentState, order: null }) },
     '@/app/api/installations.api': { getEstimateInstallation: async () => null },
     '@/app/api/products.api': { getProductsWithBrands: empty }, '@/app/api/systems.api': { getSystemsWithConfigs: empty },
     '@/app/api/tints.api': { getTints: empty }, '@/app/api/coatings.api': { getCoatings: empty }, '@/app/api/privacies.api': { getPrivacies: empty },
@@ -99,6 +100,21 @@ test('estimate page mounts the unified panel only once and keeps paid fields rea
   const active = await Page({ params: Promise.resolve({ id: '215' }) });
   assert.equal(all(active, node => node.type === 'OrderReviewPanel').length, 0);
   assert.equal(all(active, node => node.type === 'MaterialRevisionAccess').length, 1);
+  const attempt = { type: 'INSTALLMENT', status: 'CANCELED', sequence: 1, paidAt: null, stripeSessionId: null };
+  for (const [fields, locked] of [
+    [{ payments: [attempt], materialPaymentLocked: false }, false],
+    [{ payments: [attempt], materialPaymentLocked: true }, true],
+    [{ payments: [{ ...attempt, netPaidBaseAmount: '100.00' }] }, true],
+    [{ payments: [{ ...attempt, status: 'EXPIRED', receipts: [{ id: 1 }] }] }, true],
+    [{ payments: [{ ...attempt, status: 'FAILED', refundedAmount: '100.00' }] }, true],
+    [{ payments: [{ ...attempt, status: 'PENDING', stripeSessionId: 'open' }] }, true],
+  ]) {
+    paymentState = fields;
+    const result = await Page({ params: Promise.resolve({ id: '215' }) });
+    assert.equal(result.props.mode, locked ? 'locked' : 'edit');
+    assert.equal(all(result, node => node.type === 'EstimateForm')[0].props.readOnly, locked);
+    assert.equal(all(result, node => node.type === 'MaterialRevisionAccess').length, 1);
+  }
 });
 test('approval remains unavailable during a revision, loading, or failed capability lookup', async () => {
   for (const [data, extra] of [[base, {}], [{ ...base, current: null, installationRevisionId: 30 }, {}], [null, { loading: true }], [null, { failed: true }]]) {
