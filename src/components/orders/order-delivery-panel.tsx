@@ -532,7 +532,7 @@ export function OrderDeliveryPanel({
                 )}
               </div>
               <div className="flex flex-wrap gap-2">
-                {isPrivileged && preparing && (
+                {isPrivileged && (
                   <Button
                     variant="outline"
                     disabled={busy}

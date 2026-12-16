@@ -488,6 +488,57 @@ test('existing orders keep their fulfillment actions and new paid or scheduled d
   assert.ok(fulfillmentPanel({ method: 'COMPANY_DELIVERY', deliveries: [partial] }).labels().includes('Change to free pickup'));
 });
 
+test('only staff can switch factory pickup to warehouse pickup during preparation and when ready', async () => {
+  const { canEditOrders, isAdminRole } = load('lib/rbac.ts');
+  const roleProps = role => ({ isAdmin: isAdminRole(role), isPrivileged: canEditOrders(role) });
+  for (const [locale, change, complete, reverse] of [
+    ['en', 'Change to pickup', 'Complete pickup', 'Change to factory pickup'],
+    ['es', 'Cambiar a recogida en almacén', 'Completar recogida', 'Cambiar a recogida en fábrica'],
+  ]) {
+    const requests = [];
+    const api = load('app/api/orders.api.ts', { './_base': { apiFetch: async (url, options) => {
+      requests.push([url, options.method]);
+      return { canceledDelivery: null };
+    } } });
+    const order = { id: 41, idEst: 19, user: { role: { name: 'client' } }, estimate: { idUser: 7 },
+      fulfillmentMethod: 'FACTORY_PICKUP', status: { name: 'Ready to pick up' } };
+    const h = harness('components/orders/order-delivery-panel.tsx', 'OrderDeliveryPanel', {
+      order, locale, currentUserId: 7, isOwner: true, ...roleProps('client'), installation: null,
+    }, { '@/app/api/orders.api': api });
+    const has = label => all(h.render(), n => n.type === 'Button' && text(n).trim() === label).length > 0;
+    for (const role of ['client', 'dealer']) {
+      h.update(roleProps(role));
+      assert.equal(has(change), false);
+    }
+    h.update({ ...roleProps('admin'), isOwner: false, currentUserId: 1, installation: { status: 'SCHEDULED' } });
+    assert.equal(has(change), false);
+    h.update({ installation: null, order: { ...order, deliveries: [
+      { id: 8, type: 'STANDARD', status: 'SCHEDULED', total: '195.00', sequence: 1 },
+    ] } });
+    assert.equal(has(change), false);
+    for (const name of ['In production', 'Picked up', 'Delivered']) {
+      h.update({ order: { ...order, status: { name } } });
+      assert.equal(has(change), false);
+    }
+    assert.deepEqual(requests, []);
+    for (const [name, role, canRelease] of [
+      ['Preparing for pickup', 'admin', true], ['Preparing for pickup', 'operator', true],
+      ['Ready to pick up', 'operator', false], ['Ready to pick up', 'admin', true],
+    ]) {
+      h.update({ ...roleProps(role), order: { ...order, status: { name }, deliveries: [], paymentSchedule: { canRelease } } });
+      assert.ok(has(change), `${locale}: ${role} in ${name}`);
+      assert.equal(h.button(change).props.disabled, false);
+      assert.equal(has(complete), name === 'Ready to pick up');
+      if (has(complete)) assert.equal(h.button(complete).props.disabled, !canRelease);
+      h.click(change); await flush();
+      assert.deepEqual(requests.splice(0), [['/api/orders/41/fulfillment/pickup', 'POST']]);
+      assert.equal(has(change), false);
+      assert.equal(has(reverse), name === 'Preparing for pickup' && role === 'admin');
+    }
+    assert.deepEqual(h.errors, []);
+  }
+});
+
 test('a legacy order refresh replaces pickup instructions with its live delivery and back', () => {
   const h = fulfillmentPanel({ method: 'CUSTOMER_PICKUP', status: 'Ready to pick up' });
   assert.match(text(h.render()), /This order is ready for pickup/);

@@ -64,6 +64,20 @@ async function scan(h, code) {
   await settle();
 }
 const tests = [], test = (name, run) => tests.push({ name, run });
+for (const persistent of [false, true]) test(`${persistent ? 'technician' : 'warehouse'} can continue scanning after a direct factory pickup conflict`, async () => {
+  const message = 'Unit I12345 is assigned to direct factory pickup.';
+  const h = harness(async barcode => {
+    if (barcode === 'I12345') throw new ApiError(message, 409, { message });
+    return { barcode };
+  }, persistent);
+  await scan(h, 'I12345');
+  assert.equal(text(nodes(h.render(), item => item.props?.role === 'alert')), message);
+  assert.equal(storage.size, 0);
+  assert.equal(button(h, 'Retry same reading'), undefined);
+  assert.equal(h.saved.length, 0);
+  await scan(h, 'I67890');
+  assert.deepEqual(h.saved, [{ barcode: 'I67890' }]);
+});
 for (const barcode of ['12345-FRAME', '12345-SIDELITE']) test(`${barcode} passes through unchanged`, async () => {
   const calls = [], h = harness(async (barcode, requestKey) => { calls.push({ barcode, requestKey }); return { ok: true }; });
   await scan(h, barcode);
