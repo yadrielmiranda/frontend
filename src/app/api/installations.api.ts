@@ -402,6 +402,15 @@ export const decideInstallationQuoteAsCustomer = (
     body: { decision, comment },
   });
 
+export const changePermitResponsibility = (
+  jobId: number,
+  data: { permitRequested: boolean; expectedQuoteId: number; reason: string },
+) =>
+  apiFetch<InstallationJob>(`/api/installations/${jobId}/permit-responsibility`, {
+    method: "PATCH",
+    body: data,
+  });
+
 export const updateInstallationPermit = (
   jobId: number,
   data: {

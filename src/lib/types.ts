@@ -896,6 +896,7 @@ export type PaidInstallationCancellationBlock =
 
 export interface InstallationJob {
   canCancelPaidInstallation?: boolean;
+  canChangePermitResponsibility?: boolean;
   paidInstallationCancellationBlock?: PaidInstallationCancellationBlock | null;
   installationProcessingSummary?: InstallationProcessingSummary | null;
   customerChargesSummary?: EstimateCustomerChargeSummary | null;

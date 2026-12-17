@@ -50,6 +50,7 @@ import {
   saveInstallationAddedPiece,
   removeInstallationAddedPiece,
   cancelInstallation,
+  changePermitResponsibility,
   completeInstallation,
   decideInstallationQuoteAsAdmin,
   decideInstallationQuoteAsCustomer,
@@ -70,6 +71,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { BackLink } from "@/components/navigation/back-link";
 import { DeleteConfirmationDialog } from "@/components/delete-conf-dialog";
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
+} from "@/components/ui/dialog";
 import {
   Card,
   CardContent,
@@ -109,6 +113,7 @@ import {
   emptyAdditionalServiceDraft,
 } from "@/lib/installation-additional-service";
 
+const PERMIT_CHANGE_REASON_LIMIT = 120;
 const ACTIVE_APPOINTMENT_STATUSES: InstallationAppointmentStatus[] = [
   "PROPOSED",
   "ACCEPTED",
@@ -838,10 +843,13 @@ export function InstallationDetailClient({
   const t = (english: string, spanish: string) => locale === "es" ? spanish : english;
   const [job, setJob] = useState(initialJob);
   const [appointmentsStale, setAppointmentsStale] = useState(false);
+  const [permitChangeStale, setPermitChangeStale] = useState(false);
+  const [permitChangeReason, setPermitChangeReason] = useState<string | null>(null);
   // Incorpora los datos del servidor al refrescar la ruta sin desmontar la vista.
   useEffect(() => {
     setJob(initialJob);
     setAppointmentsStale(false);
+    setPermitChangeStale(false);
   }, [initialJob]);
   const [busy, setBusy] = useState(false);
   const [manualDraft, setManualDraft] = useState(measurementDraft());
@@ -959,6 +967,13 @@ export function InstallationDetailClient({
     ].includes(job.status);
   const permitUsesPaymentPlan = Boolean(job.paymentSchedule);
   const permitHistoryOnly = job.status === "CANCELED" || Boolean(job.canceledAt) || canceledPermitJobId === job.id;
+  const canChangePermitResponsibility = admin && !permitHistoryOnly && !permitChangeStale &&
+    job.canChangePermitResponsibility === true && Number.isSafeInteger(quoteId) && quoteId > 0;
+  const validPermitChangeReason = Boolean(permitChangeReason?.trim()) &&
+    (permitChangeReason?.length ?? 0) <= PERMIT_CHANGE_REASON_LIMIT;
+  useEffect(() => {
+    setPermitChangeReason(null);
+  }, [canChangePermitResponsibility, job.id, quoteId, job.permit?.id]);
   // After cancellation the material-only discount summary omits both permit charges.
   const permitDiscount = permitHistoryOnly ? null : job.manualDiscountSummary;
   const permitLocked = !permitUsesPaymentPlan && (job.payments ?? []).some(
@@ -1121,6 +1136,20 @@ export function InstallationDetailClient({
       setServiceDraft(emptyAdditionalServiceDraft());
       return result;
     }, t("Additional service added.", "Servicio adicional agregado."));
+  };
+
+  const confirmPermitChange = async () => {
+    if (!canChangePermitResponsibility || busy || !validPermitChangeReason || !permitChangeReason) return;
+    await run(async () => {
+      const updated = await changePermitResponsibility(job.id, {
+        expectedQuoteId: quoteId, permitRequested: !job.permit, reason: permitChangeReason.trim(),
+      });
+      setPermitChangeReason(null);
+      return updated;
+    }, t("Permit responsibility updated.", "Responsable del permiso actualizado."), () => {
+      setPermitChangeStale(true);
+      router.refresh();
+    });
   };
 
   const cancelPaidInstallation = async () => {
@@ -1796,12 +1825,70 @@ export function InstallationDetailClient({
         </div>
 
         <aside className="space-y-6">
-          {job.permit && (
+          {(job.permit || (admin && !permitHistoryOnly)) && (
             <Card>
               <CardHeader>
                 <CardTitle>{t("Permit", "Permiso")}</CardTitle>
+                {admin && !permitHistoryOnly && (
+                  <CardDescription>
+                    {job.permit
+                      ? t("The company manages the permit.", "La empresa gestiona el permiso.")
+                      : t("The customer manages the permit.", "El cliente gestiona el permiso.")}
+                  </CardDescription>
+                )}
+                {canChangePermitResponsibility && (
+                  <Dialog open={permitChangeReason !== null} onOpenChange={(open) => {
+                    if (!busy) setPermitChangeReason(open ? "" : null);
+                  }}>
+                    <DialogTrigger asChild>
+                      <Button variant="outline" className="mt-2 h-auto w-full whitespace-normal" disabled={busy}>
+                        {t("Change permit responsibility", "Cambiar responsable del permiso")}
+                      </Button>
+                    </DialogTrigger>
+                    <DialogContent lang={locale} className="max-h-[90dvh] overflow-y-auto" showCloseButton={!busy} closeLabel={t("Close", "Cerrar")}>
+                      <DialogHeader className="text-left">
+                        <DialogTitle className="pr-6 leading-snug">
+                          {job.permit
+                            ? t("Assign the permit to the customer?", "¿Pasar la gestión del permiso al cliente?")
+                            : t("Assign the permit to the company?", "¿Pasar la gestión del permiso a la empresa?")}
+                        </DialogTitle>
+                        <DialogDescription>
+                          {job.permit
+                            ? t("The customer will handle the permit and cover city fees. The estimate will exclude the permit management fee and City Fee.", "El cliente se encargará del permiso y de las tasas municipales. La cotización excluirá la tarifa de gestión y la tasa municipal.")
+                            : t("The company will handle the permit. The current permit management fee will be added to the estimate. The City Fee will be added on approval.", "La empresa tramitará el permiso. Se agregará a la cotización la tarifa de gestión vigente y, al aprobarse el permiso, la tasa municipal.")}
+                        </DialogDescription>
+                      </DialogHeader>
+                      <p className="text-sm">
+                        {t("The deposit and accepted measurements stay in place. Review the updated estimate and request a new contract signature if required.", "Se conservan el depósito y las medidas aceptadas. Revisa la cotización actualizada y solicita una nueva firma del contrato si corresponde.")}
+                      </p>
+                      <div className="space-y-2">
+                        <Label htmlFor="permit-change-reason">{t("Reason for change (required)", "Motivo del cambio (obligatorio)")}</Label>
+                        <Textarea
+                          id="permit-change-reason"
+                          aria-describedby="permit-change-length"
+                          maxLength={PERMIT_CHANGE_REASON_LIMIT}
+                          required
+                          disabled={busy}
+                          value={permitChangeReason ?? ""}
+                          onChange={(event) => setPermitChangeReason(event.target.value)}
+                        />
+                        <p id="permit-change-length" className="text-right text-xs text-muted-foreground">
+                          {permitChangeReason?.length ?? 0}/{PERMIT_CHANGE_REASON_LIMIT} {t("characters", "caracteres")}
+                        </p>
+                      </div>
+                      <DialogFooter>
+                        <Button variant="outline" disabled={busy} onClick={() => setPermitChangeReason(null)}>
+                          {t("Cancel", "Cancelar")}
+                        </Button>
+                        <Button disabled={busy || !validPermitChangeReason} onClick={confirmPermitChange}>
+                          {t("Confirm change", "Confirmar cambio")}
+                        </Button>
+                      </DialogFooter>
+                    </DialogContent>
+                  </Dialog>
+                )}
               </CardHeader>
-              <CardContent className="space-y-3">
+              {job.permit && <CardContent className="space-y-3">
                 <div className="flex items-center justify-between gap-3 text-sm">
                   <span>{permitHistoryOnly
                     ? t("Last permit status", "Último estado del permiso")
@@ -1926,7 +2013,7 @@ export function InstallationDetailClient({
                     </p>
                   )}
                 </div>
-              </CardContent>
+              </CardContent>}
             </Card>
           )}
 

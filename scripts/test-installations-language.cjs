@@ -164,6 +164,90 @@ for (const locale of ["en", "es"]) {
   const start = nodes => nodes.find(n => n?.props?.id === "installation-appointment-start");
   const conflict = message => Object.assign(new Error(message), { status: 409 });
 
+  const permitJob = {
+    ...paidInstallation(), canChangePermitResponsibility: true, paymentSchedule: {},
+    permit: { ...permit, status: "PAYMENT_PENDING" },
+    quotes: [{ id: 49, status: "APPROVED", version: 1, lines: [], total: 1300 }],
+  };
+  const changePermit = nodes => nodes.find(n => n?.type === "Dialog" && descendants(n).includes(
+    es ? "Cambiar responsable del permiso" : "Change permit responsibility"));
+  const permitReason = nodes => nodes.find(n => n?.props?.id === "permit-change-reason");
+  const confirmPermit = nodes => nodes.find(n => n?.type === "Button" &&
+    n.props.children === (es ? "Confirmar cambio" : "Confirm change"));
+
+  test(locale + " limits the permit responsibility action to eligible administrators with a current quote", () => {
+    const render = detailRenderer({ initialJob: permitJob, userId: 1, userRole: "admin", locale }, {});
+    assert.ok(changePermit(render()));
+    for (const userRole of ["operator", "dealer", "client", "technician"]) {
+      assert.equal(changePermit(render({ userRole })), undefined);
+    }
+    for (const patch of [{ canChangePermitResponsibility: false }, { canChangePermitResponsibility: undefined },
+      { quotes: [] }, { status: "CANCELED" }, { canceledAt: "2026-12-17" }]) {
+      assert.equal(changePermit(render({ userRole: "admin", initialJob: { ...permitJob, ...patch } })), undefined);
+    }
+  });
+
+  test(locale + " switches permit responsibility in both directions using only the confirmed reason and current quote", async () => {
+    const calls = [];
+    const api = load(path.join(root, "app/api/installations.api.ts"), {
+      "./_base": { apiFetch: async (url, options) => {
+        calls.push([url, options]);
+        return { ...permitJob, permit: options.body.permitRequested ? permitJob.permit : null };
+      } },
+    });
+    const render = detailRenderer({ initialJob: permitJob, userId: 1, userRole: "admin", locale }, api);
+    for (const permitRequested of [false, true]) {
+      assert.ok(render().includes(permitRequested
+        ? (es ? "El cliente gestiona el permiso." : "The customer manages the permit.")
+        : (es ? "La empresa gestiona el permiso." : "The company manages the permit.")));
+      changePermit(render()).props.onOpenChange(true);
+      assert.equal(permitReason(render()).props.maxLength, 120);
+      for (const value of [" ", "x".repeat(121)]) {
+        permitReason(render()).props.onChange({ target: { value } });
+        assert.ok(confirmPermit(render()).props.disabled);
+        await confirmPermit(render()).props.onClick();
+      }
+      changePermit(render()).props.onOpenChange(false);
+      const count = Number(permitRequested);
+      assert.equal(calls.length, count);
+      changePermit(render()).props.onOpenChange(true);
+      assert.equal(permitReason(render()).props.value, "");
+      const reason = "Customer request / petición del cliente";
+      permitReason(render()).props.onChange({ target: { value: " " + reason + " " } });
+      assert.equal(confirmPermit(render()).props.disabled, false);
+      const saving = confirmPermit(render()).props.onClick();
+      assert.equal(confirmPermit(render()).props.disabled, true);
+      await saving;
+      assert.equal(calls.length, count + 1);
+      assert.deepEqual(calls.at(-1), ["/api/installations/7/permit-responsibility", {
+        method: "PATCH", body: { permitRequested, expectedQuoteId: 49, reason },
+      }]);
+      assert.equal(changePermit(render()).props.open, false);
+      assert.equal(Boolean(savePermit(render())), permitRequested);
+    }
+  });
+
+  test(locale + " closes stale permit confirmations and refreshes on conflict without replaying the action", async () => {
+    let refreshes = 0;
+    const errors = [];
+    const render = detailRenderer({ initialJob: permitJob, userId: 1, userRole: "admin", locale }, {
+      async changePermitResponsibility() {
+        throw conflict("Permit responsibility cannot be changed at this stage. Refresh the installation.");
+      },
+    }, { refresh: () => refreshes++, onError: message => errors.push(message) });
+    changePermit(render()).props.onOpenChange(true);
+    permitReason(render()).props.onChange({ target: { value: "First request" } });
+    const next = render({ initialJob: { ...permitJob, quotes: [{ ...permitJob.quotes[0], id: 50 }] } });
+    assert.equal(changePermit(next).props.open, false);
+    changePermit(next).props.onOpenChange(true);
+    permitReason(render()).props.onChange({ target: { value: "Updated request" } });
+    await confirmPermit(render()).props.onClick();
+    assert.equal(changePermit(render()), undefined);
+    assert.equal(refreshes, 1);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], es ? /Actualiza la instalación/ : /Refresh the installation/);
+  });
+
   test(locale + " keeps appointment history while limiting responses and proposals to the current stage and role", () => {
     const render = detailRenderer({ userId: 4, userRole: "client", locale }, {});
     for (const initialJob of [
