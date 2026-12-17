@@ -143,10 +143,11 @@ export function createOrderDelivery(
 export function scheduleOrderDelivery(
   deliveryId: number,
   scheduledFor: string,
+  expectedUpdatedAt?: string,
 ) {
   return apiFetch<OrderDelivery>(
     `/api/orders/deliveries/${deliveryId}/schedule`,
-    { method: "PATCH", body: { scheduledFor } },
+    { method: "PATCH", body: { scheduledFor, ...(expectedUpdatedAt && { expectedUpdatedAt }) } },
   );
 }
 

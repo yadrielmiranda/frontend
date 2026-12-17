@@ -13,6 +13,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
+import { isApiError } from "@/app/api/_base";
 import type { CompanyLocale } from "@/components/company/company-content";
 import { deliveryError, deliveryStatusEs, deliveryText } from "@/lib/order-delivery-language";
 import { checkoutErrorText } from "@/lib/estimate-payment-language";
@@ -133,7 +134,10 @@ export function OrderDeliveryPanel({
   const [address, setAddress] = useState<InstallationAddress>(initialAddress);
   const [internalReason, setInternalReason] = useState("");
   const [taxable, setTaxable] = useState(false);
-  const [scheduledFor, setScheduledFor] = useState<Record<number, string>>({});
+  // Un conflicto invalida solo el borrador de esa entrega y versión.
+  const [scheduleDrafts, setScheduleDrafts] = useState<
+    Record<number, { updatedAt: string; date?: string; conflict?: boolean }>
+  >({});
   const [busy, setBusy] = useState(false);
   const selection = order.estimateFulfillment;
   useEffect(() => {
@@ -352,8 +356,24 @@ export function OrderDeliveryPanel({
     }
   };
 
+  const scheduleDraft = (delivery: OrderDelivery) => {
+    const draft = scheduleDrafts[delivery.id];
+    return draft?.updatedAt === delivery.updatedAt ? draft : undefined;
+  };
+
+  const handleDeliveryUpdateError = (delivery: OrderDelivery, error: unknown) => {
+    toast.error(deliveryError(locale, error));
+    if (isApiError(error) && error.status === 409) {
+      setScheduleDrafts((current) => ({
+        ...current,
+        [delivery.id]: { updatedAt: delivery.updatedAt, conflict: true },
+      }));
+      router.refresh();
+    }
+  };
+
   const schedule = async (delivery: OrderDelivery) => {
-    const localDate = scheduledFor[delivery.id];
+    const localDate = scheduleDraft(delivery)?.date;
     if (!localDate || Number.isNaN(new Date(localDate).getTime())) {
       toast.error(t("Select a valid delivery date and time."));
       return;
@@ -364,12 +384,13 @@ export function OrderDeliveryPanel({
         await scheduleOrderDelivery(
           delivery.id,
           new Date(localDate).toISOString(),
+          delivery.updatedAt,
         ),
       );
       toast.success(t("Delivery scheduled."));
       router.refresh();
     } catch (error) {
-      toast.error(deliveryError(locale, error));
+      handleDeliveryUpdateError(delivery, error);
     } finally {
       setBusy(false);
     }
@@ -382,7 +403,7 @@ export function OrderDeliveryPanel({
       toast.success(t("Delivery completed."));
       router.refresh();
     } catch (error) {
-      toast.error(deliveryError(locale, error));
+      handleDeliveryUpdateError(delivery, error);
     } finally {
       setBusy(false);
     }
@@ -775,6 +796,9 @@ export function OrderDeliveryPanel({
 
       <div className="mt-4 space-y-4">
         {deliveries.map((delivery) => {
+          const status = delivery.status === "CANCELED" || delivery.canceledAt
+            ? "CANCELED" : delivery.completedAt ? "COMPLETED" : delivery.status;
+          const draft = scheduleDraft(delivery);
           const activeCheckout = Boolean(
             delivery.payment?.status === "PENDING" &&
               delivery.payment.stripeSessionId,
@@ -806,10 +830,10 @@ export function OrderDeliveryPanel({
                 </strong>
                 <Badge
                   variant={
-                    delivery.status === "COMPLETED" ? "default" : "secondary"
+                    status === "COMPLETED" ? "default" : "secondary"
                   }
                 >
-                  {(locale === "es" && deliveryStatusEs[delivery.status]) || titleCase(delivery.status)}
+                  {(locale === "es" && deliveryStatusEs[status]) || titleCase(status)}
                 </Badge>
               </div>
 
@@ -878,9 +902,9 @@ export function OrderDeliveryPanel({
                 </p>
               )}
 
-              {delivery.status !== "CANCELED" && delivery.scheduledFor && Number.isFinite(Date.parse(delivery.scheduledFor)) && (
+              {status !== "CANCELED" && delivery.scheduledFor && Number.isFinite(Date.parse(delivery.scheduledFor)) && (
                 <p className="mt-3 text-sm">
-                  <CalendarDays className="mr-1 inline h-4 w-4" /> {t("Scheduled for")}{" "}
+                  <CalendarDays className="mr-1 inline h-4 w-4" /> {t(status === "COMPLETED" ? "Previously scheduled for" : "Scheduled for")}{" "}
                   <strong><time dateTime={delivery.scheduledFor} suppressHydrationWarning>{displayDateTime(delivery.scheduledFor, locale)}</time></strong>
                 </p>
               )}
@@ -1001,10 +1025,9 @@ export function OrderDeliveryPanel({
               )}
 
               {isPrivileged &&
+                !draft?.conflict &&
                 delivery.type !== "INSTALLATION_OVERRIDE" &&
-                ["READY_TO_SCHEDULE", "SCHEDULED"].includes(
-                  delivery.status,
-                ) && (
+                (status === "READY_TO_SCHEDULE" || status === "SCHEDULED") && (
                   <div className="mt-4 space-y-3 border-t pt-4">
                     <div className="flex flex-wrap items-end gap-2">
                       <div className="min-w-64 flex-1">
@@ -1014,11 +1037,11 @@ export function OrderDeliveryPanel({
                         <Input
                           id={`delivery-date-${delivery.id}`}
                           type="datetime-local"
-                          value={scheduledFor[delivery.id] ?? ""}
+                          value={draft?.date ?? ""}
                           onChange={(event) =>
-                            setScheduledFor((current) => ({
+                            setScheduleDrafts((current) => ({
                               ...current,
-                              [delivery.id]: event.target.value,
+                              [delivery.id]: { updatedAt: delivery.updatedAt, date: event.target.value },
                             }))
                           }
                         />
@@ -1041,7 +1064,7 @@ export function OrderDeliveryPanel({
                 )}
 
               {delivery.type === "INSTALLATION_OVERRIDE" &&
-                delivery.status === "READY_TO_SCHEDULE" && (
+                status === "READY_TO_SCHEDULE" && (
                   <p className="mt-4 rounded-md bg-blue-50 p-3 text-sm text-blue-800">
                     {t("Paid. This delivery uses the accepted installation appointment and completes automatically when installation starts.")}
                   </p>

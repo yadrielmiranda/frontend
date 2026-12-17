@@ -539,6 +539,76 @@ test('only staff can switch factory pickup to warehouse pickup during preparatio
   }
 });
 
+test('closed deliveries stay closed, while a separate redelivery can still be scheduled', () => {
+  const { fulfillmentStatus } = load('components/orders/order-fulfillment-status.tsx');
+  const delivery = { id: 15, sequence: 1, total: '195.00', type: 'STANDARD', status: 'SCHEDULED',
+    scheduledFor: '2027-02-02T17:00:00Z', completedAt: '2027-02-01T15:00:00Z' };
+  const redelivery = { ...delivery, id: 16, sequence: 2, type: 'REDELIVERY', status: 'READY_TO_SCHEDULE', completedAt: null };
+  const order = { id: 41, idEst: 19, user: { role: { name: 'client' } }, estimate: { idUser: 7 },
+    fulfillmentMethod: 'COMPANY_DELIVERY', status: { name: 'Delivered' }, deliveries: [delivery, redelivery] };
+  assert.deepEqual(fulfillmentStatus(order), { label: 'Delivery completed' });
+  for (const locale of ['en', 'es']) {
+    const h = harness('components/orders/order-delivery-panel.tsx', 'OrderDeliveryPanel', { order, locale, isPrivileged: true });
+    const controls = () => all(h.render(), node => node.props?.type === 'datetime-local').map(node => node.props.id);
+    assert.deepEqual(controls(), ['delivery-date-16']);
+    assert.match(text(h.render()), locale === 'es' ? /Completada.*Estaba programada para/ : /COMPLETED.*Previously scheduled for/);
+    assert.equal(all(h.render(), n => n.type === 'time')[0].props.dateTime, delivery.scheduledFor);
+    h.update({ isPrivileged: false });
+    assert.deepEqual(controls(), []);
+    for (const change of [{ status: 'COMPLETED' }, { status: 'CANCELED' }, { canceledAt: delivery.completedAt }, { type: 'INSTALLATION_OVERRIDE' }]) {
+      h.update({ isPrivileged: true, order: { ...order, deliveries: [{ ...redelivery, ...change }] } });
+      assert.deepEqual(controls(), []);
+    }
+  }
+});
+
+test('schedule and complete refresh once on conflict, keep other dates, and never replay', async () => {
+  const base = load('app/api/_base.ts');
+  const delivery = { id: 15, sequence: 1, type: 'PRE_DELIVERY', status: 'SCHEDULED', total: '195.00',
+    scheduledFor: '2027-02-02T17:00:00Z', updatedAt: '2027-02-01T15:00:00.123Z' };
+  const other = { ...delivery, id: 16, sequence: 2, type: 'REDELIVERY' };
+  const order = { id: 41, idEst: 19, user: { role: { name: 'client' } }, estimate: { idUser: 7 },
+    fulfillmentMethod: 'COMPANY_DELIVERY', status: { name: 'Ready to pick up' }, deliveries: [delivery, other] };
+  const date = '2027-02-03T12:30';
+  for (const locale of ['en', 'es']) {
+    const es = locale === 'es';
+    for (const [schedule, message, translated] of [
+      [true, 'This delivery has already been completed.', 'Esta entrega ya se completó.'],
+      [false, 'This delivery has been canceled.', 'Esta entrega se canceló.'],
+      [true, 'This delivery changed. Refresh the order and try again.', 'Esta entrega cambió. Actualiza la orden y vuelve a intentarlo.'],
+    ]) {
+      let refreshes = 0;
+      const requests = [];
+      const api = load('app/api/orders.api.ts', { './_base': { apiFetch: async (url, init) => {
+        requests.push([url, init]); throw new base.ApiError(message, 409);
+      } } });
+      const h = harness('components/orders/order-delivery-panel.tsx', 'OrderDeliveryPanel',
+        { order, locale, isPrivileged: true }, {
+          '@/app/api/_base': base, '@/app/api/orders.api': api,
+          'next/navigation': { useRouter: () => ({ refresh() { refreshes++; } }) },
+        });
+      h.input('delivery-date-16', date);
+      if (schedule) h.input('delivery-date-15', date);
+      h.click(schedule ? (es ? 'Programar' : 'Schedule') : (es ? 'Completar entrega' : 'Complete delivery'));
+      await flush();
+      assert.deepEqual(requests, [schedule
+        ? ['/api/orders/deliveries/15/schedule', { method: 'PATCH', body: { scheduledFor: new Date(date).toISOString(), expectedUpdatedAt: delivery.updatedAt } }]
+        : ['/api/orders/deliveries/15/complete', { method: 'POST' }]]);
+      assert.deepEqual(h.errors, [es ? translated : message]);
+      assert.equal(refreshes, 1);
+      assert.equal(all(h.render(), n => n.props?.id === 'delivery-date-15').length, 0);
+      const latest = { ...delivery, updatedAt: '2027-02-01T15:00:00.456Z' };
+      if (message.includes('completed')) latest.completedAt = latest.updatedAt;
+      if (message.includes('canceled')) latest.status = 'CANCELED';
+      h.update({ order: { ...order, deliveries: [latest, other] } });
+      if (message.includes('changed')) assert.equal(h.control('delivery-date-15').props.value, '');
+      else assert.equal(all(h.render(), n => n.props?.id === 'delivery-date-15').length, 0);
+      assert.equal(h.control('delivery-date-16').props.value, date);
+      assert.equal(requests.length, 1);
+    }
+  }
+});
+
 test('a legacy order refresh replaces pickup instructions with its live delivery and back', () => {
   const h = fulfillmentPanel({ method: 'CUSTOMER_PICKUP', status: 'Ready to pick up' });
   assert.match(text(h.render()), /This order is ready for pickup/);

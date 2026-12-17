@@ -65,11 +65,11 @@ export function fulfillmentStatus(order: OrderWithRelations): FulfillmentStatus 
   // Las reentregas tienen su propio historial y no sustituyen la entrega principal.
   const installation = method === "INSTALLATION_DELIVERY";
   const delivery = order.deliveries?.find(item =>
-    item.status !== "CANCELED" && (installation
+    item.status !== "CANCELED" && !item.canceledAt && (installation
       ? item.type === "INSTALLATION_OVERRIDE"
       : item.type === "STANDARD" || item.type === "PRE_DELIVERY"),
   );
-  if (delivery?.status === "COMPLETED") return { label: "Delivery completed" };
+  if (delivery?.status === "COMPLETED" || delivery?.completedAt) return { label: "Delivery completed" };
   if (delivery?.payment?.refundReviewPending) return { label: "Payment under review" };
   if (delivery?.status === "PAYMENT_DUE") return { label: "Delivery payment pending" };
   if (installation) return { label: "Delivery with installation" };
