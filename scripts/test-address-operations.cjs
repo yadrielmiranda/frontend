@@ -21,6 +21,7 @@ function load(relative, mocks = {}) {
   new Function('require', 'module', 'exports', output)(id => {
     if (id in mocks) return mocks[id];
     if (id === '@/lib/use-address-confirmation') return load('lib/use-address-confirmation.ts', mocks);
+    if (id === '@/lib/use-quote-review') return load('lib/use-quote-review.ts', mocks);
     if (id === '@/lib/estimate-action-language') return load('lib/estimate-action-language.ts');
     if (id === '@/lib/estimate-fulfillment-policy') return load('lib/estimate-fulfillment-policy.ts');
     if (id === '@/lib/order-delivery-language') return load('lib/order-delivery-language.ts');

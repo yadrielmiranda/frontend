@@ -23,7 +23,8 @@ import { isInstallationCanceled, paidInstallationCredit, schedulableAppointmentT
 import { customerChargeAdditions } from "@/lib/customer-charge-additions";
 import { CardFeeBreakdown } from "@/components/payments/card-fee-breakdown";
 import { getCardPaymentBreakdown } from "@/lib/card-payment";
-import { estimateActionError, isCanceledQuoteError } from "@/lib/estimate-action-language";
+import { estimateActionError, isCanceledQuoteError, isUpdatedQuoteError } from "@/lib/estimate-action-language";
+import { useQuoteReview } from "@/lib/use-quote-review";
 import { summaryText } from "@/lib/estimate-financial-language";
 import { checkoutErrorText, paymentText } from "@/lib/estimate-payment-language";
 import { OrderPaymentSection } from "./order-payment-section";
@@ -54,9 +55,9 @@ export function OrderInstallationPanel({
   useEffect(() => { setJob(initialJob); }, [initialJob]);
   const [busy, setBusy] = useState(false);
   const [responseNote, setResponseNote] = useState("");
-  const [decisionComment, setDecisionComment] = useState("");
   const latestQuote = job.quotes[0];
   const canceled = isInstallationCanceled(job);
+  const review = useQuoteReview(canceled ? null : job, locale);
   const additions = customerChargeAdditions(job.customerChargesSummary ?? order.estimate.customerChargesSummary, order.dealerModeSnapshot === "INTERNAL");
   const installationBalance = Math.max(
     0,
@@ -120,17 +121,17 @@ export function OrderInstallationPanel({
   };
 
   const decideQuote = async (decision: "APPROVED" | "REJECTED") => {
-    if (canceled) return;
+    if (busy || canceled || !review.token) return;
     setBusy(true);
     try {
       setJob(
         await decideInstallationQuoteAsCustomer(
           job.id,
           decision,
-          decisionComment.trim() || undefined,
+          review.token,
+          review.comment.trim() || undefined,
         ),
       );
-      setDecisionComment("");
       toast.success(
         decision === "APPROVED"
           ? (spanish ? "Cambio de instalación aprobado." : "Installation change approved.")
@@ -139,8 +140,10 @@ export function OrderInstallationPanel({
     } catch (error) {
       toast.error(estimateActionError(locale, error, spanish ? "No se pudo guardar la respuesta a la cotización." : "Could not save the quote decision."));
       if (isCanceledQuoteError(error)) {
-        setDecisionComment("");
         setJob({ ...job, status: "CANCELED" });
+        router.refresh();
+      } else if (isUpdatedQuoteError(error)) {
+        review.invalidate();
         router.refresh();
       }
     } finally {
@@ -163,7 +166,7 @@ export function OrderInstallationPanel({
       </div>
 
       {isOwner && !canceled && latestQuote?.status === "PENDING_CUSTOMER_APPROVAL" && (
-        <div className="mx-4 mb-4 space-y-3 rounded-lg border border-blue-200 p-4">
+        <div key={review.token} className="mx-4 mb-4 space-y-3 rounded-lg border border-blue-200 p-4">
           <div>
             <strong className="text-sm">
               {latestQuote.approvalReason === "FIELD_CHANGE"
@@ -175,20 +178,22 @@ export function OrderInstallationPanel({
                 : "This order remains the financial record for every post-order approval and payment."}
             </p>
           </div>
+          {review.notice && <p role="alert" className="text-sm text-amber-800">{review.notice}</p>}
           <Textarea
-            value={decisionComment}
-            onChange={(event) => setDecisionComment(event.target.value)}
+            disabled={busy || !review.token}
+            value={review.comment}
+            onChange={(event) => review.setComment(event.target.value)}
             placeholder={spanish ? "Comentario opcional" : "Optional comment"}
           />
           <div className="flex justify-end gap-2">
             <Button
               variant="destructive"
-              disabled={busy}
+              disabled={busy || !review.token}
               onClick={() => decideQuote("REJECTED")}
             >
               {spanish ? "Rechazar" : "Reject"}
             </Button>
-            <Button disabled={busy} onClick={() => decideQuote("APPROVED")}>
+            <Button disabled={busy || !review.token} onClick={() => decideQuote("APPROVED")}>
               {spanish ? "Aprobar" : "Approve"}
             </Button>
           </div>

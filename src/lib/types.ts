@@ -895,6 +895,7 @@ export type PaidInstallationCancellationBlock =
   | "DEPOSIT_REFUNDED";
 
 export interface InstallationJob {
+  quoteReviewToken?: string | null;
   canCancelPaidInstallation?: boolean;
   canChangePermitResponsibility?: boolean;
   paidInstallationCancellationBlock?: PaidInstallationCancellationBlock | null;

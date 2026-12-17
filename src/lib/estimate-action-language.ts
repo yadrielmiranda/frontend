@@ -51,9 +51,20 @@ export function isCanceledQuoteError(error: unknown): boolean {
     error.message === canceledQuoteMessage.en;
 }
 
+export const updatedQuoteMessage = {
+  en: "This quote has been updated since you opened it. Please review the latest version before approving or rejecting it.",
+  es: "La cotización cambió desde que la abriste. Revisa la versión actualizada antes de aprobarla o rechazarla.",
+};
+
+export function isUpdatedQuoteError(error: unknown): boolean {
+  return error instanceof Error && "status" in error && error.status === 409 &&
+    error.message === updatedQuoteMessage.en;
+}
+
 const spanishErrors = new Map<string, string>([
   ...Object.entries(spanish),
   [canceledQuoteMessage.en, canceledQuoteMessage.es],
+  [updatedQuoteMessage.en, updatedQuoteMessage.es],
   ["Installation job not found.", "No se encontró la solicitud de instalación."],
   ["Confirm the installation address.", "Confirma la dirección de instalación."],
   ["Confirm a complete installation address before calculating the price.", "Confirma la dirección completa de instalación antes de calcular el precio."],

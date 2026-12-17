@@ -6,7 +6,7 @@ const test = require("node:test");
 const ts = require("typescript");
 
 const root = path.resolve(__dirname, "../src");
-const jsx = (type, props) => ({ type, props });
+const jsx = (type, props, key) => ({ type, props, key });
 const ui = new Proxy({}, { get: (_, name) => name });
 
 function load(filename, mocks = {}) {
@@ -19,6 +19,7 @@ function load(filename, mocks = {}) {
     if (id in mocks) return mocks[id];
     if (id === "react/jsx-runtime") return { jsx, jsxs: jsx };
     if (id === "next/link") return { default: "Link" };
+    if (id === "@/lib/use-quote-review") return load(path.join(root, "lib/use-quote-review.ts"), mocks);
     if (id === "lucide-react" || id.startsWith("@/components/")) return ui;
     if (id.startsWith("@/lib/")) return load(path.join(root, id.slice(2) + ".ts"));
     if (id.startsWith("./")) return load(path.resolve(path.dirname(filename), id + ".ts"));
@@ -165,12 +166,30 @@ for (const locale of ["en", "es"]) {
   const conflict = message => Object.assign(new Error(message), { status: 409 });
 
   const quote = { id: 28, version: 2, lines: [], total: 297, needsRecalculation: true };
-  const pending = { ...paidInstallation({ status: "CUSTOMER_APPROVAL_PENDING" }),
+  const pending = { ...paidInstallation({ status: "CUSTOMER_APPROVAL_PENDING" }), quoteReviewToken: "review-1",
     quotes: [{ ...quote, status: "PENDING_CUSTOMER_APPROVAL" }] };
   const decisionButton = (nodes, approve = true) => nodes.find(node => node?.type === "Button" &&
     node.props.children === (approve ? (es ? "Aprobar" : "Approve") : (es ? "Rechazar" : "Reject")));
   const closedQuote = "This installation was canceled. Its quote and measurements are read-only.";
+  const updatedQuote = "This quote has been updated since you opened it. Please review the latest version before approving or rejecting it.";
   const readOnly = es ? /cotización y las medidas son solo de consulta/ : /quote and measurements are read-only/;
+  const reviewMessage = es ? /Revisa la versión actualizada/ : /review the latest version/;
+
+  const pendingFor = view => view === "admin" ? { ...pending, status: "ADMIN_APPROVAL_PENDING",
+    quotes: [{ ...quote, status: "PENDING_ADMIN_APPROVAL" }] } : pending;
+  function quoteRenderer(view, initialJob, api, options) {
+    const panel = view === "estimate" ? {
+      file: "components/estimates/installation-estimate-panel.tsx", component: "InstallationEstimatePanel",
+    } : view === "order" ? {
+      file: "components/orders/order-installation-panel.tsx", component: "OrderInstallationPanel",
+    } : {};
+    return detailRenderer({
+      initialJob, locale, userId: view === "admin" ? 1 : 4, userRole: view === "admin" ? "admin" : "dealer",
+      currentUserId: 4, estimateOwnerId: 4, estimateId: 12, isOwner: true, estimateStatus: "Active",
+      order: view === "order" ? { idEst: 12, estimate: initialJob.estimate } : null, suggestedAddress: {},
+      estimatePayments: [], pieces: [], onQuoteApproved: assert.fail,
+    }, { ...api, getInstallationServices: async () => [] }, { ...panel, ...options });
+  }
 
   test(locale + " keeps canceled installation quotes read-only for staff and owners, including zero-deposit and legacy jobs", () => {
     const render = detailRenderer({ userId: 4, locale, services: [{ id: 8, availableForField: true }] }, {});
@@ -198,26 +217,14 @@ for (const locale of ["en", "es"]) {
 
   test(locale + " stale admin and owner quote decisions refresh once and cannot reopen the installation", async () => {
     for (const view of ["admin", "owner", "estimate", "order"]) {
-      const initialJob = view === "admin" ? { ...pending, status: "ADMIN_APPROVAL_PENDING",
-        quotes: [{ ...quote, status: "PENDING_ADMIN_APPROVAL" }] } : pending;
+      const initialJob = pendingFor(view);
       const errors = [];
       let posts = 0, reads = 0, refreshes = 0;
       const stale = async () => { posts++; throw conflict(closedQuote); };
-      const panel = view === "estimate" ? {
-        file: "components/estimates/installation-estimate-panel.tsx", component: "InstallationEstimatePanel",
-      } : view === "order" ? {
-        file: "components/orders/order-installation-panel.tsx", component: "OrderInstallationPanel",
-      } : {};
-      const render = detailRenderer({
-        initialJob, locale, userId: view === "admin" ? 1 : 4, userRole: view === "admin" ? "admin" : "dealer",
-        currentUserId: 4, estimateOwnerId: 4, estimateId: 12, isOwner: true, estimateStatus: "Active",
-        order: view === "order" ? { idEst: 12, estimate: initialJob.estimate } : null, suggestedAddress: {},
-        estimatePayments: [], pieces: [], onQuoteApproved: assert.fail,
-      }, {
-        getInstallationServices: async () => [],
+      const render = quoteRenderer(view, initialJob, {
         getEstimateInstallation: async () => ++reads === 1 ? initialJob : { ...initialJob, canceledAt: "2026-12-17" },
         decideInstallationQuoteAsAdmin: stale, decideInstallationQuoteAsCustomer: stale,
-      }, { ...panel, refresh: () => refreshes++, onError: message => errors.push(message) });
+      }, { refresh: () => refreshes++, onError: message => errors.push(message) });
       render();
       await new Promise(resolve => setImmediate(resolve));
       assert.ok(decisionButton(render()) && decisionButton(render(), false));
@@ -229,6 +236,75 @@ for (const locale of ["en", "es"]) {
       assert.match(errors[0], readOnly);
       assert.ok(!decisionButton(render()) && !decisionButton(render(), false));
       assert.ok(!decisionButton(render({ initialJob: { ...initialJob, canceledAt: "2026-12-17" } })));
+    }
+  });
+
+  test(locale + " every quote decision is bound to the visible revision and never retries a stale response", async () => {
+    for (const view of ["admin", "owner", "estimate", "order"]) {
+      const comment = nodes => nodes.find(n => n?.type === "Textarea" &&
+        /Approval or rejection comment|Comentario sobre la aprobación|Optional response|Respuesta opcional|Optional comment|Comentario opcional/.test(n.props.placeholder));
+      const revisionDialog = nodes => nodes.find(n => n?.type === "EstimateRevisionDialog");
+      const original = { ...pendingFor(view), revisions: [{ id: 17, quoteId: quote.id, items: [], status: "PENDING_CUSTOMER_APPROVAL" }] };
+      let current = { ...original, quoteReviewToken: null };
+      const posts = [], errors = [];
+      let reads = 0, refreshes = 0;
+      const api = load(path.join(root, "app/api/installations.api.ts"), {
+        "./_base": { apiFetch: async (url, options) => {
+          if (url === "/api/estimates/12/installation") { reads++; return current; }
+          posts.push([url, options]);
+          if (posts.length === 1) throw conflict(updatedQuote);
+          return { ...current, quoteReviewToken: null, quotes: [{ ...quote, status: "REJECTED" }] };
+        } },
+      });
+      const render = quoteRenderer(view, current, api, { refresh: () => refreshes++, onError: message => errors.push(message) });
+      const refresh = async job => {
+        current = job;
+        render({ initialJob: current, refreshKey: String(reads) });
+        await new Promise(resolve => setImmediate(resolve));
+        return render();
+      };
+      const assertBlocked = async nodes => {
+        for (const approve of [true, false]) {
+          const button = decisionButton(nodes, approve);
+          assert.ok(button.props.disabled, view);
+          await button.props.onClick();
+        }
+        assert.equal(comment(nodes).props.value, "");
+        assert.ok(comment(nodes).props.disabled);
+      };
+      await assertBlocked(await refresh(current));
+      assert.equal(posts.length, 0);
+      const available = await refresh(original);
+      assert.ok(!decisionButton(available).props.disabled);
+      comment(available).props.onChange({ target: { value: "First proposal" } });
+      assert.equal(comment(await refresh({ ...original })).props.value, "First proposal");
+      const firstKey = revisionDialog(available)?.key;
+      // An in-place update to the amounts can leave both quote ID and revision ID unchanged.
+      const changed = await refresh({ ...original, quoteReviewToken: "review-2", permit: { ...permit, cityFee: "90" } });
+      assert.equal(comment(changed).props.value, "");
+      assert.match(text(changed), reviewMessage);
+      if (view === "estimate") assert.notEqual(revisionDialog(changed).key, firstKey);
+      comment(changed).props.onChange({ target: { value: "Second proposal" } });
+      const before = reads;
+      await decisionButton(render()).props.onClick();
+      assert.equal(reads - before, view === "estimate" ? 1 : 0);
+      assert.equal(refreshes, view === "estimate" ? 0 : 1);
+      assert.equal(errors.length, 1);
+      assert.match(errors[0], reviewMessage);
+      const stale = render();
+      await assertBlocked(stale);
+      assert.equal(revisionDialog(stale), undefined);
+      const url = "/api/installations/7/" + (view === "admin" ? "admin-decision" : "customer-decision");
+      assert.deepEqual(posts, [[url, { method: "POST", body: { decision: "APPROVED", reviewToken: "review-2", comment: "Second proposal" } }]]);
+      const fresh = await refresh({ ...original, quoteReviewToken: "review-3", quotes: [{ ...original.quotes[0], id: 31, version: 3 }] });
+      assert.ok(!decisionButton(fresh, false).props.disabled);
+      assert.match(text(fresh), reviewMessage);
+      assert.equal(comment(fresh).props.value, "");
+      assert.equal(posts.length, 1);
+      await decisionButton(fresh, false).props.onClick();
+      assert.equal(posts.length, 2);
+      assert.deepEqual(posts[1], [url, { method: "POST", body: { decision: "REJECTED", reviewToken: "review-3", comment: undefined } }]);
+      assert.equal(decisionButton(render()), undefined);
     }
   });
 

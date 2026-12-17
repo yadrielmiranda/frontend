@@ -385,21 +385,23 @@ export const submitInstallationQuote = (jobId: number, notes?: string) =>
 export const decideInstallationQuoteAsAdmin = (
   jobId: number,
   decision: "APPROVED" | "REJECTED",
+  reviewToken: string,
   comment?: string,
 ) =>
   apiFetch<InstallationJob>(`/api/installations/${jobId}/admin-decision`, {
     method: "POST",
-    body: { decision, comment },
+    body: { decision, reviewToken, comment },
   });
 
 export const decideInstallationQuoteAsCustomer = (
   jobId: number,
   decision: "APPROVED" | "REJECTED",
+  reviewToken: string,
   comment?: string,
 ) =>
   apiFetch<InstallationJob>(`/api/installations/${jobId}/customer-decision`, {
     method: "POST",
-    body: { decision, comment },
+    body: { decision, reviewToken, comment },
   });
 
 export const changePermitResponsibility = (

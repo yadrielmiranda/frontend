@@ -7,7 +7,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { isApiError } from "@/app/api/_base";
 import { usePortalLanguage } from "@/contexts/PortalLanguageContext";
-import { canceledQuoteMessage, isCanceledQuoteError } from "@/lib/estimate-action-language";
+import { canceledQuoteMessage, isCanceledQuoteError, isUpdatedQuoteError } from "@/lib/estimate-action-language";
+import { useQuoteReview } from "@/lib/use-quote-review";
 import { canceledPermitMessage, installationActionError, installationCancellationMessage } from "@/lib/installation-action-language";
 import { pieceFormText } from "@/lib/piece-form-language";
 import { isAdminRole, isOperatorRole } from "@/lib/rbac";
@@ -860,7 +861,6 @@ export function InstallationDetailClient({
     emptyAdditionalServiceDraft(),
   );
   const [quoteNotes, setQuoteNotes] = useState("");
-  const [decisionComment, setDecisionComment] = useState("");
   const [permitStatus, setPermitStatus] = useState<InstallationPermitStatus>(
     job.permit?.status === "PAID"
       ? "SUBMITTED"
@@ -901,6 +901,7 @@ export function InstallationDetailClient({
 
   const estimateCanceled = job.estimate.status?.name === "Canceled";
   const installationCanceled = isInstallationCanceled(job) || canceledJobId === job.id;
+  const review = useQuoteReview(installationCanceled ? null : job, locale);
   const admin = !estimateCanceled && isAdminRole(userRole);
   const privileged = admin || (!estimateCanceled && isOperatorRole(userRole));
   const owner = !estimateCanceled && job.estimate.idUser === userId;
@@ -1084,11 +1085,35 @@ export function InstallationDetailClient({
       if (isCanceledQuoteError(error) ||
           (isApiError(error) && error.status === 409 && error.message === canceledPermitMessage.en)) {
         refreshCanceledJob();
+      } else if (isUpdatedQuoteError(error)) {
+        review.invalidate();
+        router.refresh();
       } else if (isApiError(error) && error.status === 409) {
         onConflict?.();
       }
     } finally {
       setBusy(false);
+    }
+  };
+
+  const decideQuote = (decision: "APPROVED" | "REJECTED") => {
+    const { token, comment } = review;
+    if (!token || busy) return;
+    if (admin && latest?.status === "PENDING_ADMIN_APPROVAL") {
+      return run(
+        () => decideInstallationQuoteAsAdmin(job.id, decision, token, comment || undefined),
+        decision === "APPROVED"
+          ? t("Quote sent to customer.", "Se envió la cotización al cliente.")
+          : t("Quote returned to draft.", "La cotización volvió a borrador."),
+      );
+    }
+    if (owner && latest?.status === "PENDING_CUSTOMER_APPROVAL") {
+      return run(
+        () => decideInstallationQuoteAsCustomer(job.id, decision, token, comment || undefined),
+        decision === "APPROVED"
+          ? t("Installation quote approved.", "Cotización de instalación aprobada.")
+          : t("Installation quote rejected.", "Cotización de instalación rechazada."),
+      );
     }
   };
 
@@ -1734,47 +1759,29 @@ export function InstallationDetailClient({
             )}
 
           {admin && !installationCanceled && latest?.status === "PENDING_ADMIN_APPROVAL" && (
-            <Card className="border-amber-200">
+            <Card key={review.token} className="border-amber-200">
               <CardHeader>
                 <CardTitle>{t("Admin approval", "Aprobación del administrador")}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
+                {review.notice && <p role="alert" className="text-sm text-amber-800">{review.notice}</p>}
                 <Textarea
-                  value={decisionComment}
-                  onChange={(event) => setDecisionComment(event.target.value)}
+                  disabled={busy || !review.token}
+                  value={review.comment}
+                  onChange={(event) => review.setComment(event.target.value)}
                   placeholder={t("Approval or rejection comment", "Comentario sobre la aprobación o el rechazo")}
                 />
                 <div className="flex justify-end gap-2">
                   <Button
                     variant="destructive"
-                    disabled={busy}
-                    onClick={() =>
-                      run(
-                        () =>
-                          decideInstallationQuoteAsAdmin(
-                            job.id,
-                            "REJECTED",
-                            decisionComment || undefined,
-                          ),
-                        t("Quote returned to draft.", "La cotización volvió a borrador."),
-                      )
-                    }
+                    disabled={busy || !review.token}
+                    onClick={() => decideQuote("REJECTED")}
                   >
                     {t("Reject", "Rechazar")}
                   </Button>
                   <Button
-                    disabled={busy}
-                    onClick={() =>
-                      run(
-                        () =>
-                          decideInstallationQuoteAsAdmin(
-                            job.id,
-                            "APPROVED",
-                            decisionComment || undefined,
-                          ),
-                        t("Quote sent to customer.", "Se envió la cotización al cliente."),
-                      )
-                    }
+                    disabled={busy || !review.token}
+                    onClick={() => decideQuote("APPROVED")}
                   >
                     {t("Approve", "Aprobar")}
                   </Button>
@@ -1784,7 +1791,7 @@ export function InstallationDetailClient({
           )}
 
           {owner && !installationCanceled && latest?.status === "PENDING_CUSTOMER_APPROVAL" && (
-            <Card className="border-blue-200">
+            <Card key={review.token} className="border-blue-200">
               <CardHeader>
                 <CardTitle>{t("Installation approval", "Aprobación de la instalación")}</CardTitle>
                 <CardDescription>
@@ -1792,42 +1799,24 @@ export function InstallationDetailClient({
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
+                {review.notice && <p role="alert" className="text-sm text-amber-800">{review.notice}</p>}
                 <Textarea
-                  value={decisionComment}
-                  onChange={(event) => setDecisionComment(event.target.value)}
+                  disabled={busy || !review.token}
+                  value={review.comment}
+                  onChange={(event) => review.setComment(event.target.value)}
                   placeholder={t("Optional response", "Respuesta opcional")}
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <Button
                     variant="destructive"
-                    disabled={busy}
-                    onClick={() =>
-                      run(
-                        () =>
-                          decideInstallationQuoteAsCustomer(
-                            job.id,
-                            "REJECTED",
-                            decisionComment || undefined,
-                          ),
-                        t("Installation quote rejected.", "Cotización de instalación rechazada."),
-                      )
-                    }
+                    disabled={busy || !review.token}
+                    onClick={() => decideQuote("REJECTED")}
                   >
                     {t("Reject", "Rechazar")}
                   </Button>
                   <Button
-                    disabled={busy}
-                    onClick={() =>
-                      run(
-                        () =>
-                          decideInstallationQuoteAsCustomer(
-                            job.id,
-                            "APPROVED",
-                            decisionComment || undefined,
-                          ),
-                        t("Installation quote approved.", "Cotización de instalación aprobada."),
-                      )
-                    }
+                    disabled={busy || !review.token}
+                    onClick={() => decideQuote("APPROVED")}
                   >
                     {t("Approve", "Aprobar")}
                   </Button>

@@ -13,7 +13,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { CompanyLocale } from "@/components/company/company-content";
-import { estimateActionError, isCanceledQuoteError } from "@/lib/estimate-action-language";
+import { estimateActionError, isCanceledQuoteError, isUpdatedQuoteError } from "@/lib/estimate-action-language";
+import { useQuoteReview } from "@/lib/use-quote-review";
 import type {
   EstimatePayment,
   InstallationJob,
@@ -160,7 +161,6 @@ export function InstallationEstimatePanel({
   const [showRequest, setShowRequest] = useState(false);
   const [permitRequested, setPermitRequested] = useState<boolean | null>(null);
   const [rows, setRows] = useState<RequestedRow[]>([]);
-  const [decisionComment, setDecisionComment] = useState("");
   const [appointmentResponseNote, setAppointmentResponseNote] = useState("");
   const [staleAppointmentId, setStaleAppointmentId] = useState<number | null>(null);
   const [removeDialogOpen, setRemoveDialogOpen] = useState(false);
@@ -228,6 +228,7 @@ export function InstallationEstimatePanel({
     !checkoutStarted;
   const isOwner = currentUserId === estimateOwnerId;
   const canceled = job != null && isInstallationCanceled(job);
+  const review = useQuoteReview(canceled ? null : job, locale);
   const canEditBeforePayment =
     Boolean(job) &&
     !fulfillmentLocked &&
@@ -838,7 +839,7 @@ export function InstallationEstimatePanel({
     }
   };
   const decide = async (decision: "APPROVED" | "REJECTED") => {
-    if (canceled) return;
+    if (busy || canceled || !review.token) return;
     setBusy(true);
     let decisionSaved = false;
     try {
@@ -846,11 +847,11 @@ export function InstallationEstimatePanel({
         await decideInstallationQuoteAsCustomer(
           job.id,
           decision,
-          decisionComment.trim() || undefined,
+          review.token,
+          review.comment.trim() || undefined,
         ),
       );
       decisionSaved = true;
-      setDecisionComment("");
       if (decision === "APPROVED") await onQuoteApproved?.();
       toast.success(
         decision === "APPROVED"
@@ -864,8 +865,10 @@ export function InstallationEstimatePanel({
           : estimateActionError(locale, error, spanish ? "No se pudo guardar tu decisión sobre la cotización." : "Could not save your quote decision."),
       );
       if (!decisionSaved && isCanceledQuoteError(error)) {
-        setDecisionComment("");
         setJob({ ...job, status: "CANCELED" });
+        await refreshInstallation();
+      } else if (!decisionSaved && isUpdatedQuoteError(error)) {
+        review.invalidate();
         await refreshInstallation();
       }
     } finally {
@@ -949,11 +952,12 @@ export function InstallationEstimatePanel({
             {spanish ? "Ya no se requiere un depósito de instalación ni otra visita de medición." : "No installation deposit or remeasurement visit is required."}
           </div>
         )}
-        {latestRevision &&
+        {latestRevision && !review.stale &&
           latestRevision.status !== "DRAFT" &&
           (latestRevision.status !== "SUPERSEDED" ||
             (canceled && latestRevision.submittedAt && !latestRevision.approvedAt && !latestRevision.appliedAt)) && (
             <EstimateRevisionDialog
+              key={review.token ?? latestRevision.id}
               locale={locale}
               revision={latestRevision}
               job={job}
@@ -1069,7 +1073,7 @@ export function InstallationEstimatePanel({
           !order &&
           !canceled &&
           latest?.status === "PENDING_CUSTOMER_APPROVAL" && (
-            <div className="space-y-3 rounded-lg border border-blue-200 p-4">
+            <div key={review.token} className="space-y-3 rounded-lg border border-blue-200 p-4">
               <div>
                 <strong className="text-sm">
                   {latest.approvalReason === "PERMIT_REVISION"
@@ -1082,23 +1086,25 @@ export function InstallationEstimatePanel({
                     : (spanish ? "Revisa los importes actualizados de materiales e instalación en el resumen de la cotización que aparece más abajo." : "Review the updated material and installation amounts in the Estimate Summary below.")}
                 </p>
               </div>
+              {review.notice && <p role="alert" className="text-sm text-amber-800">{review.notice}</p>}
               <Textarea
-                value={decisionComment}
-                onChange={(event) => setDecisionComment(event.target.value)}
+                disabled={busy || !review.token}
+                value={review.comment}
+                onChange={(event) => review.setComment(event.target.value)}
                 placeholder={spanish ? "Comentario opcional" : "Optional comment"}
               />
               <div className="flex justify-end gap-2">
                 <Button
                   type="button"
                   variant="destructive"
-                  disabled={busy}
+                  disabled={busy || !review.token}
                   onClick={() => decide("REJECTED")}
                 >
                   {spanish ? "Rechazar" : "Reject"}
                 </Button>
                 <Button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || !review.token}
                   onClick={() => decide("APPROVED")}
                 >
                   {spanish ? "Aprobar" : "Approve"}
