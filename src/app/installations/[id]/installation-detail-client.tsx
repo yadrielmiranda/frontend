@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { isApiError } from "@/app/api/_base";
 import { usePortalLanguage } from "@/contexts/PortalLanguageContext";
+import { canceledQuoteMessage, isCanceledQuoteError } from "@/lib/estimate-action-language";
 import { canceledPermitMessage, installationActionError, installationCancellationMessage } from "@/lib/installation-action-language";
 import { pieceFormText } from "@/lib/piece-form-language";
 import { isAdminRole, isOperatorRole } from "@/lib/rbac";
@@ -95,6 +96,7 @@ import {
   installationPermitStatusLabel,
   installationQuoteStatusLabel,
   installationStageLabel,
+  isInstallationCanceled,
   netInstallationDeposit,
   paidBaseFor,
   schedulableAppointmentType,
@@ -866,7 +868,7 @@ export function InstallationDetailClient({
   );
   const [cityFee, setCityFee] = useState(numeric(job.permit?.cityFee));
   const [permitNotes, setPermitNotes] = useState(job.permit?.notes ?? "");
-  const [canceledPermitJobId, setCanceledPermitJobId] = useState<number | null>(null);
+  const [canceledJobId, setCanceledJobId] = useState<number | null>(null);
   useEffect(() => {
     setPermitStatus(
       job.permit?.status === "PAID"
@@ -898,23 +900,33 @@ export function InstallationDetailClient({
   } | null>(null);
 
   const estimateCanceled = job.estimate.status?.name === "Canceled";
+  const installationCanceled = isInstallationCanceled(job) || canceledJobId === job.id;
   const admin = !estimateCanceled && isAdminRole(userRole);
   const privileged = admin || (!estimateCanceled && isOperatorRole(userRole));
   const owner = !estimateCanceled && job.estimate.idUser === userId;
   const latest = job.quotes[0];
   const addedMeasurementId = addedPieceEditor?.measurementId;
   const quoteId = latest?.id;
+  const refreshCanceledJob = useCallback(() => {
+    setCanceledJobId(job.id);
+    router.refresh();
+  }, [job.id, router]);
+  const handlePreviewError = useCallback((error: unknown): never => {
+    if (!isCanceledQuoteError(error)) throw error;
+    refreshCanceledJob();
+    throw new Error(canceledQuoteMessage[locale]);
+  }, [refreshCanceledJob, locale]);
   const calculateAddedPiece = useCallback<NonNullable<PieceFormProps["onCalculate"]>>(
     piece => calculateInstallationAddedPiece(job.id, {
       measurementId: addedMeasurementId, quoteId, piece: revisionPieceInput(piece, productsWithBrands),
-    }),
-    [job.id, addedMeasurementId, quoteId, productsWithBrands],
+    }).catch(handlePreviewError),
+    [job.id, addedMeasurementId, quoteId, productsWithBrands, handlePreviewError],
   );
   const replacementMeasurementId = replacement?.measurement.id;
   const calculateReplacement = useMemo<PieceFormProps["onCalculate"]>(() => {
     if (replacementMeasurementId == null) return undefined;
-    return piece => calculateInstallationMeasurementPiece(job.id, replacementMeasurementId, piece);
-  }, [job.id, replacementMeasurementId]);
+    return piece => calculateInstallationMeasurementPiece(job.id, replacementMeasurementId, piece).catch(handlePreviewError);
+  }, [job.id, replacementMeasurementId, handlePreviewError]);
   const pendingMeasurements = job.measurements.filter((measurement) => measurement.status === "PENDING");
   const quoteHistory = job.quotes.filter((quote) => quote.status !== "DRAFT");
   const latestRevision = latest
@@ -938,8 +950,8 @@ export function InstallationDetailClient({
   const selectedService =
     serviceChoices.find((service) => service.id === Number(serviceId)) ?? null;
   const depositPaid = paidBaseFor(job, "INSTALLATION_DEPOSIT");
-  const cancellationBlock = privileged ? job.paidInstallationCancellationBlock : null;
-  const canCancelPaidInstallation = privileged && job.canCancelPaidInstallation === true &&
+  const cancellationBlock = privileged && !installationCanceled ? job.paidInstallationCancellationBlock : null;
+  const canCancelPaidInstallation = privileged && !installationCanceled && job.canCancelPaidInstallation === true &&
     !cancellationBlock && depositPaid > 0 && paidBaseFor(job, "INSTALLATION") === 0;
   useEffect(() => {
     setCancelDialogOpen(false);
@@ -954,11 +966,11 @@ export function InstallationDetailClient({
     : t("The estimate will continue with materials only.", "La cotización seguirá solo con los materiales.");
   const canManageAdditionalServices =
     !estimateCanceled &&
-    !["COMPLETED", "CANCELED"].includes(job.status) &&
+    !installationCanceled && job.status !== "COMPLETED" &&
     (privileged ||
       (userRole === "dealer" && job.status === "DEPOSIT_PAYMENT_PENDING"));
   const showServiceChangeNotice =
-    userRole === "client" &&
+    !installationCanceled && userRole === "client" &&
     depositPaid > 0 &&
     [
       "MEASUREMENT_SCHEDULING",
@@ -966,7 +978,7 @@ export function InstallationDetailClient({
       "MEASUREMENT_PENDING",
     ].includes(job.status);
   const permitUsesPaymentPlan = Boolean(job.paymentSchedule);
-  const permitHistoryOnly = job.status === "CANCELED" || Boolean(job.canceledAt) || canceledPermitJobId === job.id;
+  const permitHistoryOnly = installationCanceled;
   const canChangePermitResponsibility = admin && !permitHistoryOnly && !permitChangeStale &&
     job.canChangePermitResponsibility === true && Number.isSafeInteger(quoteId) && quoteId > 0;
   const validPermitChangeReason = Boolean(permitChangeReason?.trim()) &&
@@ -1008,7 +1020,7 @@ export function InstallationDetailClient({
     validPermitStatus &&
     (!approvingPermit || validCityFee) &&
     permitChanged;
-  const canRecordMeasurements =
+  const canRecordMeasurements = !installationCanceled && (
     Number(job.depositAmountSnapshot) === 0 ||
     [
       "MEASUREMENT_SCHEDULED",
@@ -1016,16 +1028,16 @@ export function InstallationDetailClient({
       "QUOTE_DRAFT",
       "ADMIN_APPROVAL_PENDING",
       "CUSTOMER_APPROVAL_PENDING",
-    ].includes(job.status);
+    ].includes(job.status));
   const canEditRemeasurementRevision = privileged && canRecordMeasurements && !job.estimate.order &&
-    !["COMPLETED", "CANCELED"].includes(job.status) &&
+    job.status !== "COMPLETED" &&
     Boolean(latest && !["PENDING_ADMIN_APPROVAL", "PENDING_CUSTOMER_APPROVAL"].includes(latest.status));
   const showRemeasurementNotReady =
-    !canRecordMeasurements &&
+    !installationCanceled && !canRecordMeasurements &&
     ["REQUESTED", "DEPOSIT_PAYMENT_PENDING", "MEASUREMENT_SCHEDULING"].includes(
       job.status,
     );
-  const appointmentType = appointmentsStale ? null : schedulableAppointmentType(job);
+  const appointmentType = appointmentsStale || installationCanceled ? null : schedulableAppointmentType(job);
   const activeAppointmentsForType = job.appointments.filter(
     (appointment) =>
       appointment.type === appointmentType &&
@@ -1061,6 +1073,7 @@ export function InstallationDetailClient({
     success: string | ((result: InstallationJob) => string),
     onConflict?: () => void,
   ) => {
+    if (installationCanceled) return;
     setBusy(true);
     try {
       const result = await action();
@@ -1068,9 +1081,9 @@ export function InstallationDetailClient({
       toast.success(typeof success === "function" ? success(result) : success);
     } catch (error) {
       toast.error(installationActionError(locale, error));
-      if (isApiError(error) && error.status === 409 && error.message === canceledPermitMessage.en) {
-        setCanceledPermitJobId(job.id);
-        router.refresh();
+      if (isCanceledQuoteError(error) ||
+          (isApiError(error) && error.status === 409 && error.message === canceledPermitMessage.en)) {
+        refreshCanceledJob();
       } else if (isApiError(error) && error.status === 409) {
         onConflict?.();
       }
@@ -1194,7 +1207,7 @@ export function InstallationDetailClient({
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Badge className="text-sm">{installationStageLabel(job, locale)}</Badge>
+          <Badge className="text-sm">{installationStageLabel(installationCanceled ? { ...job, status: "CANCELED" } : job, locale)}</Badge>
           <Button variant="outline" asChild>
             <Link
               href={
@@ -1210,11 +1223,11 @@ export function InstallationDetailClient({
       </div>
 
       {estimateCanceled && <p role="status" className="rounded-lg border bg-slate-50 p-4 text-sm">{t("This estimate is canceled. Reactivate it from the estimate to resume this project.", "Esta cotización está cancelada. Reactívala desde la cotización para continuar con el proyecto.")}</p>}
-      {!estimateCanceled && <MaterialRevisionAccess estimateId={job.estimateId} context="installation" locale={locale} />}
+      {!estimateCanceled && <MaterialRevisionAccess key={installationCanceled ? "canceled" : "active"} estimateId={job.estimateId} context="installation" locale={locale} />}
       {job.installationAddress && <div className="rounded-lg border bg-white p-4 text-sm"><strong>{t("Installation address", "Dirección de instalación")}</strong><p className="mt-1">{[job.installationAddress.street, job.installationAddress.addressLine2, job.installationAddress.city, job.installationAddress.state, job.installationAddress.postalCode].filter(Boolean).join(", ")}</p></div>}
       <div className="grid gap-6 xl:grid-cols-[1fr_360px]">
         <div className="space-y-6">
-          {(admin || (owner && userRole === "dealer" && job.estimate.user.dealerMode === "INTERNAL")) &&
+          {!installationCanceled && (admin || (owner && userRole === "dealer" && job.estimate.user.dealerMode === "INTERNAL")) &&
             job.estimate.user.role?.name === "dealer" &&
             job.status === "DEPOSIT_PAYMENT_PENDING" &&
             !job.dealerMeasurementsAcceptedAt &&
@@ -1485,24 +1498,24 @@ export function InstallationDetailClient({
           )}
 
           {latestRevision && (
-            <EstimateRevisionSummary revision={latestRevision} comparison={job.revisionComparison} locale={locale} />
+            <EstimateRevisionSummary revision={latestRevision} comparison={job.revisionComparison} locale={locale} installationCanceled={installationCanceled} />
           )}
 
           <Card
             className={
-              latest?.needsRecalculation ? "border-amber-300" : undefined
+              !installationCanceled && latest?.needsRecalculation ? "border-amber-300" : undefined
             }
           >
             <CardHeader>
               <CardTitle>{t("Quote", "Cotización")} {latest?.submittedAt ? `v${latest.version}` : ""}</CardTitle>
               <CardDescription>
-                {admin
+                {installationCanceled ? canceledQuoteMessage[locale] : admin
                   ? t("Confirm all measurements, then submit the completed visit.", "Confirma todas las medidas y envía la cotización al terminar la visita.")
                   : t("Installation services and prices.", "Servicios y precios de instalación.")}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              {latest?.needsRecalculation && (
+              {!installationCanceled && latest?.needsRecalculation && (
                 <div className="flex gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>
@@ -1666,7 +1679,7 @@ export function InstallationDetailClient({
               </Card>
             )}
 
-          {privileged &&
+          {privileged && !installationCanceled &&
             ["DRAFT", "SUPERSEDED"].includes(latest?.status ?? "") &&
             (Number(job.depositAmountSnapshot) === 0 ||
               ["MEASUREMENT_SCHEDULED", "MEASUREMENT_PENDING", "QUOTE_DRAFT"].includes(job.status)) && (
@@ -1720,7 +1733,7 @@ export function InstallationDetailClient({
               </Card>
             )}
 
-          {admin && latest?.status === "PENDING_ADMIN_APPROVAL" && (
+          {admin && !installationCanceled && latest?.status === "PENDING_ADMIN_APPROVAL" && (
             <Card className="border-amber-200">
               <CardHeader>
                 <CardTitle>{t("Admin approval", "Aprobación del administrador")}</CardTitle>
@@ -1770,7 +1783,7 @@ export function InstallationDetailClient({
             </Card>
           )}
 
-          {owner && latest?.status === "PENDING_CUSTOMER_APPROVAL" && (
+          {owner && !installationCanceled && latest?.status === "PENDING_CUSTOMER_APPROVAL" && (
             <Card className="border-blue-200">
               <CardHeader>
                 <CardTitle>{t("Installation approval", "Aprobación de la instalación")}</CardTitle>
@@ -2165,7 +2178,7 @@ export function InstallationDetailClient({
                   </Button>
                 </>
               )}
-              {privileged &&
+              {privileged && !installationCanceled &&
                 job.status === "SCHEDULED" &&
                 orderReadyToStartInstallation && (
                   <div className="space-y-2">
@@ -2185,7 +2198,7 @@ export function InstallationDetailClient({
                   </Button>
                   </div>
                 )}
-              {privileged && job.status === "IN_PROGRESS" && (
+              {privileged && !installationCanceled && job.status === "IN_PROGRESS" && (
                 <Button
                   className="w-full"
                   disabled={busy}
@@ -2246,7 +2259,12 @@ export function InstallationDetailClient({
                   >
                     <span>{t("Version", "Versión")} {quote.version}</span>
                     <span>{money(quote.total)}</span>
-                    <Badge variant="outline">{installationQuoteStatusLabel(quote.status, locale)}</Badge>
+                    <Badge variant="outline">
+                      {installationCanceled && !quote.approvedAt &&
+                        (quote.status.startsWith("PENDING_") || (quote.id === latest?.id && quote.status === "SUPERSEDED"))
+                        ? t("Closed", "Cerrada")
+                        : installationQuoteStatusLabel(quote.status, locale)}
+                    </Badge>
                   </div>
                 ))}
               </CardContent>
@@ -2270,7 +2288,7 @@ export function InstallationDetailClient({
         />
       )}
 
-      {addedPieceEditor && (
+      {!installationCanceled && addedPieceEditor && (
         <PieceModal
           open
           onOpenChange={(open) => { if (!open && !busy) setAddedPieceEditor(null); }}
@@ -2296,6 +2314,7 @@ export function InstallationDetailClient({
               toast.success(t("Piece saved in the same remeasurement revision. Confirm all units before submitting the quote.", "Pieza guardada en la revisión de la nueva medición. Confirma todas las unidades antes de enviar la cotización."));
             } catch (error) {
               toast.error(installationActionError(locale, error));
+              if (isCanceledQuoteError(error)) refreshCanceledJob();
             } finally { setBusy(false); }
           }}
           onCancel={() => { if (!busy) setAddedPieceEditor(null); }}
@@ -2306,7 +2325,7 @@ export function InstallationDetailClient({
         />
       )}
 
-      {replacement && (
+      {!installationCanceled && replacement && (
         <PieceModal
           open
           onOpenChange={(open) => {
@@ -2346,6 +2365,7 @@ export function InstallationDetailClient({
               );
             } catch (error) {
               toast.error(installationActionError(locale, error));
+              if (isCanceledQuoteError(error)) refreshCanceledJob();
             } finally {
               setBusy(false);
             }

@@ -4,6 +4,7 @@ import { OriginalPrice } from "@/components/promotions/promotion-price";
 import type { InstallationJob } from "@/lib/types";
 import { formatMoney, roundMoney } from "@/lib/formatters";
 import { additionalServiceTotals } from "@/lib/installation-service-totals";
+import { isInstallationCanceled } from "@/lib/installation-flow";
 import { summaryText } from "@/lib/estimate-financial-language";
 
 function SummaryRow({
@@ -30,7 +31,7 @@ function SummaryRow({
 export function InstallationQuoteSummary({ job, locale = "en" }: { job: InstallationJob; locale?: CompanyLocale }) {
   const t = summaryText(locale);
   const quote = job.quotes[0];
-  const canceled = job.status === "CANCELED";
+  const canceled = isInstallationCanceled(job);
   const discount = job.manualDiscountSummary;
   const extras = additionalServiceTotals(quote ?? null);
   const additionalServicesTotal = roundMoney(

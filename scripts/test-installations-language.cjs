@@ -164,6 +164,114 @@ for (const locale of ["en", "es"]) {
   const start = nodes => nodes.find(n => n?.props?.id === "installation-appointment-start");
   const conflict = message => Object.assign(new Error(message), { status: 409 });
 
+  const quote = { id: 28, version: 2, lines: [], total: 297, needsRecalculation: true };
+  const pending = { ...paidInstallation({ status: "CUSTOMER_APPROVAL_PENDING" }),
+    quotes: [{ ...quote, status: "PENDING_CUSTOMER_APPROVAL" }] };
+  const decisionButton = (nodes, approve = true) => nodes.find(node => node?.type === "Button" &&
+    node.props.children === (approve ? (es ? "Aprobar" : "Approve") : (es ? "Rechazar" : "Reject")));
+  const closedQuote = "This installation was canceled. Its quote and measurements are read-only.";
+  const readOnly = es ? /cotización y las medidas son solo de consulta/ : /quote and measurements are read-only/;
+
+  test(locale + " keeps canceled installation quotes read-only for staff and owners, including zero-deposit and legacy jobs", () => {
+    const render = detailRenderer({ userId: 4, locale, services: [{ id: 8, availableForField: true }] }, {});
+    for (const patch of [{ status: "CANCELED" }, { canceledAt: "2026-12-17" }]) {
+      for (const status of ["DRAFT", "SUPERSEDED", "PENDING_ADMIN_APPROVAL", "PENDING_CUSTOMER_APPROVAL"]) {
+        const initialJob = { ...pending, ...patch, depositAmountSnapshot: 0, canCancelPaidInstallation: true,
+          quotes: [{ ...quote, status }, { ...quote, id: 23, version: 1, status: "APPROVED" }] };
+        for (const userRole of ["admin", "operator", "dealer", "client"]) {
+          const nodes = render({ initialJob, userRole });
+          assert.match(text(nodes), readOnly);
+          assert.ok(nodes.includes("$297.00"));
+          assert.ok(nodes.some(node => node.type === "MaterialRevisionAccess"));
+          assert.ok(!decisionButton(nodes) && !decisionButton(nodes, false));
+          assertNoCancellation(nodes);
+          assert.doesNotMatch(text(nodes), /Add opening|Agregar abertura|Add additional service|Agregar un servicio|Recalculate|Recalcular|Submit quote|Enviar cotización|Add Piece|Agregar pieza/i);
+        }
+      }
+    }
+    const draft = { ...pending, status: "QUOTE_DRAFT", quotes: [{ ...quote, status: "DRAFT" }] };
+    const active = render({ initialJob: draft, userRole: "admin" });
+    assert.ok(active.includes(es ? "Enviar cotización" : "Submit quote"));
+    assert.ok(active.includes(es ? "Agregar pieza" : "Add Piece"));
+    assert.ok(active.includes(es ? "Agregar un servicio adicional" : "Add additional service"));
+  });
+
+  test(locale + " stale admin and owner quote decisions refresh once and cannot reopen the installation", async () => {
+    for (const view of ["admin", "owner", "estimate", "order"]) {
+      const initialJob = view === "admin" ? { ...pending, status: "ADMIN_APPROVAL_PENDING",
+        quotes: [{ ...quote, status: "PENDING_ADMIN_APPROVAL" }] } : pending;
+      const errors = [];
+      let posts = 0, reads = 0, refreshes = 0;
+      const stale = async () => { posts++; throw conflict(closedQuote); };
+      const panel = view === "estimate" ? {
+        file: "components/estimates/installation-estimate-panel.tsx", component: "InstallationEstimatePanel",
+      } : view === "order" ? {
+        file: "components/orders/order-installation-panel.tsx", component: "OrderInstallationPanel",
+      } : {};
+      const render = detailRenderer({
+        initialJob, locale, userId: view === "admin" ? 1 : 4, userRole: view === "admin" ? "admin" : "dealer",
+        currentUserId: 4, estimateOwnerId: 4, estimateId: 12, isOwner: true, estimateStatus: "Active",
+        order: view === "order" ? { idEst: 12, estimate: initialJob.estimate } : null, suggestedAddress: {},
+        estimatePayments: [], pieces: [], onQuoteApproved: assert.fail,
+      }, {
+        getInstallationServices: async () => [],
+        getEstimateInstallation: async () => ++reads === 1 ? initialJob : { ...initialJob, canceledAt: "2026-12-17" },
+        decideInstallationQuoteAsAdmin: stale, decideInstallationQuoteAsCustomer: stale,
+      }, { ...panel, refresh: () => refreshes++, onError: message => errors.push(message) });
+      render();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.ok(decisionButton(render()) && decisionButton(render(), false));
+      await decisionButton(render(), view === "admin" || view === "estimate").props.onClick();
+      assert.equal(posts, 1);
+      assert.equal(reads, view === "estimate" ? 2 : 0);
+      assert.equal(refreshes, view === "estimate" ? 0 : 1);
+      assert.equal(errors.length, 1);
+      assert.match(errors[0], readOnly);
+      assert.ok(!decisionButton(render()) && !decisionButton(render(), false));
+      assert.ok(!decisionButton(render({ initialJob: { ...initialJob, canceledAt: "2026-12-17" } })));
+    }
+  });
+
+  test(locale + " canceled revision history distinguishes unapplied proposals from approved changes", () => {
+    const { EstimateRevisionDialog } = load(path.join(root, "components/estimates/estimate-revision-dialog.tsx"), { "./estimate-revision-summary": ui });
+    const { EstimateRevisionSummary } = load(path.join(root, "components/estimates/estimate-revision-summary.tsx"));
+    for (const status of ["PENDING_CUSTOMER_APPROVAL", "SUPERSEDED", "APPROVED", "REJECTED"]) {
+      const revision = { id: 8, quoteId: 28, version: 2, status, items: [], originalTotals: { units: 1 }, revisedTotals: { units: 2 } };
+      const nodes = descendants(EstimateRevisionDialog({ job: { ...pending, status: "CANCELED" }, revision, locale }));
+      assert.doesNotMatch(text(nodes), /approve or reject|aprobar o rechazar/i);
+      const summaries = nodes.filter(n => n.type === "EstimateRevisionSummary");
+      assert.equal(summaries.length, 2);
+      for (const summary of summaries) {
+        const history = descendants(EstimateRevisionSummary(summary.props));
+        assert.ok(history.includes(status === "APPROVED" ? (es ? "Aprobada" : "Approved") :
+          status === "REJECTED" ? (es ? "Rechazada" : "Rejected") : (es ? "Cerrada" : "Closed")));
+        assert.doesNotMatch(text(history), /until customer approval|cuando el cliente los apruebe/i);
+        if (status === "SUPERSEDED") {
+          for (const field of ["approvedAt", "appliedAt"]) {
+            const previous = descendants(EstimateRevisionSummary({ ...summary.props, revision: { ...revision, [field]: "2026-12-10" } }));
+            assert.ok(previous.includes(es ? "Sustituida" : "Superseded"));
+            assert.doesNotMatch(text(previous), /were not applied|no se aplicaron/i);
+          }
+        }
+      }
+    }
+  });
+
+  test(locale + " canceled estimates retain submitted revision history without exposing unsubmitted drafts", async () => {
+    for (const submittedAt of [null, "2026-12-17"]) {
+      const initialJob = { ...pending, status: "CANCELED", quotes: [{ ...quote, status: "SUPERSEDED", submittedAt }],
+        revisions: [{ quoteId: quote.id, status: "SUPERSEDED", submittedAt }] };
+      const render = detailRenderer({ initialJob, locale, currentUserId: 4, estimateOwnerId: 4, estimateId: 12,
+        estimateStatus: "Active", order: null, suggestedAddress: {}, estimatePayments: [], pieces: [] },
+      { getInstallationServices: async () => [], getEstimateInstallation: async () => initialJob },
+      { file: "components/estimates/installation-estimate-panel.tsx", component: "InstallationEstimatePanel" });
+      const nodes = render();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(nodes.some(node => node.type === "EstimateRevisionDialog"), Boolean(submittedAt));
+      assert.ok(!decisionButton(render()) && !decisionButton(render(), false));
+    }
+  });
+
   const permitJob = {
     ...paidInstallation(), canChangePermitResponsibility: true, paymentSchedule: {},
     permit: { ...permit, status: "PAYMENT_PENDING" },

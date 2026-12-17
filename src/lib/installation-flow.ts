@@ -117,8 +117,12 @@ const quoteStatusesEs: Record<InstallationQuoteStatus, string> = {
   SUPERSEDED: "Sustituida",
 };
 
+export function isInstallationCanceled(job: Pick<InstallationJob, "status" | "canceledAt">): boolean {
+  return job.status === "CANCELED" || job.canceledAt != null;
+}
+
 export function schedulableAppointmentType(job: InstallationJob, estimateStatus?: string): InstallationAppointmentType | null {
-  if (job.canceledAt || estimateStatus === "Canceled" || job.estimate.status?.name === "Canceled") return null;
+  if (isInstallationCanceled(job) || estimateStatus === "Canceled" || job.estimate.status?.name === "Canceled") return null;
   switch (job.status) {
     case "MEASUREMENT_SCHEDULING":
     case "MEASUREMENT_SCHEDULED":
@@ -151,7 +155,7 @@ export function installationQuoteStatusLabel(status: InstallationQuoteStatus, lo
 
 export function installationStageLabel(job: InstallationJob, locale: CompanyLocale = "en"): string {
   return installationStageLabelFromStatus(
-    job.status,
+    isInstallationCanceled(job) ? "CANCELED" : job.status,
     job.quotes[0]?.approvalReason,
     locale,
     { estimateStatus: job.estimate.status?.name, paymentSchedule: job.paymentSchedule },

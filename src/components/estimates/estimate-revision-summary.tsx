@@ -111,6 +111,7 @@ export function EstimateRevisionSummary({
   locale = "en",
   compact = false,
   showFinancials = true,
+  installationCanceled = false,
   comparison,
   action,
 }: {
@@ -118,10 +119,13 @@ export function EstimateRevisionSummary({
   locale?: CompanyLocale;
   compact?: boolean;
   showFinancials?: boolean;
+  installationCanceled?: boolean;
   comparison?: InstallationRevisionComparison | null;
   action?: ReactNode;
 }) {
   const spanish = locale === "es";
+  const closed = installationCanceled && !revision.appliedAt && !revision.approvedAt &&
+    revision.status !== "APPROVED" && revision.status !== "REJECTED";
   const changedItems = revision.items.filter(
     (item) => item.action !== "UNCHANGED",
   );
@@ -226,11 +230,13 @@ export function EstimateRevisionSummary({
               : (spanish ? `Revisión de la cotización v${revision.version}` : `Estimate revision v${revision.version}`)}
           </strong>
           <p className="text-xs text-muted-foreground">
-            {statusMessage(revision, locale)}
+            {closed
+              ? (spanish ? "La instalación fue cancelada. Estos cambios no se aplicaron." : "The installation was canceled. These changes were not applied.")
+              : statusMessage(revision, locale)}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="outline">{estimateRevisionLabel(revision.status, locale)}</Badge>
+          <Badge variant="outline">{closed ? (spanish ? "Cerrada" : "Closed") : estimateRevisionLabel(revision.status, locale)}</Badge>
           {action}
         </div>
       </div>
@@ -306,7 +312,9 @@ export function EstimateRevisionSummary({
           )}
           {financialComparison?.cityFeePending && (
             <p className="text-xs text-muted-foreground">
-              {spanish ? "La tasa municipal está pendiente y se sumará cuando se conozca el importe." : "The City Fee is pending and is not included in either total."}
+              {installationCanceled
+                ? (spanish ? "Estos totales no incluían la tasa municipal." : "These totals excluded the City Fee.")
+                : (spanish ? "La tasa municipal está pendiente y se sumará cuando se conozca el importe." : "The City Fee is pending and is not included in either total.")}
             </p>
           )}
           {financialComparison &&
@@ -325,7 +333,8 @@ export function EstimateRevisionSummary({
           </p>
           {changedItems.length === 0 ? (
             <p className="rounded-md border bg-white p-3 text-sm text-muted-foreground">
-              {spanish ? "Se confirmaron las medidas. Todas las piezas conservan sus especificaciones." : "Measurements confirmed; no material Piece changed."}
+              {closed ? (spanish ? "Sin cambios en las piezas." : "No piece changes.")
+                : (spanish ? "Se confirmaron las medidas. Todas las piezas conservan sus especificaciones." : "Measurements confirmed; no material Piece changed.")}
             </p>
           ) : (
             changedItems.map((item) => {

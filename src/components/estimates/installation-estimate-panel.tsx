@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { CompanyLocale } from "@/components/company/company-content";
-import { estimateActionError } from "@/lib/estimate-action-language";
+import { estimateActionError, isCanceledQuoteError } from "@/lib/estimate-action-language";
 import type {
   EstimatePayment,
   InstallationJob,
@@ -50,7 +50,7 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { canEditInstallationBeforePayment, hasStartedInstallationPayment, installationStageLabel, netInstallationDeposit, schedulableAppointmentType } from "@/lib/installation-flow";
+import { canEditInstallationBeforePayment, hasStartedInstallationPayment, installationStageLabel, isInstallationCanceled, netInstallationDeposit, schedulableAppointmentType } from "@/lib/installation-flow";
 import { EstimateRevisionDialog } from "./estimate-revision-dialog";
 import { DeleteConfirmationDialog } from "@/components/delete-conf-dialog";
 import { AdditionalServiceFields } from "@/components/installations/additional-service-fields";
@@ -227,13 +227,14 @@ export function InstallationEstimatePanel({
     pieces.length > 0 &&
     !checkoutStarted;
   const isOwner = currentUserId === estimateOwnerId;
+  const canceled = job != null && isInstallationCanceled(job);
   const canEditBeforePayment =
     Boolean(job) &&
     !fulfillmentLocked &&
     (isOwner || isAdmin || canAssist) &&
     !order &&
     estimateStatus === "Active" &&
-    job?.status !== "CANCELED" &&
+    !canceled &&
     canEditInstallationBeforePayment(job, estimatePayments);
   const canRemoveBeforePayment = canEditBeforePayment && (isOwner || isAdmin);
   const canConfigureRequest = canRequest || canEditBeforePayment;
@@ -444,7 +445,7 @@ export function InstallationEstimatePanel({
   };
 
   // Keep the job and catalog synchronized without displaying a second entry point.
-  if (integrated && (!job || job.status === "CANCELED") && !showRequest && !(loading && startRequest)) return null;
+  if (integrated && (!job || canceled) && !showRequest && !(loading && startRequest)) return null;
 
   if (loading) {
     return (
@@ -827,7 +828,17 @@ export function InstallationEstimatePanel({
       appointment.type === "REMEASUREMENT" &&
       (appointment.status === "ACCEPTED" || appointment.status === "COMPLETED"),
   );
+  const refreshInstallation = async () => {
+    const version = ++jobVersion.current;
+    try {
+      const current = await getEstimateInstallation(estimateId);
+      if (mounted.current && jobVersion.current === version) commitJob(current);
+    } catch {
+      toast.error(spanish ? "No se pudo actualizar la instalación. Recarga la página." : "Could not refresh the installation. Reload the page.");
+    }
+  };
   const decide = async (decision: "APPROVED" | "REJECTED") => {
+    if (canceled) return;
     setBusy(true);
     let decisionSaved = false;
     try {
@@ -852,6 +863,11 @@ export function InstallationEstimatePanel({
           ? (spanish ? "Se aprobaron los cambios. Recarga esta página para ver la cotización actualizada." : "The changes were approved, but the estimate could not be refreshed. Reload this page.")
           : estimateActionError(locale, error, spanish ? "No se pudo guardar tu decisión sobre la cotización." : "Could not save your quote decision."),
       );
+      if (!decisionSaved && isCanceledQuoteError(error)) {
+        setDecisionComment("");
+        setJob({ ...job, status: "CANCELED" });
+        await refreshInstallation();
+      }
     } finally {
       setBusy(false);
     }
@@ -881,13 +897,7 @@ export function InstallationEstimatePanel({
       if (error instanceof Error && "status" in error && error.status === 409) {
         setStaleAppointmentId(proposedRemeasurement.id);
         setAppointmentResponseNote("");
-        const version = ++jobVersion.current;
-        try {
-          const current = await getEstimateInstallation(estimateId);
-          if (mounted.current && jobVersion.current === version) commitJob(current);
-        } catch {
-          toast.error(spanish ? "No se pudo actualizar la instalación. Recarga la página." : "Could not refresh the installation. Reload the page.");
-        }
+        await refreshInstallation();
       }
     } finally {
       setBusy(false);
@@ -941,7 +951,8 @@ export function InstallationEstimatePanel({
         )}
         {latestRevision &&
           latestRevision.status !== "DRAFT" &&
-          latestRevision.status !== "SUPERSEDED" && (
+          (latestRevision.status !== "SUPERSEDED" ||
+            (canceled && latestRevision.submittedAt && !latestRevision.approvedAt && !latestRevision.appliedAt)) && (
             <EstimateRevisionDialog
               locale={locale}
               revision={latestRevision}
@@ -949,7 +960,7 @@ export function InstallationEstimatePanel({
             />
           )}
 
-        {job.status === "CANCELED" && (
+        {canceled && (
           <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
             <strong className="block">{spanish ? "Instalación cancelada" : "Installation canceled"}</strong>
             {netInstallationDeposit(job) > 0
@@ -1056,6 +1067,7 @@ export function InstallationEstimatePanel({
 
         {isOwner &&
           !order &&
+          !canceled &&
           latest?.status === "PENDING_CUSTOMER_APPROVAL" && (
             <div className="space-y-3 rounded-lg border border-blue-200 p-4">
               <div>

@@ -3,6 +3,7 @@
 import { Eye } from "lucide-react";
 import type { CompanyLocale } from "@/components/company/company-content";
 import type { EstimateRevision, InstallationJob } from "@/lib/types";
+import { isInstallationCanceled } from "@/lib/installation-flow";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -27,6 +28,7 @@ export function EstimateRevisionDialog({
   locale?: CompanyLocale;
 }) {
   const spanish = locale === "es";
+  const canceled = isInstallationCanceled(job);
   const closeLabel = spanish ? "Cerrar" : "Close";
   const comparison =
     job.revisionComparison?.revisionId === revision.id
@@ -43,6 +45,7 @@ export function EstimateRevisionDialog({
     <Dialog>
       <EstimateRevisionSummary
         revision={revision}
+        installationCanceled={canceled}
         locale={locale}
         showFinancials={false}
         action={
@@ -65,13 +68,13 @@ export function EstimateRevisionDialog({
             {spanish
               ? "Compara las medidas y los precios originales con los revisados."
               : "Compare the original and revised measurements and prices."}
-            {revision.status === "PENDING_CUSTOMER_APPROVAL" &&
+            {!canceled && revision.status === "PENDING_CUSTOMER_APPROVAL" &&
               (spanish
                 ? " Cierra esta ventana para aprobar o rechazar los cambios en tu cotización."
                 : " Close this window to approve or reject the changes in your Estimate.")}
           </DialogDescription>
         </DialogHeader>
-        <EstimateRevisionSummary revision={revision} comparison={comparison} locale={locale} />
+        <EstimateRevisionSummary revision={revision} comparison={comparison} locale={locale} installationCanceled={canceled} />
         {originalQuote && revisedQuote && (
           <details className="min-w-0 rounded-lg border p-4">
             <summary className="cursor-pointer text-sm font-semibold">

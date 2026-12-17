@@ -41,8 +41,19 @@ export function estimateActionText(locale: CompanyLocale, message: keyof typeof 
   return locale === "es" ? spanish[message] : message;
 }
 
+export const canceledQuoteMessage = {
+  en: "This installation was canceled. Its quote and measurements are read-only.",
+  es: "Esta instalación fue cancelada. La cotización y las medidas son solo de consulta.",
+};
+
+export function isCanceledQuoteError(error: unknown): boolean {
+  return error instanceof Error && "status" in error && error.status === 409 &&
+    error.message === canceledQuoteMessage.en;
+}
+
 const spanishErrors = new Map<string, string>([
   ...Object.entries(spanish),
+  [canceledQuoteMessage.en, canceledQuoteMessage.es],
   ["Installation job not found.", "No se encontró la solicitud de instalación."],
   ["Confirm the installation address.", "Confirma la dirección de instalación."],
   ["Confirm a complete installation address before calculating the price.", "Confirma la dirección completa de instalación antes de calcular el precio."],

@@ -19,11 +19,11 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatMoney } from "@/lib/formatters";
 import { ManualPaymentDialog } from "@/components/payments/manual-payment-dialog";
 import { EstimatePaymentLinkActions } from "@/components/estimates/estimate-payment-link-actions";
-import { paidInstallationCredit, schedulableAppointmentType } from "@/lib/installation-flow";
+import { isInstallationCanceled, paidInstallationCredit, schedulableAppointmentType } from "@/lib/installation-flow";
 import { customerChargeAdditions } from "@/lib/customer-charge-additions";
 import { CardFeeBreakdown } from "@/components/payments/card-fee-breakdown";
 import { getCardPaymentBreakdown } from "@/lib/card-payment";
-import { estimateActionError } from "@/lib/estimate-action-language";
+import { estimateActionError, isCanceledQuoteError } from "@/lib/estimate-action-language";
 import { summaryText } from "@/lib/estimate-financial-language";
 import { checkoutErrorText, paymentText } from "@/lib/estimate-payment-language";
 import { OrderPaymentSection } from "./order-payment-section";
@@ -56,6 +56,7 @@ export function OrderInstallationPanel({
   const [responseNote, setResponseNote] = useState("");
   const [decisionComment, setDecisionComment] = useState("");
   const latestQuote = job.quotes[0];
+  const canceled = isInstallationCanceled(job);
   const additions = customerChargeAdditions(job.customerChargesSummary ?? order.estimate.customerChargesSummary, order.dealerModeSnapshot === "INTERNAL");
   const installationBalance = Math.max(
     0,
@@ -119,6 +120,7 @@ export function OrderInstallationPanel({
   };
 
   const decideQuote = async (decision: "APPROVED" | "REJECTED") => {
+    if (canceled) return;
     setBusy(true);
     try {
       setJob(
@@ -136,6 +138,11 @@ export function OrderInstallationPanel({
       );
     } catch (error) {
       toast.error(estimateActionError(locale, error, spanish ? "No se pudo guardar la respuesta a la cotización." : "Could not save the quote decision."));
+      if (isCanceledQuoteError(error)) {
+        setDecisionComment("");
+        setJob({ ...job, status: "CANCELED" });
+        router.refresh();
+      }
     } finally {
       setBusy(false);
     }
@@ -155,7 +162,7 @@ export function OrderInstallationPanel({
         </Button>
       </div>
 
-      {isOwner && latestQuote?.status === "PENDING_CUSTOMER_APPROVAL" && (
+      {isOwner && !canceled && latestQuote?.status === "PENDING_CUSTOMER_APPROVAL" && (
         <div className="mx-4 mb-4 space-y-3 rounded-lg border border-blue-200 p-4">
           <div>
             <strong className="text-sm">
@@ -188,7 +195,7 @@ export function OrderInstallationPanel({
         </div>
       )}
 
-      {!job.paymentSchedule && job.status === "INSTALLATION_PAYMENT_PENDING" &&
+      {!canceled && !job.paymentSchedule && job.status === "INSTALLATION_PAYMENT_PENDING" &&
         (canPay || (canRecordManualPayment && installationBalance > 0)) && (
           <OrderPaymentSection
             target={paymentTarget}
