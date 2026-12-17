@@ -57,6 +57,7 @@ import {
   decideInstallationQuoteAsAdmin,
   decideInstallationQuoteAsCustomer,
   deleteInstallationLine,
+  type InstallationMeasurementInput,
   proposeInstallationAppointment,
   proposeInstallationMeasurementPiece,
   recalculateInstallationQuote,
@@ -107,6 +108,7 @@ import type { PieceFormProps } from "@/components/estimates/piece-form";
 import type { PieceFormValues } from "@/components/estimates/types";
 import { EstimateRevisionSummary, estimateRevisionLabel } from "@/components/estimates/estimate-revision-summary";
 import { revisionPieceForm, revisionPieceInput } from "@/components/estimates/material-revisions/piece-values";
+import { usesOpeningWidth } from "@/components/estimates/piece-dimension-description";
 import { InstallationQuoteTable } from "@/components/installations/installation-quote-table";
 import { InstallationFinancialSummary } from "@/components/installations/installation-financial-summary";
 import { AdditionalServiceFields } from "@/components/installations/additional-service-fields";
@@ -291,8 +293,9 @@ type DimensionRequirements = {
 };
 
 function dimensionRequirements(
-  piece: PieceWithRelations,
+  piece: Pick<PieceWithRelations, "prod" | "conf">,
   sysConf: SysConf | undefined,
+  replacement: boolean,
 ): DimensionRequirements {
   const linear = piece.prod.kind === "LINEAR_MATERIAL";
   if (linear) {
@@ -330,7 +333,7 @@ function dimensionRequirements(
       requiresRightSideliteWidth: false,
       requiresLeftPanels: false,
       requiresRightPanels: false,
-      requiresPanelCount: false,
+      requiresPanelCount: replacement && piece.conf.fixedPanelCount == null && Boolean(sysConf?.requiresPanelCount),
       requiresHorizontalHeights: false,
       requiresLength: false,
     };
@@ -434,20 +437,25 @@ const toMeasurementPayload = (draft: MeasurementDraft) => {
 function MeasurementEditor({
   measurement,
   piece,
+  replacementProduct,
   sysConf,
   revisionItem,
   defaultLabel,
+  canChangePiece,
   onSave,
   onReplace,
   onRemove,
+  onRestore,
   busy,
 }: {
   measurement: InstallationMeasurement;
   piece: PieceWithRelations;
+  replacementProduct?: ProductWithBrands;
   sysConf?: SysConf;
   revisionItem?: EstimateRevisionItem;
   defaultLabel: string;
-  onSave: (draft: MeasurementDraft) => Promise<void>;
+  canChangePiece: boolean;
+  onSave: (input: Partial<InstallationMeasurementInput>) => Promise<void>;
   onReplace: (
     reason: Exclude<EstimateRevisionChangeReason, "REMEASUREMENT">,
     note?: string,
@@ -456,6 +464,7 @@ function MeasurementEditor({
     reason: Exclude<EstimateRevisionChangeReason, "REMEASUREMENT">,
     note?: string,
   ) => Promise<void>;
+  onRestore?: () => Promise<void>;
   busy: boolean;
 }) {
   const { locale } = usePortalLanguage();
@@ -475,8 +484,59 @@ function MeasurementEditor({
       : "",
   );
   const [reasonNote, setReasonNote] = useState(revisionItem?.reasonNote ?? "");
-  const [removeDialogOpen, setRemoveDialogOpen] = useState(false);
-  const requirements = dimensionRequirements(piece, sysConf);
+  const [confirmAction, setConfirmAction] = useState<"REMOVE" | "RESTORE" | null>(null);
+  const originalSize = piece.width
+    ? `${Number(piece.width)}${piece.height ? ` × ${Number(piece.height)}` : ""}`
+    : "—";
+  const unit = `${t("Unit", "Unidad")} ${measurement.unitIndex} ${t("of", "de")} ${piece.qty}`;
+  const originalName = `${piece.prod.name} · ${piece.syst.name} · ${piece.conf.conf}`;
+  if (revisionItem?.action === "REMOVE") {
+    const removal = CHANGE_REASONS.find(option => option.value === revisionItem.reason);
+    return (
+      <div className="space-y-2 rounded-lg border border-red-200 bg-red-50 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-medium">{draft.label || defaultLabel} · {unit} · {originalName}</h3>
+          <Badge variant="destructive">{estimateRevisionLabel("REMOVE", locale)}</Badge>
+        </div>
+        <p className="text-sm">{t("This unit is proposed for removal from the Estimate. Nothing changes until customer approval.", "Se propuso quitar esta unidad de la cotización. El cambio se aplicará cuando el cliente lo apruebe.")}</p>
+        <p className="whitespace-pre-wrap break-words text-sm">{[removal && t(removal.label, removal.labelEs), revisionItem.reasonNote].filter(Boolean).join(" · ")}</p>
+        {onRestore && (
+          <>
+            <Button variant="outline" disabled={busy} onClick={() => setConfirmAction("RESTORE")}>
+              {t("Restore Piece", "Restaurar pieza")}
+            </Button>
+            <DeleteConfirmationDialog
+              isOpen={confirmAction === "RESTORE"}
+              onClose={() => setConfirmAction(null)}
+              onConfirm={() => { if (!busy && confirmAction === "RESTORE") return onRestore(); }}
+              title={t("Restore the original piece?", "¿Restaurar la pieza original?")}
+              description={t(
+                `Restore ${defaultLabel} · ${unit} with its original specifications and confirm its original measurements (${originalSize} in)? You can adjust them afterward. Previous replacements will stay discarded.`,
+                `¿Restaurar ${defaultLabel} · ${unit} con sus características originales y confirmar sus medidas iniciales (${originalSize} pulg.)? Podrás ajustarlas después. Los reemplazos anteriores seguirán descartados.`,
+              )}
+              confirmText={t("Restore Piece", "Restaurar pieza")}
+              confirmClassName="bg-blue-600 hover:bg-blue-700"
+              cancelText={t("Cancel", "Cancelar")}
+              lang={locale}
+            />
+          </>
+        )}
+      </div>
+    );
+  }
+  const replacing = revisionItem?.action === "REPLACE";
+  const source = replacing
+    ? replacementProduct && sysConf?.config ? { prod: replacementProduct, conf: sysConf.config } : null
+    : piece;
+  const requirements = source && dimensionRequirements(source, sysConf, replacing);
+  if (!source || !requirements) {
+    return (
+      <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm">
+        <p className="font-medium">{draft.label || defaultLabel} · {unit}</p>
+        {t("The replacement configuration is unavailable. Review the replacement before continuing.", "La configuración del reemplazo no está disponible. Revisa el reemplazo antes de continuar.")}
+      </div>
+    );
+  }
   const fields: Array<{
     key: Exclude<
       keyof MeasurementDraft,
@@ -488,7 +548,7 @@ function MeasurementEditor({
   }> = [
     {
       key: "widthIn",
-      label: "Width",
+      label: replacing && usesOpeningWidth(sysConf) ? "Opening Width" : "Width",
       step: "0.001",
       show: requirements.requiresWidth,
     },
@@ -581,9 +641,36 @@ function MeasurementEditor({
       show: requirements.requiresLength,
     },
   ];
-  const originalSize = piece.width
-    ? `${Number(piece.width)}${piece.height ? ` × ${Number(piece.height)}` : ""}`
-    : "—";
+  const saveMeasurement = () => {
+    if (busy) return;
+    if (!replacing) return onSave(toMeasurementPayload(draft));
+    // Only changed fields from the replacement are sent. A hidden original
+    // dimension must never overwrite the proposed configuration.
+    const changes: Partial<InstallationMeasurementInput> = {};
+    for (const { key, show, step } of fields) {
+      if (!show) continue;
+      const value = Number(draft[key]);
+      if (!Number.isFinite(value) || value <= 0 || (step === "1" && !Number.isInteger(value))) {
+        toast.error(t("Enter all required measurements and whole panel counts.", "Completa las medidas requeridas y usa números enteros para los paneles."));
+        return;
+      }
+      if (value !== Number(measurement[key])) changes[key] = value;
+    }
+    if (requirements.requiresHorizontalHeights) {
+      const heights = draft.horizontalHeights.map(Number);
+      if (heights.some(value => !Number.isFinite(value) || value <= 0)) {
+        toast.error(t("Enter a height for each horizontal or remove its row.", "Indica la altura de cada travesaño o elimina su fila."));
+        return;
+      }
+      const previousHeights = measurement.horizontalHeights ?? [];
+      if (heights.length !== previousHeights.length || heights.some((height, i) => height !== Number(previousHeights[i]))) {
+        changes.horizontalHeights = heights;
+      }
+    }
+    if (draft.label.trim() !== (measurement.label?.trim() || defaultLabel)) changes.label = draft.label.trim();
+    if (draft.notes.trim() !== (measurement.notes?.trim() ?? "")) changes.notes = draft.notes.trim();
+    return onSave(changes);
+  };
 
   return (
     <>
@@ -595,20 +682,17 @@ function MeasurementEditor({
           <div className="flex items-center justify-between gap-3">
             <div>
               <span className="font-medium">
-                {draft.label.trim() || defaultLabel} · {piece.prod.name} · {piece.syst.name} ·{" "}
-                {piece.conf.conf}
+                {draft.label.trim() || defaultLabel} · {replacing
+                  ? [source.prod.name, revisionItem.calculatedSnapshot?.display?.systemName, source.conf.conf].filter(Boolean).join(" · ")
+                  : originalName}
               </span>
               <span className="mt-1 block text-xs text-muted-foreground">
-                {t(`Unit ${measurement.unitIndex} of ${piece.qty}`, `Unidad ${measurement.unitIndex} de ${piece.qty}`)} · Original {originalSize}
+                {unit} · Original {replacing && `${originalName} · `}{originalSize}
               </span>
             </div>
             <div className="flex items-center gap-2">
               {revisionItem && (
-                <Badge
-                  variant={
-                    revisionItem.action === "REMOVE" ? "destructive" : "outline"
-                  }
-                >
+                <Badge variant="outline">
                   {estimateRevisionLabel(revisionItem.action, locale)}
                 </Badge>
               )}
@@ -623,6 +707,12 @@ function MeasurementEditor({
           </div>
         </summary>
         <div className="space-y-4 border-t p-4">
+          {replacing && (
+            <div className="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm">
+              {t("These measurements apply to the proposed replacement.", "Estas medidas corresponden al reemplazo propuesto.")}
+              {source.conf.fixedPanelCount != null && ` · ${t("Panels", "Paneles")} ${source.conf.fixedPanelCount}`}
+            </div>
+          )}
           <div className="space-y-2">
             <Label>{t("Label (optional)", "Etiqueta (opcional)")}</Label>
             <Input
@@ -720,19 +810,6 @@ function MeasurementEditor({
               }
             />
           </div>
-          {revisionItem?.action === "REPLACE" && (
-            <div className="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm">
-              {t("Replacement proposed:", "Reemplazo propuesto:")}{" "}
-              {revisionItem.calculatedSnapshot?.display?.productName} ·{" "}
-              {revisionItem.calculatedSnapshot?.display?.systemName} ·{" "}
-              {revisionItem.calculatedSnapshot?.display?.configName}
-            </div>
-          )}
-          {revisionItem?.action === "REMOVE" && (
-            <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-900">
-              {t("This unit is proposed for removal from the Estimate. Nothing changes until customer approval.", "Se propuso quitar esta unidad de la cotización. El cambio se aplicará cuando el cliente lo apruebe.")}
-            </div>
-          )}
           <div className="grid gap-3 rounded-md border border-amber-200 bg-amber-50/50 p-3 md:grid-cols-[240px_1fr]">
             <Select
               value={reason}
@@ -768,19 +845,19 @@ function MeasurementEditor({
               onClick={() =>
                 reason && onReplace(reason, reasonNote.trim() || undefined)
               }
-              disabled={busy || !reason}
+              disabled={busy || !canChangePiece || !reason}
             >
               <Replace className="mr-2 h-4 w-4" /> {t("Replace Piece", "Reemplazar pieza")}
             </Button>
             <Button
               variant="destructive"
-              onClick={() => setRemoveDialogOpen(true)}
-              disabled={busy || !reason}
+              onClick={() => setConfirmAction("REMOVE")}
+              disabled={busy || !canChangePiece || !reason}
             >
               <XCircle className="mr-2 h-4 w-4" /> {t("Unable to install", "Imposible instalar")}
             </Button>
             <Button
-              onClick={() => onSave(draft)}
+              onClick={saveMeasurement}
               disabled={busy}
             >
               {measurement.status === "COMPLETED"
@@ -791,10 +868,10 @@ function MeasurementEditor({
         </div>
       </details>
       <DeleteConfirmationDialog
-        isOpen={removeDialogOpen}
-        onClose={() => setRemoveDialogOpen(false)}
+        isOpen={confirmAction === "REMOVE"}
+        onClose={() => setConfirmAction(null)}
         onConfirm={() => {
-          if (!reason) return;
+          if (busy || !canChangePiece || !reason || confirmAction !== "REMOVE") return;
           return onRemove(reason, reasonNote.trim() || undefined);
         }}
         title={t("Mark this unit as unable to install?", "¿Marcar esta unidad como imposible de instalar?")}
@@ -889,6 +966,8 @@ export function InstallationDetailClient({
   const [replacement, setReplacement] = useState<{
     measurement: InstallationMeasurement;
     piece: PieceWithRelations;
+    quoteId: number;
+    input?: CreatePieceData;
     reason: Exclude<EstimateRevisionChangeReason, "REMEASUREMENT">;
     note?: string;
   } | null>(null);
@@ -933,8 +1012,13 @@ export function InstallationDetailClient({
   const latestRevision = latest
     ? job.revisions?.find((revision) => revision.quoteId === latest.id)
     : job.revisions?.[0];
+  // A new draft may inherit a rejected revision. An explicit null means
+  // no proposal is reusable, even when the quote still has a summary.
+  const measurementRevision = job.measurementRevisionId === undefined
+    ? latestRevision
+    : job.revisions?.find(revision => revision.id === job.measurementRevisionId);
   const revisionItemByMeasurement = new Map(
-    (latestRevision?.items ?? []).map((item) => [item.measurementId, item]),
+    (measurementRevision?.items ?? []).map((item) => [item.measurementId, item]),
   );
   const combinedRevisionSubmitted = Boolean(latest &&
     ["PENDING_ADMIN_APPROVAL", "PENDING_CUSTOMER_APPROVAL"].includes(latest.status) &&
@@ -1033,6 +1117,12 @@ export function InstallationDetailClient({
   const canEditRemeasurementRevision = privileged && canRecordMeasurements && !job.estimate.order &&
     job.status !== "COMPLETED" &&
     Boolean(latest && !["PENDING_ADMIN_APPROVAL", "PENDING_CUSTOMER_APPROVAL"].includes(latest.status));
+  const canEditUnit = privileged && canRecordMeasurements && !job.estimate.order &&
+    job.status !== "COMPLETED" && !combinedRevisionSubmitted && Boolean(latest);
+  const canRestoreUnit = canEditUnit && !latest.approvedAt &&
+    ["DRAFT", "REJECTED", "PENDING_ADMIN_APPROVAL", "PENDING_CUSTOMER_APPROVAL"].includes(latest.status) &&
+    !job.payments.some(payment => payment.status === "PENDING" && payment.stripeSessionId != null &&
+      ["INSTALLATION_DEPOSIT", "MATERIAL", "INSTALLMENT", "INSTALLATION"].includes(payment.type));
   const showRemeasurementNotReady =
     !installationCanceled && !canRecordMeasurements &&
     ["REQUESTED", "DEPOSIT_PAYMENT_PENDING", "MEASUREMENT_SCHEDULING"].includes(
@@ -1363,8 +1453,9 @@ export function InstallationDetailClient({
                             key: `added-${measurement.id}-${measurement.updatedAt}`,
                           })}>{t("Edit Piece", "Editar pieza")}</Button>
                           <Button disabled={busy || measurement.status === "COMPLETED"} onClick={() => void run(
-                            () => updateInstallationMeasurement(job.id, measurement.id, { label: measurement.label }),
+                            () => updateInstallationMeasurement(job.id, measurement.id, { label: measurement.label, quoteId }),
                             t("Added unit measurement confirmed. Continue preparing the same revision.", "Se confirmó la medida de la unidad agregada. Puedes continuar con esta revisión."),
+                            () => router.refresh(),
                           )}>{measurement.status === "COMPLETED" ? t("Measurement confirmed", "Medida confirmada") : t("Confirm measurement", "Confirmar medida")}</Button>
                           <Button variant="outline" disabled={busy} onClick={() => {
                             if (window.confirm(t("Remove this added unit from the pending revision? Original material will not change.", "¿Quieres quitar esta unidad de la revisión pendiente? El material original se conserva.")))
@@ -1373,53 +1464,67 @@ export function InstallationDetailClient({
                         </div>}
                       </div>;
                     }
-                    const system = systemsWithConfigs.find(
-                      (candidate) => candidate.id === piece.idSyst,
-                    );
-                    const sysConf = system?.sysconfs.find(
-                      (candidate) => candidate.idConfig === piece.idConf,
-                    );
+                    const revisionItem = measurementRevision?.appliedAt || measurementRevision?.approvedAt ||
+                      measurementRevision?.status === "APPROVED" || measurementRevision?.status === "SUPERSEDED"
+                      ? undefined : revisionItemByMeasurement.get(measurement.id);
+                    const replacing = revisionItem?.action === "REPLACE";
+                    const input = replacing ? revisionItem.proposedPieceInput : null;
+                    const source = replacing ? input : piece;
+                    const system = systemsWithConfigs.find(candidate => candidate.id === source?.idSyst);
+                    const sysConf = system?.sysconfs.find(candidate => candidate.idConfig === source?.idConf);
+                    const replacementProduct = input && system?.isActive !== false && sysConf?.config?.isActive !== false
+                      ? productsWithBrands.find(candidate => candidate.id === input.idProd && candidate.isActive !== false)
+                      : undefined;
                     return (
                       <MeasurementEditor
-                        key={`${measurement.id}-${measurement.updatedAt ?? measurement.status}`}
+                        key={`${quoteId}-${measurementRevision?.id}-${measurement.id}-${measurement.updatedAt ?? measurement.status}-${revisionItem?.action}`}
                         measurement={measurement}
                         piece={piece}
+                        replacementProduct={replacementProduct}
                         defaultLabel={piece.mark.trim() || `#${(job.estimate.pieces ?? []).findIndex((item) => item.id === piece.id) + 1}`}
                         sysConf={sysConf}
-                        revisionItem={revisionItemByMeasurement.get(
-                          measurement.id,
-                        )}
-                        busy={busy || combinedRevisionSubmitted}
-                        onSave={(draft) =>
+                        revisionItem={revisionItem}
+                        canChangePiece={canEditUnit}
+                        busy={busy || combinedRevisionSubmitted || (replacing && !canEditUnit)}
+                        onSave={(data) =>
                           run(
-                            () =>
-                              updateInstallationMeasurement(
-                                job.id,
-                                measurement.id,
-                                toMeasurementPayload(draft),
-                              ),
+                            () => updateInstallationMeasurement(job.id, measurement.id, { ...data, quoteId }),
                             t("Measurement confirmed. Submit Quote when the visit is complete.", "Medida confirmada. Envía la cotización al terminar la visita."),
+                            () => router.refresh(),
                           )
                         }
-                        onReplace={(reason, note) =>
+                        onReplace={(reason, note) => {
+                          if (!canEditUnit || busy || (replacing && !input)) return;
                           setReplacement({
                             measurement,
                             piece,
+                            quoteId,
+                            input: input ? {
+                              ...input, qty: 1,
+                              designSnapshot: revisionItem?.calculatedSnapshot?.designSnapshot ?? input.designSnapshot,
+                              doorDesignSnapshot: revisionItem?.calculatedSnapshot?.doorDesignSnapshot ?? input.doorDesignSnapshot,
+                            } : undefined,
                             reason,
                             note,
-                          })
-                        }
+                          });
+                        }}
                         onRemove={(reason, note) =>
                           run(
                             () =>
                               proposeInstallationMeasurementPiece(
                                 job.id,
                                 measurement.id,
-                                { action: "REMOVE", reason, note },
+                                { action: "REMOVE", reason, note, quoteId },
                               ),
                             t("Removal added to the pending Estimate revision.", "Se incluyó la eliminación de la pieza en la revisión pendiente."),
+                            () => router.refresh(),
                           )
                         }
+                        onRestore={canRestoreUnit && revisionItem?.action === "REMOVE" ? () => run(
+                          () => proposeInstallationMeasurementPiece(job.id, measurement.id, { action: "RESTORE", quoteId }),
+                          t("Original piece restored in this revision. You can now adjust the measurements.", "Se restauró la pieza original en esta revisión. Ya puedes ajustar sus medidas."),
+                          () => router.refresh(),
+                        ) : undefined}
                       />
                     );
                   })}
@@ -2314,7 +2419,7 @@ export function InstallationDetailClient({
         />
       )}
 
-      {!installationCanceled && replacement && (
+      {canEditUnit && replacement && replacement.quoteId === quoteId && (
         <PieceModal
           open
           onOpenChange={(open) => {
@@ -2323,7 +2428,7 @@ export function InstallationDetailClient({
           locale={locale}
           title={`${t("Replace", "Reemplazar")} ${replacement.piece.mark} · ${t("Unit", "Unidad")} ${replacement.measurement.unitIndex}`}
           pieceKey={`${replacement.measurement.id}-${replacement.piece.id}`}
-          initialData={{
+          initialData={replacement.input ? revisionPieceForm(replacement.input) : {
             ...pieceToForm(replacement.piece),
             mark:
               replacement.piece.qty > 1
@@ -2331,6 +2436,8 @@ export function InstallationDetailClient({
                 : replacement.piece.mark,
             qty: 1,
           }}
+          existingDesignContext={replacement.input}
+          lockQuantity
           index={replacement.measurement.unitIndex - 1}
           onCalculate={calculateReplacement}
           startUnlocked
@@ -2342,6 +2449,7 @@ export function InstallationDetailClient({
                 replacement.measurement.id,
                 {
                   action: "REPLACE",
+                  quoteId: replacement.quoteId,
                   reason: replacement.reason,
                   note: replacement.note,
                   piece: pieceForPersistence(piece, productsWithBrands),
@@ -2355,6 +2463,10 @@ export function InstallationDetailClient({
             } catch (error) {
               toast.error(installationActionError(locale, error));
               if (isCanceledQuoteError(error)) refreshCanceledJob();
+              else if (isApiError(error) && error.status === 409) {
+                setReplacement(null);
+                router.refresh();
+              }
             } finally {
               setBusy(false);
             }

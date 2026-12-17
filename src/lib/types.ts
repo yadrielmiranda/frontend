@@ -738,6 +738,7 @@ export interface EstimateRevisionItem {
   proposedPieceInput?: CreatePieceData | null;
   calculatedSnapshot?:
     | (EstimateRevisionPieceSnapshot & {
+        designSnapshot?: CreatePieceData["designSnapshot"];
         doorDesignSnapshot?: DoorDesignSnapshot | null;
         rate?: string | number;
         price?: string | number;
@@ -896,6 +897,7 @@ export type PaidInstallationCancellationBlock =
 
 export interface InstallationJob {
   quoteReviewToken?: string | null;
+  measurementRevisionId?: number | null;
   canCancelPaidInstallation?: boolean;
   canChangePermitResponsibility?: boolean;
   paidInstallationCancellationBlock?: PaidInstallationCancellationBlock | null;

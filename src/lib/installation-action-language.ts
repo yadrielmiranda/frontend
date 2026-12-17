@@ -48,6 +48,8 @@ const workflowErrors = new Map<string, string>([
   ["The customer must accept the remeasurement schedule before measurements are recorded.", "El cliente debe aceptar la cita de medición antes de registrar las medidas."],
   ["The non-refundable installation deposit must be paid before remeasurement.", "Es necesario pagar el depósito de instalación antes de la nueva medición."],
   ["The installation revision changed. Refresh it before saving.", "La revisión de instalación cambió. Actualízala antes de guardar."],
+  ["Restore this unit before changing its measurements.", "Restaura esta unidad antes de modificar sus medidas."],
+  ["The replacement configuration is unavailable. Review the replacement before continuing.", "La configuración del reemplazo no está disponible. Revisa el reemplazo antes de continuar."],
   ["The revision has already been submitted. It must be returned for changes before editing.", "La revisión ya se envió. Debe devolverse para cambios antes de editarla."],
   ["The material revision is no longer editable.", "Esta revisión de materiales ya no se puede editar."],
   ["This combined material revision has been submitted. Return it for changes before editing.", "La revisión conjunta de materiales ya se envió. Devuélvela para cambios antes de editarla."],

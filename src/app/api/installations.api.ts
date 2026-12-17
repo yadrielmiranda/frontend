@@ -324,7 +324,7 @@ export const addInstallationMeasurement = (
 export const updateInstallationMeasurement = (
   jobId: number,
   measurementId: number,
-  data: Partial<InstallationMeasurementInput>,
+  data: Partial<InstallationMeasurementInput> & { quoteId?: number },
 ) =>
   apiFetch<InstallationJob>(
     `/api/installations/${jobId}/measurements/${measurementId}`,
@@ -347,10 +347,11 @@ export const proposeInstallationMeasurementPiece = (
   measurementId: number,
   data: {
     action: Extract<EstimateRevisionItemAction, "REPLACE" | "REMOVE">;
+    quoteId?: number;
     reason: EstimateRevisionChangeReason;
     piece?: CreatePieceData;
     note?: string;
-  },
+  } | { action: "RESTORE"; quoteId: number },
 ) =>
   apiFetch<InstallationJob>(
     `/api/installations/${jobId}/measurements/${measurementId}/piece`,

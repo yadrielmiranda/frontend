@@ -36,17 +36,22 @@ function descendants(node) {
 
 const flow = load(path.join(root, "lib/installation-flow.ts"));
 function detailRenderer(props, api, {
-  refresh, onError = assert.fail,
+  refresh, onError = assert.fail, renderMeasurement = false,
   file = "app/installations/[id]/installation-detail-client.tsx", component = "InstallationDetailClient",
 } = {}) {
   const states = [], effects = [];
-  let index, pending, dirty;
+  let index, pending, dirty, editorKey;
   const { [component]: Component } = load(path.join(root, file), {
     "@/contexts/PortalLanguageContext": { usePortalLanguage: () => ({ locale: props.locale }) },
     "next/navigation": { useRouter: () => ({ refresh }) },
     sonner: { toast: { success() {}, error: onError } },
     "@/app/api/_base": { isApiError: error => error instanceof Error && typeof error.status === "number" },
     "@/app/api/installations.api": api,
+    ...(renderMeasurement ? {
+      "@/components/estimates/material-revisions/piece-values": load(path.join(root, "components/estimates/material-revisions/piece-values.ts")),
+      "@/components/estimates/estimate-revision-summary": load(path.join(root, "components/estimates/estimate-revision-summary.tsx")),
+      "@/components/estimates/piece-dimension-description": load(path.join(root, "components/estimates/piece-dimension-description.ts")),
+    } : {}),
     "@/app/api/payments.api": {},
     "@/lib/use-address-confirmation": { useAddressConfirmation: () => ({}) },
     "./estimate-revision-dialog": ui,
@@ -76,14 +81,24 @@ function detailRenderer(props, api, {
   });
   return updates => {
     Object.assign(props, updates);
-    let tree, count = 0;
+    let tree, measurement, count = 0;
     do {
       assert.ok(++count < 10, "Installation detail effects settle");
       index = 0; pending = []; dirty = false;
       tree = Component({ services: [], returnHref: "/installations", ...props });
+      if (renderMeasurement) {
+        const editor = descendants(tree).find(node => node?.type?.name === "MeasurementEditor");
+        if (editor?.key !== editorKey) {
+          editorKey = editor?.key;
+          states.length = index;
+        }
+        measurement = editor && editor.type(editor.props);
+      }
       pending.forEach(run => run());
     } while (dirty);
-    return descendants(tree);
+    const nodes = descendants(tree);
+    if (renderMeasurement) nodes.editor = descendants(measurement);
+    return nodes;
   };
 }
 
@@ -174,6 +189,174 @@ for (const locale of ["en", "es"]) {
   const updatedQuote = "This quote has been updated since you opened it. Please review the latest version before approving or rejecting it.";
   const readOnly = es ? /cotización y las medidas son solo de consulta/ : /quote and measurements are read-only/;
   const reviewMessage = es ? /Revisa la versión actualizada/ : /review the latest version/;
+  const replaceLabel = es ? "Reemplazar pieza" : "Replace Piece";
+  const restoreLabel = es ? "Restaurar pieza" : "Restore Piece";
+  const updateLabel = es ? "Actualizar pieza medida" : "Update measured Piece";
+  const action = (nodes, label) => nodes.find(n => n?.type === "Button" && descendants(n).includes(label));
+  function measurementView() {
+    const job = paidInstallation({ status: "QUOTE_DRAFT" });
+    job.estimate.user.role.name = "dealer";
+    job.estimate.pieces = [{
+      id: 15, mark: "W1", qty: 2, width: "40", height: "70", idSyst: 100, idConf: 1, idProd: 1,
+      prod: { name: "Window" }, syst: { name: "Series 100" },
+      conf: { conf: "O", fixedPanelCount: 1, requiresWidth: true, requiresHeight: true },
+    }];
+    const input = { idProd: 5, idBrand: 9, idSyst: 600, idConf: 12, idFC: 4, mark: "D1", qty: 1, idCryst: 8,
+      idDoorDesign: 7, idTint: 3, width: "90", height: "80", doorWidth: "32", panelCount: 3, dealerMarkup: 35 };
+    const item = { measurementId: 31, originalPieceId: 15, sourceUnitIndex: 2, action: "REPLACE", proposedPieceInput: input,
+      reason: "CUSTOMER_REQUEST", reasonNote: "New glass", calculatedSnapshot: { display: { systemName: "Series 600" }, doorDesignSnapshot: { id: 7 } } };
+    job.measurements = [{ id: 31, pieceId: 15, unitIndex: 2, label: "W1", status: "COMPLETED",
+      widthIn: 90, heightIn: 80, doorWidthIn: 32, panelCount: 3, notes: "Visit 1" }];
+    job.quotes = [{ ...quote, status: "DRAFT" }];
+    job.revisions = [{ id: 61, quoteId: quote.id, status: "DRAFT", items: [item] }];
+    const sysConf = { idConfig: 12, config: { conf: "OXO", fixedPanelCount: 3 }, dimensionMode: "ECO_WINDOWS_DOOR",
+      requiresDoorWidth: true, requiresWidth: true, requiresHeight: true, requiresPanelCount: true };
+    const props = { initialJob: job, locale, userId: 1, userRole: "admin",
+      productsWithBrands: [{ id: 5, name: "Door", kind: "GLAZED_UNIT" }],
+      systemsWithConfigs: [{ id: 100, sysconfs: [] }, { id: 600, sysconfs: [sysConf] }] };
+    const errors = [], calls = [], refreshes = [];
+    const api = load(path.join(root, "app/api/installations.api.ts"), {
+      "./_base": { apiFetch: async (url, options) => { calls.push([url, options]); return job; } },
+    });
+    const render = detailRenderer(props, api, { renderMeasurement: true,
+      onError: message => errors.push(message), refresh: () => refreshes.push(true) });
+    return { job, sysConf, input, item, render, errors, calls, props, api, refreshes };
+  }
+
+  test(locale + " corrects only replacement measurements and reopens the proposed unit with its original reason", async () => {
+    const { render, input, calls, errors } = measurementView();
+    const nodes = render().editor;
+    assert.match(text(nodes), /Series 600/);
+    assert.match(text(nodes), /Series 100/);
+    assert.ok(nodes.includes(es ? "Ancho de la puerta" : "Door Width"));
+    assert.ok(!nodes.includes(es ? "Cantidad de paneles" : "Panel Count"));
+    const width = nodes => nodes.find(node => node?.type === "Input" && node.props.value === "90");
+    width(nodes).props.onChange({ target: { value: "" } });
+    await action(render().editor, updateLabel).props.onClick();
+    assert.equal(errors.length, 1);
+    assert.equal(calls.length, 0);
+    width(nodes).props.onChange({ target: { value: "91" } });
+    await action(render().editor, updateLabel).props.onClick();
+    assert.deepEqual(calls.shift(), ["/api/installations/7/measurements/31", { method: "PATCH", body: { widthIn: 91, quoteId: 28 } }]);
+    action(render().editor, replaceLabel).props.onClick();
+    const modal = render().find(node => node?.type === "PieceModal");
+    assert.ok(modal.props.lockQuantity);
+    for (const [key, value] of Object.entries(input)) assert.equal(modal.props.initialData[key], value, key);
+    assert.equal(modal.props.initialData.doorDesignSnapshot.id, 7);
+    await modal.props.onSave(modal.props.initialData);
+    const [url, { body }] = calls.shift();
+    assert.equal(url, "/api/installations/7/measurements/31/piece");
+    assert.equal(body.action, "REPLACE");
+    assert.equal(body.reason, "CUSTOMER_REQUEST");
+    assert.equal(body.note, "New glass");
+    assert.equal(body.quoteId, 28);
+    for (const [key, value] of Object.entries(input)) assert.equal(body.piece[key], value, key);
+  });
+
+  test(locale + " replacement dimensions follow manual panels and linear products and never revert to missing original fields", async () => {
+    const { sysConf, calls, render, props } = measurementView();
+    sysConf.dimensionMode = "STANDARD";
+    sysConf.config = { requiresWidth: true, requiresHeight: true };
+    const nodes = render({ userRole: "operator" }).editor;
+    assert.ok(nodes.includes(es ? "Cantidad de paneles" : "Panel Count"));
+    assert.ok(!nodes.includes(es ? "Ancho de la puerta" : "Door Width"));
+    nodes.find(n => n?.type === "Textarea" && n.props.value === "Visit 1").props.onChange({ target: { value: "Visit 2" } });
+    await action(render().editor, updateLabel).props.onClick();
+    assert.deepEqual(calls.shift()[1].body, { notes: "Visit 2", quoteId: 28 });
+    props.productsWithBrands[0].kind = "LINEAR_MATERIAL";
+    const linear = render().editor;
+    assert.ok(linear.includes(es ? "Longitud" : "Length"));
+    assert.ok(!linear.includes(es ? "Ancho" : "Width"));
+    const unavailable = render({ systemsWithConfigs: [] }).editor;
+    assert.match(text(unavailable), es ? /configuración del reemplazo no está disponible/ : /replacement configuration is unavailable/);
+    assert.equal(action(unavailable, updateLabel), undefined);
+    assert.equal(action(unavailable, replaceLabel), undefined);
+  });
+
+  test(locale + " a removed unit requires explicit confirmation to restore its original measurements", async () => {
+    const { render, item, calls, job } = measurementView();
+    item.action = "REMOVE";
+    item.proposedPieceInput = null;
+    const dialog = () => render().editor.find(n => n?.type === "DeleteConfirmationDialog" && n.props.confirmText === restoreLabel);
+    assert.equal(action(render().editor, updateLabel), undefined);
+    assert.equal(action(render().editor, replaceLabel), undefined);
+    action(render().editor, restoreLabel).props.onClick();
+    assert.ok(dialog().props.isOpen);
+    assert.match(dialog().props.description, /40 × 70/);
+    dialog().props.onClose();
+    assert.equal(calls.length, 0);
+    action(render().editor, restoreLabel).props.onClick();
+    await dialog().props.onConfirm();
+    assert.deepEqual(calls, [["/api/installations/7/measurements/31/piece", { method: "PATCH", body: { action: "RESTORE", quoteId: 28 } }]]);
+    for (const status of ["REJECTED", "PENDING_ADMIN_APPROVAL", "PENDING_CUSTOMER_APPROVAL"]) {
+      job.quotes[0].status = status;
+      assert.ok(action(render().editor, restoreLabel));
+    }
+    job.revisions[0].items.push({ action: "ADD" });
+    assert.equal(action(render().editor, restoreLabel), undefined);
+    job.revisions[0].items.pop();
+    job.quotes[0].status = "APPROVED";
+    assert.equal(action(render().editor, restoreLabel), undefined);
+    job.quotes[0].status = "DRAFT";
+    job.payments.push({ status: "PENDING", type: "MATERIAL", stripeSessionId: "synthetic" });
+    assert.equal(action(render().editor, restoreLabel), undefined);
+    job.payments.pop();
+    assert.equal(action(render({ userRole: "dealer" }).editor, restoreLabel), undefined);
+    job.estimate.order = { id: 6 };
+    assert.equal(action(render({ userRole: "admin" }).editor, restoreLabel), undefined);
+    job.estimate.order = null;
+    job.status = "CANCELED";
+    assert.equal(action(render().editor, restoreLabel), undefined);
+  });
+
+  test(locale + " edits the server-selected revision without reactivating a superseded proposal", async () => {
+    const { render, job, item, calls } = measurementView();
+    job.revisions[0].status = "REJECTED";
+    job.quotes[0].id = 29;
+    job.measurementRevisionId = 61;
+    assert.match(text(render().editor), /Series 600/);
+    item.action = "REMOVE";
+    action(render().editor, restoreLabel).props.onClick();
+    await render().editor.find(n => n?.type === "DeleteConfirmationDialog").props.onConfirm();
+    assert.deepEqual(calls.shift()[1].body, { action: "RESTORE", quoteId: 29 });
+    job.quotes[0].id = 28;
+    job.quotes[0].status = "REJECTED";
+    job.measurementRevisionId = null;
+    const nodes = render();
+    assert.equal(action(nodes.editor, restoreLabel), undefined);
+    assert.ok(action(nodes.editor, updateLabel));
+    assert.equal(nodes.find(n => n?.type?.name === "EstimateRevisionSummary").props.revision.id, 61);
+  });
+
+  test(locale + " clears the last horizontal height and edits the label without sending other dimensions", async () => {
+    const { sysConf, job, calls, render } = measurementView();
+    sysConf.requiresHorizontalHeights = true;
+    job.measurements[0].horizontalHeights = [18];
+    const nodes = render().editor;
+    nodes.find(n => n?.props?.["aria-label"] === (es ? "Quitar altura 1" : "Remove height 1")).props.onClick();
+    nodes.find(n => n?.type === "Input" && n.props.value === "W1").props.onChange({ target: { value: "Kitchen" } });
+    await action(render().editor, updateLabel).props.onClick();
+    assert.deepEqual(calls.shift()[1].body, { label: "Kitchen", horizontalHeights: [], quoteId: 28 });
+  });
+
+  test(locale + " saves removal against the current quote and refreshes on stale measurement edits", async () => {
+    const { render, calls, api, errors, refreshes } = measurementView();
+    action(render().editor, es ? "Imposible instalar" : "Unable to install").props.onClick();
+    await render().editor.find(n => n?.type === "DeleteConfirmationDialog").props.onConfirm();
+    assert.deepEqual(calls.shift()[1].body, { action: "REMOVE", reason: "CUSTOMER_REQUEST", note: "New glass", quoteId: 28 });
+    api.updateInstallationMeasurement = async () => { throw conflict("Restore this unit before changing its measurements."); };
+    await action(render().editor, updateLabel).props.onClick();
+    assert.match(errors.pop(), es ? /Restaura esta unidad/ : /Restore this unit/);
+    assert.equal(refreshes.length, 1);
+    action(render().editor, replaceLabel).props.onClick();
+    const modal = render().find(n => n?.type === "PieceModal");
+    api.proposeInstallationMeasurementPiece = async () => { throw conflict("The installation revision changed. Refresh it before saving."); };
+    await modal.props.onSave(modal.props.initialData);
+    assert.match(errors.pop(), es ? /La revisión de instalación cambió/ : /installation revision changed/);
+    assert.equal(refreshes.length, 2);
+    assert.ok(!render().some(n => n?.type === "PieceModal"));
+    assert.equal(calls.length, 0);
+  });
 
   const pendingFor = view => view === "admin" ? { ...pending, status: "ADMIN_APPROVAL_PENDING",
     quotes: [{ ...quote, status: "PENDING_ADMIN_APPROVAL" }] } : pending;
