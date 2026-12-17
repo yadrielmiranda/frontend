@@ -50,7 +50,8 @@ const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve();
 function fixture(kind, overrides = {}, firstCheckoutError) {
   const state = [], refs = [], effects = [], requests = [], notices = [], routes = [];
   let index, refIndex, effectIndex, pending, dirty;
-  const router = { refresh() {}, replace(route) { routes.push(route); }, push(route) { routes.push(route); } };
+  let refreshes = 0;
+  const router = { refresh() { refreshes++; }, replace(route) { routes.push(route); }, push(route) { routes.push(route); } };
   const defaults = kind === 'manual' ? { estimateId: 17, type: 'INSTALLMENT', sequences: [1], amount: 5320.64, paymentSchedule: schedule() }
     : { estimateId: 17, estimateOwnerId: 2, currentUserId: 2, ownerRole: 'dealer', estimateStatus: 'Active',
       order: null, materialPayments: [], installationJob: null, materialAmount: 10641.27, paymentSchedule: schedule(),
@@ -74,8 +75,6 @@ function fixture(kind, overrides = {}, firstCheckoutError) {
     'lucide-react': new Proxy({}, { get: () => 'Icon' }),
     sonner: { toast: { success: value => notices.push(value), error: value => notices.push(value) } },
     '@/lib/formatters': { formatMoney: money, roundMoney },
-    '@/lib/payment-accounting': { hasRefundHistory: () => false, refundedBalance: () => 0 },
-    '@/lib/installation-flow': { paidInstallationCredit: () => 0 },
     '@/components/payments/payment-history': { PaymentHistory: 'History' },
     '@/components/payments/payment-schedule': { PaymentScheduleView: 'Schedule' },
     '@/components/payments/card-fee-breakdown': { CardFeeBreakdown: 'CardBreakdown' },
@@ -88,12 +87,19 @@ function fixture(kind, overrides = {}, firstCheckoutError) {
         if (firstCheckoutError && requests.length === 1) throw firstCheckoutError;
         return { url: '/test-checkout' };
       },
-      recordManualPayment: async body => { requests.push(body); return { id: 1, order: null }; },
     },
     '@/app/api/estimates.api': { getEstimate: async () => props.estimate },
     '@/app/api/installations.api': { getEstimateInstallation: async () => null },
     '@/app/api/orders.api': { getOrder: async () => null },
   };
+  if (kind === 'manual') mocks['@/app/api/payments.api'] = load('app/api/payments.api.ts', { './_base': {
+    apiFetch: async (url, { method, body }) => {
+      assert.equal(url, '/api/payments/manual'); assert.equal(method, 'POST');
+      requests.push(body);
+      if (firstCheckoutError && requests.length === 1) throw firstCheckoutError;
+      return { id: 1, order: null };
+    },
+  } });
   const relative = kind === 'manual' ? 'components/payments/manual-payment-dialog.tsx'
     : kind === 'success' ? 'app/checkout/success/checkout-success-content.tsx' : 'components/estimates/estimate-payment-card.tsx';
   const module = load(relative, mocks);
@@ -118,7 +124,9 @@ function fixture(kind, overrides = {}, firstCheckoutError) {
     : expand(node) !== node ? text(expand(node)) : text(node.props?.children);
   const button = label => { const found = all(render(), node => node.type === 'Button').find(node => text(node) === label); assert.ok(found, label); return found; };
   const input = (name, value) => { const found = all(render(), node => node.type === 'Input' && (node.props.id === name || node.props['aria-label'] === name))[0]; assert.ok(found, name); found.props.onChange({ target: { value } }); };
-  return { render, all, text, button, input, requests, notices, routes, props,
+  const open = () => render().props.onOpenChange(true);
+  if (kind === 'manual') open();
+  return { render, all, text, button, input, requests, notices, routes, props, open, refreshes: () => refreshes,
     history() { return all(module.EstimatePaymentCard(props), node => node.type === 'History')[0]; },
     setLanguage(locale) { portalLocale = locale; },
     update(next) { props = { ...props, ...next }; },
@@ -542,10 +550,122 @@ test('internal dealer and admin custom amounts offer manual recording without a 
   }
 });
 
+const manualProps = card => card.all(card.render(), node => node.type?.name === 'ManualPaymentDialog')[0].props;
+const boxes = f => f.all(f.render(), node => node.type === 'Checkbox');
+const markPaid = async (f, label = 'Mark paid') => {
+  const button = f.button(label);
+  assert.equal(button.props.disabled, false);
+  button.props.onClick(); await flush();
+};
+
+for (const locale of ['en', 'es']) {
+  test(locale + ' manual installment conflict leaves no success and requires fresh verification for the new balance', async () => {
+    const first = schedule([row(1, 'ORDER', '1000.00', 'DUE')]);
+    const card = fixture('portal', { paymentSchedule: first });
+    card.setLanguage(locale);
+    const error = new baseApi.ApiError('Payment changed', 409, {
+      code: 'MANUAL_PAYMENT_CHANGED', confirmedAmountCents: 100000, currentAmountCents: 90000,
+    });
+    const f = fixture('manual', manualProps(card), error);
+    const label = locale === 'es' ? 'Marcar como pagado' : 'Mark paid';
+    f.input('manual-reference', 'receipt');
+    assert.equal(f.button(label).props.disabled, true);
+    boxes(f).at(-1).props.onCheckedChange(true);
+    await markPaid(f, label);
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.requests[0].confirmedAmountCents, 100000); // no card surcharge
+    assert.deepEqual(f.requests[0].confirmedItems, [{ sequence: 1, amountCents: 100000 }]);
+    assert.equal(f.render().props.open, false);
+    assert.equal(f.refreshes(), 1);
+    assert.deepEqual(card.routes, []);
+    assert.equal(f.notices.length, 1);
+    assert.match(f.notices[0], locale === 'es' ? /No se registró el pago.*1000\.00.*900\.00/ : /Payment not recorded.*1000\.00.*900\.00/);
+    card.update({ paymentSchedule: schedule([row(1, 'ORDER', '900.00', 'DUE', { amount: '1000.00', paid: '100.00' })]) });
+    f.update(manualProps(card));
+    f.open();
+    assert.equal(boxes(f).at(-1).props.checked, false);
+    assert.equal(f.button(label).props.disabled, true);
+    f.verified(); await markPaid(f, label);
+    assert.equal(f.requests.length, 2);
+    assert.equal(f.requests[1].confirmedAmountCents, 90000);
+    assert.deepEqual(f.requests[1].confirmedItems, [{ sequence: 1, amountCents: 90000 }]);
+    assert.deepEqual(card.routes, ['/estimates/17/edit']);
+    f.close(); card.close();
+  });
+}
+
+test('verification never transfers to changed payment details, custom amounts or a reopened dialog', () => {
+  const f = fixture('manual');
+  const unverified = () => {
+    assert.equal(boxes(f).at(-1).props.checked, false);
+    assert.equal(f.button('Mark paid').props.disabled, true);
+  };
+  f.verified();
+  f.input('manual-reference', 'another check'); unverified();
+  f.verified();
+  f.all(f.render(), n => n.type === 'Select')[0].props.onValueChange('ACH'); unverified();
+  f.verified();
+  f.button('Pay another amount').props.onClick();
+  f.input('Custom payment amount', '500'); unverified();
+  f.verified(); f.input('Custom payment amount', '400'); unverified();
+  f.verified(); f.button('Use scheduled amount').props.onClick(); unverified();
+  f.verified(); f.button('Cancel').props.onClick(); f.open(); unverified();
+  assert.equal(f.requests.length, 0);
+  f.close();
+});
+
+test('two quick confirmations post once and a same-total conflict still requires review', async () => {
+  const conflict = new baseApi.ApiError('Changed assignment', 409, {
+    code: 'MANUAL_PAYMENT_CHANGED', confirmedAmountCents: 532064, currentAmountCents: 532064,
+  });
+  const f = fixture('manual', { beforeSubmit: async () => true, onRecorded: assert.fail }, conflict);
+  f.verified();
+  const confirm = f.button('Mark paid').props.onClick;
+  confirm(); confirm(); await flush();
+  assert.equal(f.requests.length, 1);
+  assert.match(f.notices[0], /payment details changed/);
+  assert.equal(f.render().props.open, false);
+  f.open(); assert.equal(boxes(f).at(-1).props.checked, false);
+  f.close();
+});
+
+test('a missing installment, installation quote version or charge sequence cannot be verified', async () => {
+  for (const type of ['INSTALLMENT', 'INSTALLATION', 'DELIVERY', 'EXTRA']) {
+    const f = fixture('manual', { type, amount: 100, sequences: type === 'INSTALLMENT' ? [77] : undefined, paymentSchedule: null });
+    f.input('manual-reference', 'test');
+    assert.equal(boxes(f).at(-1).props.disabled, true);
+    const button = f.button('Mark paid');
+    assert.equal(button.props.disabled, true);
+    button.props.onClick(); await flush();
+    assert.equal(f.requests.length, 0);
+    f.close();
+  }
+});
+
+test('manual full balance verifies every allocation even when their combined amount is unchanged', async () => {
+  const plan = schedule([row(1, 'ORDER', '90.00', 'DUE'), row(2, 'RELEASE', '10.00')]);
+  const card = fixture('authenticated', { paymentSchedule: plan });
+  card.button('Pay full balance').props.onClick();
+  const f = fixture('manual', manualProps(card));
+  f.verified();
+  f.update({ paymentSchedule: schedule([row(1, 'ORDER', '80.95', 'DUE'), row(2, 'RELEASE', '19.05')]) });
+  assert.equal(boxes(f).at(-1).props.checked, false);
+  assert.equal(f.button('Mark paid').props.disabled, true);
+  f.verified(); await markPaid(f);
+  const [request] = f.requests;
+  assert.equal(request.payFullBalance, true);
+  assert.equal(request.expectedBalance, 100);
+  assert.equal(request.confirmedAmountCents, 10000);
+  assert.deepEqual(request.confirmedItems, [{ sequence: 1, amountCents: 8095 }, { sequence: 2, amountCents: 1905 }]);
+  f.close(); card.close();
+});
+
 test('manual payment accepts a reviewed custom amount without marking entire selected installments paid', async () => {
   const f = fixture('manual'); f.button('Pay another amount').props.onClick(); f.input('Custom payment amount', '8000'); f.verified();
   assert.equal(f.button('Mark paid').props.disabled, false); f.button('Mark paid').props.onClick(); await flush();
   assert.equal(f.requests[0].customAmount, 8000); assert.equal(f.requests[0].expectedBalance, 10641.27);
+  assert.equal(f.requests[0].confirmedAmountCents, 800000);
+  assert.deepEqual(f.requests[0].confirmedItems, [{ sequence: 1, amountCents: 532064 }, { sequence: 2, amountCents: 267936 }]);
   assert.equal(f.requests[0].sequences, undefined); assert.equal(f.requests[0].sequence, undefined);
   assert.equal(f.requests[0].payFullBalance, undefined); assert.equal(f.requests[0].type, 'INSTALLMENT'); f.close();
 });
@@ -555,19 +675,96 @@ test('manual custom mode inherited from the card cannot fall back to a mismatche
   f.input('Custom payment amount', '10641.28'); f.verified(); assert.equal(f.button('Mark paid').props.disabled, true); f.close();
 });
 test('manual City Fee requires acceptance only after input reaches that installment', async () => {
-  const f = fixture('manual', { paymentSchedule: schedule([row(1, 'ORDER', '100', 'DUE'), row(2, 'RELEASE', '10', 'DUE', { kind: 'CITY_FEE' })]) });
+  const f = fixture('manual', { amount: 100, paymentSchedule: schedule([row(1, 'ORDER', '100', 'DUE'), row(2, 'RELEASE', '10', 'DUE', { kind: 'CITY_FEE' })]) });
   f.button('Pay another amount').props.onClick(); f.input('Custom payment amount', '101'); f.verified();
   assert.equal(f.button('Mark paid').props.disabled, true);
   f.all(f.render(), node => node.type === 'Checkbox')[0].props.onCheckedChange(true);
   assert.equal(f.button('Mark paid').props.disabled, false); f.button('Mark paid').props.onClick(); await flush();
-  assert.equal(f.requests[0].cityFeeAccepted, true); f.close();
+  assert.equal(f.requests[0].cityFeeAccepted, true);
+  assert.equal(f.requests[0].confirmedAmountCents, 10100);
+  assert.deepEqual(f.requests[0].confirmedItems, [{ sequence: 1, amountCents: 10000 }, { sequence: 2, amountCents: 100, cityFeeCents: 1000 }]);
+  f.close();
+});
+test('manual advance includes a zero initial confirmation and keeps the reviewed City Fee separate from its balance', async () => {
+  const plan = schedule([row(1, 'ORDER', '0', 'PAID', { amount: '100', credit: '100' }),
+    row(101, 'RELEASE', '3.15', 'DUE', { kind: 'CITY_FEE', amount: '12.50', paid: '9.35' })]);
+  plan.next = plan.rows[0];
+  const f = fixture('manual', { paymentSchedule: plan, amount: 3.15, customAmount: 3.15, sequences: undefined });
+  f.verified(); boxes(f)[0].props.onCheckedChange(true); await markPaid(f);
+  assert.deepEqual(f.requests[0].confirmedItems, [{ sequence: 1, amountCents: 0 }, { sequence: 101, amountCents: 315, cityFeeCents: 1250 }]);
+  assert.equal(f.requests[0].confirmedAmountCents, 315);
+  f.close();
+});
+test('manual deposit still needs the original acceptance separately from verification', async () => {
+  const terms = 'Saved deposit terms';
+  const card = fixture('authenticated', { installationJob: { status: 'DEPOSIT_PAYMENT_PENDING',
+    payments: [], quotes: [], depositAmountSnapshot: '250', depositTermsSnapshot: terms } });
+  const f = fixture('manual', manualProps(card));
+  assert.ok(f.text(f.render()).includes(terms));
+  assert.equal(f.all(f.render(), n => n.type === 'Button' && f.text(n) === 'Pay another amount').length, 0);
+  f.verified(); assert.equal(f.button('Mark paid').props.disabled, true);
+  boxes(f)[0].props.onCheckedChange(true);
+  await markPaid(f);
+  const [request] = f.requests;
+  assert.equal(request.type, 'INSTALLATION_DEPOSIT');
+  assert.equal(request.installationDepositTermsAccepted, true);
+  assert.equal(request.confirmedAmountCents, 25000);
+  assert.deepEqual(request.confirmedItems, [{ sequence: 1, amountCents: 25000 }]);
+  f.close(); card.close();
+});
+test('legacy installation checks the approved quote version and keeps the original sequence for a reviewed refund', async () => {
+  const job = { status: 'INSTALLATION_PAYMENT_PENDING',
+    payments: [{ type: 'INSTALLATION_DEPOSIT', status: 'PAID', baseAmount: '250' }],
+    quotes: [{ version: 4, total: '709.07', status: 'APPROVED' }] };
+  const card = fixture('authenticated', { paymentSchedule: null, estimateStatus: 'Ordered', order: { id: 18 }, installationJob: job });
+  for (const sequence of [undefined, 2]) {
+    if (sequence) card.update({ installationJob: { ...job, payments: [...job.payments, {
+      type: 'INSTALLATION', sequence, status: 'PAID', originalBaseAmount: '200', netPaidBaseAmount: '150.01',
+      refundedAmount: '49.99', refundReviewPending: false,
+    }] } });
+    const props = manualProps(card);
+    assert.equal(props.installationQuoteVersion, 4);
+    assert.equal(props.sequence, sequence);
+    const f = fixture('manual', props);
+    f.verified(); await markPaid(f);
+    const [request] = f.requests;
+    assert.equal(request.type, 'INSTALLATION');
+    assert.equal(request.sequence, sequence);
+    const amountCents = sequence ? 4999 : 45907;
+    assert.equal(request.confirmedAmountCents, amountCents);
+    assert.deepEqual(request.confirmedItems, [{ sequence: sequence ?? 4, amountCents }]);
+    f.close();
+  }
+  card.close();
+});
+test('fixed manual charges confirm cents for their own concept and sequence without installment selection', async () => {
+  for (const [type, sequence] of [['MATERIAL'], ['PERMIT'], ['DELIVERY', 3], ['EXTRA', 4]]) {
+    const f = fixture('manual', { type, sequence, amount: 100.10 + 0.20, sequences: undefined, paymentSchedule: null });
+    f.verified(); await markPaid(f);
+    const [request] = f.requests;
+    assert.equal(request.type, type);
+    assert.equal(request.sequence, sequence);
+    assert.equal(request.confirmedAmountCents, 10030);
+    assert.deepEqual(request.confirmedItems, [{ sequence: sequence ?? 1, amountCents: 10030 }]);
+    assert.equal(request.customAmount, undefined);
+    assert.equal(request.sequences, undefined);
+    assert.equal(request.payFullBalance, undefined);
+    f.close();
+  }
 });
 test('API wrappers carry the new request through authenticated, public and manual paths', async () => {
   const calls = []; const api = load('app/api/payments.api.ts', { './_base': { apiFetch: async (url, request) => { calls.push([url, request.body]); return {}; } } });
   const custom = { customAmount: 8000, expectedBalance: 10641.27 };
   await api.createCheckoutSession(17, 'INSTALLMENT', undefined, undefined, undefined, undefined, undefined, undefined, custom);
   await api.createPublicCheckoutSession('test', undefined, undefined, undefined, undefined, undefined, undefined, custom);
-  await api.recordManualPayment({ estimateId: 17, type: 'INSTALLMENT', method: 'CHECK', fundsVerified: true, reference: 'test', ...custom });
+  const confirmation = { confirmedAmountCents: 800000,
+    confirmedItems: [{ sequence: 1, amountCents: 532064 }, { sequence: 2, amountCents: 267936 }] };
+  await api.recordManualPayment({ estimateId: 17, type: 'INSTALLMENT', method: 'CHECK', fundsVerified: true, reference: 'test', ...custom, ...confirmation });
+  for (const [url, body] of calls) {
+    const manual = url === '/api/payments/manual';
+    assert.equal(body.confirmedAmountCents, manual ? confirmation.confirmedAmountCents : undefined);
+    assert.deepEqual(body.confirmedItems, manual ? confirmation.confirmedItems : undefined);
+  }
   for (const [, body] of calls) { assert.equal(body.customAmount, 8000); assert.equal(body.expectedBalance, 10641.27);
     for (const field of ['sequence', 'sequences', 'items', 'payFullBalance']) assert.equal(body[field], undefined); }
 });
@@ -697,7 +894,8 @@ test('manual payment and all API wrappers carry the reviewed fulfillment revisio
   const calls = []; const api = load('app/api/payments.api.ts', { './_base': { apiFetch: async (url, request) => { calls.push(request.body); return {}; } } });
   await api.createCheckoutSession(17, 'MATERIAL', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 'r1');
   await api.createPublicCheckoutSession('token', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 'r1');
-  await api.recordManualPayment({ estimateId: 17, type: 'MATERIAL', method: 'CHECK', reference: 'ref', fundsVerified: true, fulfillmentRevision: 'r1' });
+  await api.recordManualPayment({ estimateId: 17, type: 'MATERIAL', method: 'CHECK', reference: 'ref', fundsVerified: true, fulfillmentRevision: 'r1',
+    confirmedAmountCents: 2000, confirmedItems: [{ sequence: 1, amountCents: 2000 }] });
   assert.deepEqual(calls.map(body => body.fulfillmentRevision), ['r1', 'r1', 'r1']);
 });
 

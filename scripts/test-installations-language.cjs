@@ -374,6 +374,23 @@ for (const locale of ["en", "es"]) {
     }, { ...api, getInstallationServices: async () => [] }, { ...panel, ...options });
   }
 
+  test(locale + " passes the approved version and the balance after the deposit to legacy order manual payments", () => {
+    const initialJob = paidInstallation({ order: true, plan: false, status: "INSTALLATION_PAYMENT_PENDING" });
+    const approved = { ...quote, status: "APPROVED", total: "1250.00", needsRecalculation: false };
+    initialJob.quotes = [approved];
+    const render = quoteRenderer("order", initialJob, {});
+    const manual = updates => render(updates).find(node => node?.type === "ManualPaymentDialog")?.props;
+    assert.equal(manual({ canRecordManualPayment: false }), undefined);
+    const current = manual({ canRecordManualPayment: true });
+    assert.equal(current.type, "INSTALLATION");
+    assert.equal(current.amount, 1000);
+    assert.equal(current.installationQuoteVersion, 2);
+    const revised = manual({ initialJob: { ...initialJob, quotes: [{ ...approved, version: 3, total: "1550.00" }, approved] } });
+    assert.equal(revised.installationQuoteVersion, 3);
+    assert.equal(revised.amount, 1300);
+    assert.equal(manual({ initialJob: { ...initialJob, paymentSchedule: { rows: [] } } }), undefined);
+  });
+
   test(locale + " keeps canceled installation quotes read-only for staff and owners, including zero-deposit and legacy jobs", () => {
     const render = detailRenderer({ userId: 4, locale, services: [{ id: 8, availableForField: true }] }, {});
     for (const patch of [{ status: "CANCELED" }, { canceledAt: "2026-12-17" }]) {

@@ -259,6 +259,7 @@ export function OrderInstallationPanel({
                     locale={locale}
                     estimateId={order.idEst}
                     type="INSTALLATION"
+                    installationQuoteVersion={latestQuote?.status === "APPROVED" ? latestQuote.version : undefined}
                     amount={installationBalance}
                     label={spanish ? "Registrar pago de instalación" : "Record installation payment"}
                     onRecorded={() => router.refresh()}

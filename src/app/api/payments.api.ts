@@ -6,6 +6,12 @@ export type ManualPaymentResult = EstimatePayment & {
   order?: { id: number } | null;
 };
 
+export type ManualPaymentItem = {
+  sequence: number;
+  amountCents: number;
+  cityFeeCents?: number;
+};
+
 export type FullBalanceRequest = { payFullBalance: true; expectedBalance: number };
 export type CustomAmountRequest = { customAmount: number; expectedBalance: number };
 
@@ -162,6 +168,8 @@ export function cancelPublicCheckoutSession(
 export function recordManualPayment(data: {
   estimateId: number;
   type: PaymentType;
+  confirmedAmountCents: number;
+  confirmedItems: ManualPaymentItem[];
   sequence?: number;
   sequences?: number[];
   payFullBalance?: boolean;

@@ -1,13 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Banknote, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 import {
   recordManualPayment,
+  type ManualPaymentItem,
   type ManualPaymentResult,
 } from "@/app/api/payments.api";
+import { isApiError } from "@/app/api/_base";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -32,12 +35,31 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatMoney } from "@/lib/formatters";
 import type { PaymentMethod, PaymentType } from "@/lib/types";
 import type { CompanyLocale } from "@/components/company/company-content";
-import type { PaymentSchedule } from "@/lib/payment-plan";
+import type { PaymentSchedule, PaymentScheduleRow } from "@/lib/payment-plan";
 import { previewCustomPayment } from "@/lib/custom-payment";
 import { isEstimateExpiredError, paymentExpiryNotice } from "@/lib/first-payment-expiry";
 import { CustomPaymentAmount, customPaymentErrorText } from "./custom-payment-amount";
 
 type ManualMethod = Exclude<PaymentMethod, "CARD" | "BANK">;
+
+const cents = (amount: number | string) => Math.round(Number(amount) * 100);
+
+function installmentItem(row: PaymentScheduleRow, amount: number | string): ManualPaymentItem {
+  return {
+    sequence: row.sequence,
+    amountCents: cents(amount),
+    ...(row.kind === "CITY_FEE" ? { cityFeeCents: cents(row.amount) } : {}),
+  };
+}
+
+function paymentChangedNotice(locale: CompanyLocale, confirmed: number, current: unknown) {
+  const previous = formatMoney(confirmed / 100);
+  const updated = typeof current === "number" && Number.isSafeInteger(current) && current >= 0 && current !== confirmed
+    ? formatMoney(current / 100) : null;
+  return locale === "es"
+    ? `No se registró el pago. Confirmaste ${previous}. ${updated ? `El importe actual es ${updated}.` : "Los detalles del pago cambiaron."} Revisa los datos actualizados y vuelve a verificar los fondos.`
+    : `Payment not recorded. You confirmed ${previous}. ${updated ? `The current amount is ${updated}.` : "The payment details changed."} Review the updated details and verify the funds again.`;
+}
 
 const manualPaymentErrorsEs = new Map([
   ["Confirm that the funds are already available before recording a manual payment.", "Confirma que los fondos ya están disponibles antes de registrar el pago manual."],
@@ -48,6 +70,10 @@ const manualPaymentErrorsEs = new Map([
   ["Only administrators or the internal dealer who owns this estimate can record a manual payment.", "Solo un administrador o el distribuidor interno titular de esta cotización puede registrar un pago manual."],
   ["Confirm customer acceptance of the City Fee adjustment.", "Confirma que el cliente aceptó el ajuste de la tasa municipal."],
   ["This charge is already paid or requires refund review.", "Este cargo ya está pagado o tiene un reembolso pendiente de revisión."],
+  ["This refund is under administrative review. No replacement payment is available yet.", "El reembolso está en revisión. Aún no se puede volver a cobrar este concepto."],
+  ["This charge is already covered.", "Este cargo ya está cubierto."],
+  ["This installment is not available for payment. Refresh the payment schedule.", "Esta cuota ya no está disponible para pago. Revisa el plan de pagos actualizado."],
+  ["This estimate already has an order.", "Esta cotización ya tiene una orden."],
   ["A new checkout was opened. Close it before recording a manual payment.", "Se inició otro pago. Cierra ese pago antes de registrar el pago manual."],
 ]);
 
@@ -62,6 +88,7 @@ export function ManualPaymentDialog({
   estimateId,
   type,
   sequence,
+  installationQuoteVersion,
   sequences,
   payFullBalance = false,
   amount,
@@ -82,6 +109,7 @@ export function ManualPaymentDialog({
   estimateId: number;
   type: PaymentType;
   sequence?: number;
+  installationQuoteVersion?: number;
   sequences?: number[];
   payFullBalance?: boolean;
   amount: number;
@@ -99,13 +127,15 @@ export function ManualPaymentDialog({
   onPaymentError?: (error: unknown) => void;
 }) {
   const spanish = locale === "es";
+  const router = useRouter();
+  const submitting = useRef(false);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [method, setMethod] = useState<ManualMethod>("CHECK");
   const [reference, setReference] = useState("");
   const [note, setNote] = useState("");
   const [paidAt, setPaidAt] = useState(localDateTimeValue);
-  const [fundsVerified, setFundsVerified] = useState(false);
+  const [verifiedKey, setVerifiedKey] = useState<string | null>(null);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [cityFeeAccepted, setCityFeeAccepted] = useState(false);
   const [manualCustom, setManualCustom] = useState(customAmount !== undefined);
@@ -114,9 +144,42 @@ export function ManualPaymentDialog({
   const acceptsCityFee = manualCustom ? Boolean(custom.cityFeeKey) : requiresCityFeeAcceptance;
   const acceptedCityAmount = manualCustom ? custom.cityFeeAmount : cityFeeAmount ?? amount;
 
+  // Keep the manual receipt tied to the displayed principal and its allocations,
+  // including zero-value confirmations. A reviewed refund retains its sequence.
+  const confirmedAmountCents = cents(manualCustom ? custom.amount : amount);
+  const selected = payFullBalance ? paymentSchedule?.fullBalance?.sequences : sequences ?? (sequence ? [sequence] : []);
+  const chargeSequence = sequence ?? (type === "INSTALLATION" ? installationQuoteVersion
+    : type === "DELIVERY" || type === "EXTRA" ? undefined : 1);
+  const confirmedItems: ManualPaymentItem[] = manualCustom
+    ? custom.allocations.map(({ row, amount }) => installmentItem(row, amount))
+    : type === "INSTALLMENT"
+      ? (paymentSchedule?.rows ?? []).filter(row => selected?.includes(row.sequence)).map(row => installmentItem(row, row.balance))
+      : chargeSequence ? [{ sequence: chargeSequence, amountCents: confirmedAmountCents }] : [];
+  const validSelection = Number.isSafeInteger(confirmedAmountCents) && confirmedAmountCents > 0 &&
+    (manualCustom || type !== "INSTALLMENT" || confirmedItems.length === selected?.length) &&
+    confirmedItems.every(item => Number.isSafeInteger(item.sequence) && item.sequence > 0 &&
+      Number.isSafeInteger(item.amountCents) && item.amountCents >= 0 &&
+      (item.cityFeeCents == null || Number.isSafeInteger(item.cityFeeCents) && item.cityFeeCents >= 0)) &&
+    confirmedItems.reduce((sum, item) => sum + item.amountCents, 0) === confirmedAmountCents;
+  const selectionKey = JSON.stringify([estimateId, type, manualCustom, payFullBalance, confirmedAmountCents,
+    confirmedItems, manualCustom && custom.maximum, fulfillmentRevision, requiresDepositTerms, acceptsCityFee, acceptedCityAmount]);
+  const verificationKey = JSON.stringify([selectionKey, method, reference, paidAt]);
+  const fundsVerified = verifiedKey === verificationKey;
+  const resetConfirmation = () => {
+    setVerifiedKey(null);
+    setTermsAccepted(false);
+    setCityFeeAccepted(false);
+  };
+  useEffect(resetConfirmation, [selectionKey]);
+  const close = () => {
+    setOpen(false);
+    resetConfirmation();
+  };
+
   const submit = async () => {
-    if (disabled || busy) return;
+    if (disabled || busy || submitting.current) return;
     if (manualCustom && !custom.valid) { toast.error(customPaymentErrorText(locale, custom.error!)); return; }
+    if (!validSelection) return;
     if (!reference.trim()) {
       toast.error(spanish ? "Escribe la referencia del cheque, la transferencia o el recibo." : "Enter the check, transfer, or receipt reference.");
       return;
@@ -135,12 +198,16 @@ export function ManualPaymentDialog({
       return;
     }
 
+    submitting.current = true;
     setBusy(true);
+    setVerifiedKey(null);
     try {
       if (beforeSubmit && !(await beforeSubmit())) return;
       const payment = await recordManualPayment({
         estimateId,
         type: manualCustom ? "INSTALLMENT" : type,
+        confirmedAmountCents,
+        confirmedItems,
         sequence: manualCustom ? undefined : sequence,
         sequences: manualCustom ? undefined : sequences,
         ...(manualCustom ? { customAmount: custom.amount, expectedBalance: custom.maximum }
@@ -157,25 +224,42 @@ export function ManualPaymentDialog({
           : undefined,
       });
       toast.success(spanish ? "Pago registrado." : "Payment recorded.");
-      setOpen(false);
+      close();
       onRecorded?.(payment);
     } catch (error) {
       onPaymentError?.(error);
       if (isEstimateExpiredError(error)) {
+        close();
         toast.error(paymentExpiryNotice(locale, false));
         return;
+      }
+      if (isApiError(error) && error.status === 409) {
+        close();
+        router.refresh();
+        const data = error.data;
+        if (data && typeof data === "object" && "code" in data && data.code === "MANUAL_PAYMENT_CHANGED") {
+          toast.error(paymentChangedNotice(locale, confirmedAmountCents,
+            "currentAmountCents" in data ? data.currentAmountCents : undefined));
+          return;
+        }
       }
       const message = error instanceof Error ? error.message : "";
       toast.error(spanish
         ? manualPaymentErrorsEs.get(message) ?? "No se pudo registrar el pago. Revisa los datos y el saldo actual."
         : message || "Could not record the payment.");
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
+    <Dialog open={open} onOpenChange={next => {
+      if (!busy) {
+        if (next) setOpen(true);
+        else close();
+      }
+    }}>
       <DialogTrigger asChild>
         <Button type="button" variant="outline" disabled={disabled}>
           <Banknote className="h-4 w-4" /> {label ?? (spanish ? "Registrar pago manual" : "Record manual payment")}
@@ -191,12 +275,15 @@ export function ManualPaymentDialog({
 
         <div className="space-y-4">
           {manualCustom ? <CustomPaymentAmount locale={locale} input={customInput} preview={custom} disabled={busy}
-            onChange={value => { setCustomInput(value); setCityFeeAccepted(false); }} /> : <div className="rounded-lg border bg-slate-50 p-3 text-sm">
+            onChange={value => { setCustomInput(value); resetConfirmation(); }} /> : <div className="rounded-lg border bg-slate-50 p-3 text-sm">
             <div className="text-muted-foreground">{spanish ? "Importe recibido" : "Amount received"}</div>
             <div className="text-xl font-semibold">{formatMoney(amount)}</div>
+            {!validSelection && <p role="alert" className="mt-2 text-amber-800">{spanish
+              ? "No se pudo verificar el concepto o el importe. Actualiza la página antes de registrar el pago."
+              : "The charge or amount could not be verified. Refresh before recording the payment."}</p>}
           </div>}
           {custom.available && customAmount === undefined && <Button type="button" variant="outline" disabled={busy} onClick={() => {
-            setManualCustom(!manualCustom); setCityFeeAccepted(false);
+            setManualCustom(!manualCustom); resetConfirmation();
           }}>{manualCustom
             ? (spanish ? "Usar el importe de la cuota" : "Use scheduled amount")
             : (spanish ? "Pagar otro importe" : "Pay another amount")}</Button>}
@@ -206,7 +293,8 @@ export function ManualPaymentDialog({
               <Label>{spanish ? "Método de pago" : "Payment method"}</Label>
               <Select
                 value={method}
-                onValueChange={(value) => setMethod(value as ManualMethod)}
+                disabled={busy}
+                onValueChange={value => { setMethod(value as ManualMethod); setVerifiedKey(null); }}
               >
                 <SelectTrigger>
                   <SelectValue />
@@ -227,7 +315,8 @@ export function ManualPaymentDialog({
                 id="manual-paid-at"
                 type="datetime-local"
                 value={paidAt}
-                onChange={(event) => setPaidAt(event.target.value)}
+                disabled={busy}
+                onChange={event => { setPaidAt(event.target.value); setVerifiedKey(null); }}
               />
             </div>
           </div>
@@ -237,8 +326,9 @@ export function ManualPaymentDialog({
             <Input
               id="manual-reference"
               value={reference}
+              disabled={busy}
               maxLength={150}
-              onChange={(event) => setReference(event.target.value)}
+              onChange={event => { setReference(event.target.value); setVerifiedKey(null); }}
               placeholder={spanish ? "Número de cheque, confirmación o recibo" : "Check number, confirmation, or receipt"}
             />
           </div>
@@ -248,6 +338,7 @@ export function ManualPaymentDialog({
             <Textarea
               id="manual-note"
               value={note}
+              disabled={busy}
               maxLength={1000}
               onChange={(event) => setNote(event.target.value)}
             />
@@ -255,7 +346,7 @@ export function ManualPaymentDialog({
 
           {acceptsCityFee && (
             <label className="flex items-start gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">
-              <Checkbox checked={cityFeeAccepted} onCheckedChange={value => setCityFeeAccepted(value === true)} />
+              <Checkbox disabled={busy} checked={cityFeeAccepted} onCheckedChange={value => setCityFeeAccepted(value === true)} />
               <span>{spanish ? "El cliente aceptó el ajuste de la tasa municipal de " : "The customer accepted the City Fee adjustment of "}{formatMoney(acceptedCityAmount)}.</span>
             </label>
           )}
@@ -263,6 +354,7 @@ export function ManualPaymentDialog({
             <label className="flex items-start gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
               <Checkbox
                 checked={termsAccepted}
+                disabled={busy}
                 onCheckedChange={(checked) =>
                   setTermsAccepted(Boolean(checked))
                 }
@@ -282,7 +374,8 @@ export function ManualPaymentDialog({
           <label className="flex items-start gap-3 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm text-emerald-950">
             <Checkbox
               checked={fundsVerified}
-              onCheckedChange={(checked) => setFundsVerified(Boolean(checked))}
+              disabled={busy || disabled || !validSelection}
+              onCheckedChange={checked => setVerifiedKey(checked === true ? verificationKey : null)}
               className="mt-0.5"
             />
             <strong>
@@ -295,13 +388,15 @@ export function ManualPaymentDialog({
           <Button
             variant="outline"
             disabled={busy}
-            onClick={() => setOpen(false)}
+            onClick={close}
           >
             {spanish ? "Cancelar" : "Cancel"}
           </Button>
           <Button
             disabled={
               busy ||
+              disabled ||
+              !validSelection ||
               !reference.trim() ||
               !fundsVerified ||
               (manualCustom && !custom.valid) ||

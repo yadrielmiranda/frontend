@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CreditCard, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -91,6 +91,7 @@ export function OrderExtraChargesPanel({
     (canPay || (isOwner && network?.payerType === "CUSTOMER"));
   const router = useRouter();
   const [charges, setCharges] = useState(order.extraCharges ?? []);
+  useEffect(() => { setCharges(order.extraCharges ?? []); }, [order.extraCharges]);
   const [showForm, setShowForm] = useState(false);
   const [lines, setLines] = useState<DraftLine[]>([emptyLine(1)]);
   const [nextLineId, setNextLineId] = useState(2);

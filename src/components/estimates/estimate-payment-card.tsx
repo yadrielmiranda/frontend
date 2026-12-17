@@ -680,6 +680,8 @@ function EstimatePaymentCardContent({
             type={action.type}
             key={`${custom.active}:${installments.sequences.join(",")}:${action.amount}:${cityKey}:${paymentSchedule?.fullBalance?.amount}:${fulfillment?.revision}`}
             sequence={selectingInstallments ? undefined : action.sequence}
+            installationQuoteVersion={action.type === "INSTALLATION"
+              ? installationJob?.quotes.find(quote => quote.status === "APPROVED")?.version : undefined}
             sequences={selectingInstallments && !installments.isFullBalance && !custom.active ? installments.sequences : undefined}
             payFullBalance={!custom.active && installments.isFullBalance}
             amount={action.amount}
