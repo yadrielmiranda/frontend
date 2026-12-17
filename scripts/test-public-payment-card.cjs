@@ -55,7 +55,7 @@ function fixture(legacy = false) {
     '@/components/ui/input': { Input: 'Input' },
     '@/lib/formatters': { formatMoney: value => `$${Number(value).toFixed(2)}` },
   };
-  for (const relative of ['lib/custom-payment.ts', 'lib/payment-plan-language.ts', 'components/payments/custom-payment-amount.tsx']) {
+  for (const relative of ['lib/first-payment-expiry.ts', 'lib/custom-payment.ts', 'lib/payment-plan-language.ts', 'components/payments/custom-payment-amount.tsx']) {
     const filename = path.resolve(__dirname, '../src', relative);
     const exported = {};
     const compiled = ts.transpileModule(fs.readFileSync(filename, 'utf8'), { fileName: filename, compilerOptions: {
@@ -287,6 +287,49 @@ test('preexisting public installation accepts a null revision without blocking c
   assert.equal(f.checkout()[8], undefined);
 });
 
+test('expired first payments show the update notice in both languages and never expose payment controls', () => {
+  const f = fixture();
+  const stale = '2020-01-01T00:00:00Z';
+  for (const context of [
+    { ...f.context, firstPaymentExpiresAt: stale },
+    { ...f.context, firstPaymentExpiresAt: stale, payments: [{ ...f.context.payments[0], type: 'INSTALLATION_DEPOSIT', requiresTerms: true }] },
+    { enabled: true, status: 'expired', payment: null, expirationReason: 'estimate' },
+  ]) {
+    f.update(context); f.setLanguage('en');
+    assert.match(f.text(f.render()), /Ask your dealer for an updated estimate/);
+    f.setLanguage('es'); assert.match(f.text(f.render()), /Pide a tu distribuidor/);
+    assert.equal(f.all(f.render(), n => n.type === 'Button' || n.type === 'Checkbox').length, 0);
+  }
+  f.update({ enabled: true, status: 'expired', payment: null });
+  assert.match(f.text(f.render()), /promoción venció/);
+  f.update({ ...f.context, expiresAt: stale, firstPaymentExpiresAt: null });
+  assert.equal(f.button('Pay next installment').props.disabled, false);
+  assert.equal(f.checkout(), null);
+});
+test('after expiration only the exact public checkout can resume, including a partial amount', async () => {
+  for (const baseAmount of ['98.26', '40.00', '255.59']) {
+    const f = fixture();
+    const items = (baseAmount === '255.59' ? f.context.payments : f.context.payments.slice(0, 1)).map(({ type, sequence }) => ({ type, sequence }));
+    f.context.firstPaymentExpiresAt = '2020-01-01T00:00:00Z';
+    f.context.checkouts = [{ items, baseAmount, totalAmount: baseAmount, surchargeAmount: '0' }];
+    assert.match(f.text(f.render()), /already in progress/);
+    assert.equal(f.all(f.render(), n => n.type === 'Button').length, 1);
+    f.button('Resume payment').props.onClick(); await flush();
+    if (baseAmount === '98.26') assert.deepEqual(f.checkout()[6], { items, expectedBalance: 98.26 });
+    else assert.deepEqual(f.checkout()[7], { customAmount: Number(baseAmount), expectedBalance: 255.59 });
+  }
+});
+test('the public deposit keeps its own terms and signature exemption when resumed', async () => {
+  const f = fixture();
+  const payment = { ...f.context.payments[0], type: 'INSTALLATION_DEPOSIT', requiresTerms: true, terms: 'Terms' };
+  f.update({ enabled: true, status: 'due', payment, firstPaymentExpiresAt: '2020-01-01T00:00:00Z',
+    agreement: { required: true, satisfied: false },
+    checkouts: [{ items: [{ type: payment.type, sequence: payment.sequence }], baseAmount: payment.baseAmount, totalAmount: payment.baseAmount }] });
+  assert.equal(f.button('Resume payment').props.disabled, true);
+  acceptances(f)[0].props.onCheckedChange(true);
+  f.button('Resume payment').props.onClick(); await flush();
+  assert.equal(f.checkout()[1], true);
+});
 module.exports = { fixture };
 if (require.main === module) (async () => {
   global.window = { location: { href: '' } };

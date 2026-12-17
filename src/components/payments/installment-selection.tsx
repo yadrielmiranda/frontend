@@ -8,10 +8,10 @@ import type { PaymentSchedule, PaymentScheduleRow } from "@/lib/payment-plan";
 import { paymentRowTitle } from "@/lib/payment-plan-language";
 import type { EstimatePayment } from "@/lib/types";
 
-export function useInstallmentSelection(schedule: PaymentSchedule | null | undefined, enabled: boolean) {
+export function useInstallmentSelection(schedule: PaymentSchedule | null | undefined, enabled: boolean, allowFullBalance = true) {
   const allRows = enabled && schedule ? schedule.rows : [];
   const dueRows = allRows.filter(row => row.sequence === schedule?.next?.sequence);
-  const fullBalance = enabled ? schedule?.fullBalance : null;
+  const fullBalance = enabled && allowFullBalance ? schedule?.fullBalance : null;
   const fullRows = allRows.filter(row => fullBalance?.sequences.includes(row.sequence));
   const key = JSON.stringify([fullBalance, allRows.map(row => [row.sequence, row.amount, row.balance, row.status])]);
   const [fullBalanceKey, setFullBalanceKey] = useState<string | null>(null);

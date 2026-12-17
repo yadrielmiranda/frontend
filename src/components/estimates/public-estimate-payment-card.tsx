@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { CheckCircle2, CreditCard, Loader2, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { usePromotionExpired } from "@/components/promotions/promotion-banner";
+import { firstPaymentExpired, isEstimateExpiredError, paymentExpiryNotice, useFirstPaymentExpired } from "@/lib/first-payment-expiry";
 import { getCardPaymentBreakdown } from "@/lib/card-payment";
 import { PaymentScheduleView } from "@/components/payments/payment-schedule";
 import { CustomPaymentAmount, useCustomPayment } from "@/components/payments/custom-payment-amount";
@@ -35,7 +36,10 @@ export function PublicEstimatePaymentCard({ token, context, agreementId }: {
   const [selectedFullKey, setSelectedFullKey] = useState("");
   const [acceptedTermsKey, setAcceptedTermsKey] = useState("");
   const [acceptedCityKey, setAcceptedCityKey] = useState("");
-  const expired = usePromotionExpired(context);
+  const promotionExpired = usePromotionExpired(context);
+  const deadlinePassed = useFirstPaymentExpired(context.firstPaymentExpiresAt);
+  const expired = deadlinePassed || (context.status === "expired" && context.expirationReason === "estimate");
+  const pending = expired ? context.checkouts?.[0] : undefined;
   const fulfillmentBlocked = context.fulfillmentRequired === true && !context.fulfillment;
   const projectAmount = context.schedule?.total ?? (context.payment?.type === "MATERIAL" ? context.payment.baseAmount : null);
   const deliveryAmount = context.fulfillment?.choice === "DELIVERY" ? context.fulfillment.deliveryTotal : null;
@@ -51,7 +55,8 @@ export function PublicEstimatePaymentCard({ token, context, agreementId }: {
     </p>}
   </>;
   const materialRevisionPending = Boolean(context.materialRevisionPending || context.schedule?.materialRevisionPending);
-  const custom = useCustomPayment(context.schedule, !materialRevisionPending);
+  const resumeAmount = pending?.items.every(item => item.type === "INSTALLMENT") ? pending.baseAmount : undefined;
+  const custom = useCustomPayment(context.schedule, !materialRevisionPending && (!expired || Boolean(resumeAmount)), resumeAmount);
   useEffect(() => {
     if (!materialRevisionPending) return;
     // Una selección anterior no debe reaparecer después de aprobar otra versión.
@@ -79,7 +84,7 @@ export function PublicEstimatePaymentCard({ token, context, agreementId }: {
   const fullAvailable = Boolean(full && Number(full.amount) > 0 && full.sequences.length && fullOptions?.every(Boolean) &&
     fullOptions.reduce((total, item) => total + amountCents(item!.baseAmount), 0) === amountCents(full.amount));
   const fullKey = fullAvailable ? JSON.stringify([full, selectionContextKey]) : "";
-  const isFullBalance = !materialRevisionPending && Boolean(fullKey && selectedFullKey === fullKey);
+  const isFullBalance = !expired && !materialRevisionPending && Boolean(fullKey && selectedFullKey === fullKey);
   const currentPayment = selectedCharge ?? nextPayment;
   const selected = custom.active
     ? options.filter(item => item.type === "INSTALLMENT" && custom.preview.allocations.some(({ row }) => row.sequence === item.sequence))
@@ -110,6 +115,10 @@ export function PublicEstimatePaymentCard({ token, context, agreementId }: {
 
   const pay = async () => {
     if (!hasSelection || busy || paymentPaused || signatureRequired || !citySatisfied || !termsSatisfied || fulfillmentBlocked) return;
+    if (!existingCheckout && (expired || firstPaymentExpired(context.firstPaymentExpiresAt))) {
+      toast.error(paymentExpiryNotice(locale, true));
+      return;
+    }
     setBusy(true);
     try {
       const { url } = await createPublicCheckoutSession(
@@ -122,7 +131,7 @@ export function PublicEstimatePaymentCard({ token, context, agreementId }: {
       );
       window.location.href = url;
     } catch (error) {
-      toast.error((error as Error).message);
+      toast.error(isEstimateExpiredError(error) ? paymentExpiryNotice(locale, true) : (error as Error).message);
       setBusy(false);
       router.refresh();
     }
@@ -130,12 +139,17 @@ export function PublicEstimatePaymentCard({ token, context, agreementId }: {
 
   if (context.status === "canceled") return <p role="status" className="rounded-lg border bg-slate-50 p-4 text-sm print:hidden">This estimate has been canceled.</p>;
   if (context.status === "unavailable") return <Button className="mt-6 print:hidden" disabled>Continue to payment</Button>;
-  if (context.status === "expired" || expired) return (
+  if ((context.status === "expired" && context.expirationReason !== "estimate") || promotionExpired) return (
     <section className="mt-6 rounded-xl border p-5">
-      This promotion has expired. Contact your dealer to recalculate the estimate before payment.
+      {locale === "es" ? "La promoción venció. Pide a tu distribuidor que recalcule la cotización antes de pagar."
+        : "This promotion has expired. Contact your dealer to recalculate the estimate before payment."}
     </section>
   );
   if (!context.enabled) return null;
+  const expiryNotice = expired && <p role="status" className="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 print:hidden">
+    {paymentExpiryNotice(locale, true, Boolean(existingCheckout))}
+  </p>;
+  if (expired && !existingCheckout) return expiryNotice;
   if (!options.length && !custom.available) return (
     <div className="mt-6 space-y-5 print:hidden">
       {scheduleView}
@@ -166,6 +180,7 @@ export function PublicEstimatePaymentCard({ token, context, agreementId }: {
   };
   return (
     <div className="mt-6 space-y-5 print:hidden">
+      {expiryNotice}
       {scheduleView}
       {fulfillmentNotice}
       <section className="rounded-xl border border-slate-300 bg-white p-5 shadow-sm">
@@ -190,7 +205,7 @@ export function PublicEstimatePaymentCard({ token, context, agreementId }: {
           </div>
         </div>
 
-        {custom.active && <CustomPaymentAmount input={custom.input} preview={custom.preview} disabled={busy}
+        {custom.active && <CustomPaymentAmount input={custom.input} preview={custom.preview} disabled={busy || expired}
           onChange={value => { custom.setInput(value); setAcceptedCityKey(""); setAcceptedTermsKey(""); }} />}
         {isFullBalance && <div className="mt-4 rounded-lg border p-4">
           <p className="text-sm font-medium">Included project installments</p>
@@ -229,11 +244,11 @@ export function PublicEstimatePaymentCard({ token, context, agreementId }: {
           </div>
         )}
         <div className="mt-4 flex flex-wrap items-center justify-end gap-3">
-          {reviewingAlternative && <Button type="button" variant="outline" disabled={busy} onClick={backToNextPayment}>Back to next payment</Button>}
-          {custom.available && !custom.active && <Button type="button" variant="outline" disabled={busy} onClick={() => {
+          {!expired && reviewingAlternative && <Button type="button" variant="outline" disabled={busy} onClick={backToNextPayment}>Back to next payment</Button>}
+          {!expired && custom.available && !custom.active && <Button type="button" variant="outline" disabled={busy} onClick={() => {
             custom.enable(); setSelection(null); setSelectedFullKey(""); setAcceptedCityKey(""); setAcceptedTermsKey("");
           }}>Pay another amount</Button>}
-          {fullAvailable && !isFullBalance && <Button type="button" variant="outline" disabled={busy || materialRevisionPending} onClick={() => {
+          {!expired && fullAvailable && !isFullBalance && <Button type="button" variant="outline" disabled={busy || materialRevisionPending} onClick={() => {
             if (materialRevisionPending) return;
             custom.disable(); setSelection(null);
             setSelectedFullKey(fullKey); setAcceptedCityKey(""); setAcceptedTermsKey("");
@@ -241,14 +256,14 @@ export function PublicEstimatePaymentCard({ token, context, agreementId }: {
           <span className="flex items-center gap-1.5 text-xs text-slate-500"><ShieldCheck className="h-3.5 w-3.5" />Secure checkout</span>
           {(hasSelection || custom.active) && <Button disabled={!hasSelection || busy || paymentPaused || signatureRequired || !citySatisfied || !termsSatisfied || fulfillmentBlocked} onClick={() => void pay()}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <CreditCard className="h-4 w-4" />}
-            {busy ? "Opening checkout..." : !hasSelection ? custom.active ? "Enter a valid amount" : "Select a payment" : existingCheckout ? "Resume payment"
+            {busy ? "Opening checkout..." : !hasSelection ? custom.active ? "Enter a valid amount" : "Select a payment" : existingCheckout ? (locale === "es" ? "Reanudar pago" : "Resume payment")
               : baseAmount > 0 ? !reviewingAlternative && currentPayment?.type === "INSTALLMENT" ? "Pay next installment" : "Continue to payment" : cityKey ? "Confirm City Fee"
               : selected.some(item => item.type === "INSTALLMENT" && item.sequence === (context.schedule?.initialSequence ?? 1))
                 ? context.schedule?.requiresOrderReview ? "Submit for order review" : "Confirm order" : "Confirm step"}
           </Button>}
         </div>
       </section>
-      {independentOptions.length > 0 && <section className="rounded-xl border bg-white p-5">
+      {!expired && independentOptions.length > 0 && <section className="rounded-xl border bg-white p-5">
         <h2 className="font-semibold text-slate-950">Delivery and extra charges</h2>
         <p className="mt-1 text-sm text-slate-600">These charges are separate from your project installments.</p>
         <div className="mt-3 divide-y">{independentOptions.map(item => <div key={itemKey(item)} className="flex flex-wrap items-center justify-between gap-3 py-3">

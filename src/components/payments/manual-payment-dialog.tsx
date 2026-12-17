@@ -34,6 +34,7 @@ import type { PaymentMethod, PaymentType } from "@/lib/types";
 import type { CompanyLocale } from "@/components/company/company-content";
 import type { PaymentSchedule } from "@/lib/payment-plan";
 import { previewCustomPayment } from "@/lib/custom-payment";
+import { isEstimateExpiredError, paymentExpiryNotice } from "@/lib/first-payment-expiry";
 import { CustomPaymentAmount, customPaymentErrorText } from "./custom-payment-amount";
 
 type ManualMethod = Exclude<PaymentMethod, "CARD" | "BANK">;
@@ -160,6 +161,10 @@ export function ManualPaymentDialog({
       onRecorded?.(payment);
     } catch (error) {
       onPaymentError?.(error);
+      if (isEstimateExpiredError(error)) {
+        toast.error(paymentExpiryNotice(locale, false));
+        return;
+      }
       const message = error instanceof Error ? error.message : "";
       toast.error(spanish
         ? manualPaymentErrorsEs.get(message) ?? "No se pudo registrar el pago. Revisa los datos y el saldo actual."

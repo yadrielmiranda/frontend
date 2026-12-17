@@ -10,7 +10,7 @@ let state = null, stateIndex = 0;
 const mutations = [], notices = [], navigation = [];
 const mocks = {
   'react/jsx-runtime': { jsx, jsxs: jsx },
-  react: { useState: value => {
+  react: { useEffect() {}, useState: value => {
     if (!state) return [value, () => {}];
     const index = stateIndex++;
     if (!(index in state)) state[index] = value;
@@ -38,6 +38,7 @@ function load(relative) {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const exported = {};
   new Function('require', 'exports', compiled)(name => {
+    if (name === '@/lib/first-payment-expiry') return load('lib/first-payment-expiry.ts');
     if (name === '@/lib/rbac') return load('lib/rbac.ts');
     if (name === '@/lib/estimate-fulfillment-policy') return load('lib/estimate-fulfillment-policy.ts');
     if (name === '@/lib/estimate-action-language') return load('lib/estimate-action-language.ts');
@@ -151,6 +152,18 @@ for (const [name, changes, blocked, verify] of [
 for (const actor of [admin, { id: 8, role: { name: 'dealer' } }, { id: 7, role: { name: 'client' } }]) {
   const actions = renderActions({ ...base, paymentLinkFulfillmentReady: true }, actor);
   assert.equal(all(actions, node => node.type === 'EstimatePaymentLinkActions').length, 0);
+  count++;
+}
+for (const dealerModeSnapshot of ['INTERNAL', 'EXTERNAL']) {
+  const estimate = { ...base, firstPaymentExpiresAt: '2020-01-01T00:00:00Z', dealerModeSnapshot, paymentLinkFulfillmentReady: true };
+  const tree = renderActions(estimate);
+  assert.match(text(tree), /Recalculate before payment/);
+  assert.doesNotMatch(text(tree), /Pay now/);
+  assert.equal(all(tree, n => n.type === 'EstimatePaymentLinkActions').length, 0);
+  assert.ok(all(tree, n => n.type === 'Link' && n.props.href === '/estimates/17?view=details').length);
+  const resume = renderActions({ ...estimate, payments: [pending] });
+  if (dealerModeSnapshot === 'INTERNAL') assert.equal(all(resume, n => n.type === 'EstimatePaymentLinkActions')[0].props.disabled, false);
+  else assert.match(text(resume), /Resume payment/);
   count++;
 }
 function deleteItem(tree) {

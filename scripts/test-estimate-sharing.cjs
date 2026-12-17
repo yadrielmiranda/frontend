@@ -261,6 +261,10 @@ for (const action of ["Copy payment link", "Share payment link"]) {
     assert.equal(button().props.disabled, true);
     button().props.onClick(); await flush(); assert.deepEqual(events, []);
     props.disabled = false;
+    props.firstPaymentExpiresAt = "2020-01-01T00:00:00Z";
+    button().props.onClick(); await flush();
+    assert.deepEqual(events, [], "Expired payment links cannot request a token, copy, or share");
+    props.firstPaymentExpiresAt = null;
     for (ready of [null, { eligible: true, locked: false, choice: null }, { eligible: true, choice: "PICKUP", revision: null }]) {
       events.length = 0; button().props.onClick(); await flush();
       assert.deepEqual(events, ["before", "check", "refresh"]);

@@ -85,6 +85,11 @@ export default function CheckoutCancelContent() {
       window.location.href = url;
     } catch (error) {
       if (isApiError(error) && error.data && typeof error.data === "object" && "code" in error.data &&
+        error.data.code === "ESTIMATE_EXPIRED") {
+        router.push("/estimates");
+        return;
+      }
+      if (isApiError(error) && error.data && typeof error.data === "object" && "code" in error.data &&
         ["FULFILLMENT_REQUIRED", "FULFILLMENT_CHANGED"].includes(String(error.data.code))) {
         router.push(`/estimates/${estimateId}/edit#estimate-fulfillment`);
         return;

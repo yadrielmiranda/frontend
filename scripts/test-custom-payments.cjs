@@ -126,6 +126,57 @@ function fixture(kind, overrides = {}, firstCheckoutError) {
     close() { effects.forEach(effect => effect.cleanup?.()); } };
 }
 
+test('deadline blocks new payments, manual collection and payment links but keeps payment history', () => {
+  const past = '2020-01-01T00:00:00Z';
+  for (const overrides of [{}, { dealerMode: 'INTERNAL' }, { paymentSchedule: null },
+    { installationJob: { status: 'DEPOSIT_PAYMENT_PENDING', depositAmountSnapshot: '250', payments: [] } },
+    { ownerRole: 'client', clientOwner: true }, { estimateStatus: 'Expired', firstPaymentExpiresAt: null }]) {
+    const f = fixture('portal', { firstPaymentExpiresAt: past, ...overrides });
+    assert.match(f.text(f.render()), overrides.clientOwner ? /Ask your dealer/ : /Recalculate it/);
+    assert.ok(f.history()); f.setLanguage('es');
+    assert.match(f.text(f.render()), overrides.clientOwner ? /Pide a tu distribuidor/ : /Vuelve a calcularla/);
+    assert.equal(f.all(f.render(), n => n.type === 'Button' || n.type === 'PaymentLink' || n.type?.name === 'ManualPaymentDialog').length, 0);
+    f.update({ firstPaymentExpiresAt: null, estimateStatus: 'Active' });
+    assert.equal(f.all(f.render(), n => n.type?.name === 'ManualPaymentDialog').length, 1);
+    f.close();
+  }
+});
+test('an open estimate expires at the exact deadline, even if the payment controls were rendered earlier', async () => {
+  const deadline = Date.now() + 60000;
+  const now = Date.now;
+  const f = fixture('authenticated', { firstPaymentExpiresAt: new Date(deadline).toISOString() });
+  try {
+    const pay = f.button('Pay next installment');
+    const manual = f.all(f.render(), n => n.type?.name === 'ManualPaymentDialog')[0];
+    Date.now = () => deadline;
+    pay.props.onClick(); await flush();
+    assert.equal(await manual.props.beforeSubmit(), false);
+    assert.equal(f.requests.length, 0);
+    assert.match(f.text(f.render()), /Recalculate it/);
+  } finally { Date.now = now; f.close(); }
+});
+test('expired estimates allow resuming an open installment only for its saved amount', async () => {
+  for (const baseAmount of ['5320.64', '50.00', '10641.27']) {
+    const payment = { type: 'INSTALLMENT', sequence: 1, status: 'PENDING', stripeSessionId: 'test',
+      baseAmount, surchargeAmount: '0', amount: baseAmount };
+    const materialPayments = baseAmount === '10641.27'
+      ? [{ ...payment, baseAmount: '5320.64' }, { ...payment, sequence: 2, baseAmount: '5320.63' }]
+      : [payment];
+    const f = fixture('authenticated', { firstPaymentExpiresAt: '2020-01-01T00:00:00Z', materialPayments });
+    assert.equal(f.all(f.render(), n => n.type === 'Button' || n.type?.name === 'ManualPaymentDialog').length, 1);
+    assert.equal(f.button('Resume payment').props.disabled, false);
+    f.button('Resume payment').props.onClick(); await flush();
+    if (baseAmount === '5320.64') assert.deepEqual(f.requests[0][6], [1]);
+    else assert.deepEqual(f.requests[0][8], { customAmount: Number(baseAmount), expectedBalance: 10641.27 });
+    f.close();
+  }
+});
+test('a stale first payment reports the server expiration response in the active language', async () => {
+  const e = new baseApi.ApiError('Expired', 409, { code: 'ESTIMATE_EXPIRED' });
+  const f = fixture('portal', {}, e); f.setLanguage('es');
+  f.all(f.render(), n => n.type === 'Button').at(-1).props.onClick(); await flush();
+  assert.match(f.notices[0], /Vuelve a calcularla/); f.close();
+});
 test('history follows the billing account and authorized recorders on estimates and orders', () => {
   const network = { billingAccountId: 7, payerType: 'ACCOUNT_OWNER', canAssist: true, canPay: false };
   for (const order of [null, { id: 19 }]) {

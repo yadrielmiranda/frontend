@@ -52,7 +52,7 @@ export default function PublicCheckoutCancelContent() {
       window.location.href = url;
     } catch (error) {
       if (isApiError(error) && error.data && typeof error.data === "object" && "code" in error.data &&
-        ["FULFILLMENT_REQUIRED", "FULFILLMENT_CHANGED"].includes(String(error.data.code))) {
+        ["FULFILLMENT_REQUIRED", "FULFILLMENT_CHANGED", "ESTIMATE_EXPIRED"].includes(String(error.data.code))) {
         router.replace(backUrl);
         return;
       }
@@ -89,8 +89,7 @@ export default function PublicCheckoutCancelContent() {
         <h1 className="text-2xl font-semibold">Checkout not completed</h1>
         <p className="text-sm text-muted-foreground">
           Continue the payment or cancel this checkout attempt. Canceling the
-          attempt does not remove the charge; it can be started again from the
-          payment link.
+          attempt keeps the charge on the estimate.
         </p>
         <div className="flex flex-wrap gap-2">
           <Button

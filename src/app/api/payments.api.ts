@@ -49,6 +49,8 @@ export type PublicPaymentContext = {
   schedule?: import("@/lib/payment-plan").PaymentSchedule | null;
   promotionExpiresAt?: string | null;
   expiresAt?: string | null;
+  firstPaymentExpiresAt?: string | null;
+  expirationReason?: "estimate" | "promotion";
   promotionLockedAt?: string | null;
   enabled: boolean;
   status: "not_applicable" | "complete" | "due" | "available" | "expired" | "review" | "canceled" | "unavailable";

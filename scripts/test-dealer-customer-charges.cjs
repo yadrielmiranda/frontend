@@ -146,6 +146,7 @@ const Financial = load('components/estimates/estimate-financial-summary.tsx').Es
 const Report = load('components/estimates/estimate-details/parts/report-financial-summary.tsx').ReportFinancialSummary;
 const paymentMocks = {
   react: {}, 'next/navigation': {}, sonner: {},
+  '@/lib/first-payment-expiry': load('lib/first-payment-expiry.ts', { react: {} }),
   '@/lib/payment-plan-language': load('lib/payment-plan-language.ts'),
   '@/lib/estimate-payment-language': load('lib/estimate-payment-language.ts'),
   '@/contexts/PortalLanguageContext': { usePortalLanguage: () => ({ locale: 'en' }) },

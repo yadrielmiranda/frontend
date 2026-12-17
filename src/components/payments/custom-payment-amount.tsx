@@ -19,16 +19,19 @@ export function customPaymentErrorText(locale: CompanyLocale, error: string) {
   return locale === "es" ? customErrorsEs[error] ?? error : error;
 }
 
-export function useCustomPayment(schedule: PaymentSchedule | null | undefined, enabled = true) {
+export function useCustomPayment(schedule: PaymentSchedule | null | undefined, enabled = true, resumeAmount?: string) {
   const key = JSON.stringify([enabled, schedule?.fullBalance, schedule?.rows,
     schedule?.estimateCanceled, schedule?.materialRevisionPending, schedule?.refundReviewPending]);
   const [choice, setChoice] = useState<{ key: string; input: string } | null>(null);
   useEffect(() => { setChoice(null); }, [key]);
-  const input = choice?.key === key ? choice.input : "";
+  // On an expired estimate the only allowed amount is the checkout already
+  // in progress. A regular next installment keeps the standard payment path.
+  const resumeCustom = resumeAmount != null && Number(resumeAmount) !== Number(schedule?.next?.balance);
+  const input = resumeAmount ?? (choice?.key === key ? choice.input : "");
   const preview = previewCustomPayment(schedule, input);
   const available = enabled && preview.available;
   return {
-    available, active: available && choice?.key === key, input, preview,
+    available, active: available && (resumeAmount != null ? resumeCustom : choice?.key === key), input, preview,
     enable: () => setChoice({ key, input: "" }),
     disable: () => setChoice(null),
     setInput: (value: string) => setChoice({ key, input: value }),

@@ -36,6 +36,7 @@ import { estimateStatusLabel, getEstimateStatusBadgeAppearance } from "@/lib/est
 import { formatDateEn, formatDateEs, formatMoney, roundMoney } from "@/lib/formatters";
 import type { CompanyLocale } from "@/components/company/company-content";
 import { estimateActionError } from "@/lib/estimate-action-language";
+import { firstPaymentExpired, isEstimateExpiredError, paymentExpiryNotice, useFirstPaymentExpired } from "@/lib/first-payment-expiry";
 import {
   canViewDealerEstimateProfit,
   canViewInternalEstimateProfit,
@@ -410,6 +411,10 @@ function EstimateActionsCell({ row, column }: CellContext<EstimateWithRelations,
   const isExpired = statusLower === "expired";
   const isCanceled = statusLower === "canceled";
   const isOrdered = statusLower === "ordered" || !!estimate.order;
+  const deadlinePassed = useFirstPaymentExpired(estimate.firstPaymentExpiresAt);
+  const paymentExpired = !isOrdered && (isExpired || deadlinePassed);
+  const hasOpenCheckout = Boolean(estimate.payments?.some(payment => payment.status === "PENDING" && payment.stripeSessionId));
+  const newPaymentBlocked = paymentExpired && !hasOpenCheckout;
 
   const isPaymentLocked = isEstimatePaymentLocked(estimate);
   const materialPayment = estimate.payments?.find(
@@ -466,8 +471,7 @@ function EstimateActionsCell({ row, column }: CellContext<EstimateWithRelations,
     : materialPaymentDue;
   const canCopyPaymentLink =
     !isCanceled && isInternalDealer && isOwner && internalPaymentDue;
-  const checkLinkFulfillment = isActive && !estimate.order && !hasFulfillmentPaymentHistory(estimate.payments) &&
-    !estimate.payments?.some(payment => payment.status === "PENDING" && payment.stripeSessionId);
+  const checkLinkFulfillment = isActive && !estimate.order && !hasFulfillmentPaymentHistory(estimate.payments) && !hasOpenCheckout;
   const linkFulfillmentReady = estimate.paymentLinkFulfillmentReady ?? !checkLinkFulfillment;
 
   const canRecalculate =
@@ -486,6 +490,7 @@ function EstimateActionsCell({ row, column }: CellContext<EstimateWithRelations,
   };
 
   const handlePay = async () => {
+    if (!hasOpenCheckout && (paymentExpired || firstPaymentExpired(estimate.firstPaymentExpiresAt))) return;
     if (estimate.paymentPlanSnapshot || materialPayment?.type === "INSTALLMENT" || currentUser?.role?.name === "client" || !hasFulfillmentPaymentHistory(estimate.payments)) {
       router.push(`/estimates/${estimate.id}/edit#estimate-payment`);
       return;
@@ -495,7 +500,10 @@ function EstimateActionsCell({ row, column }: CellContext<EstimateWithRelations,
       const { url } = await createCheckoutSession(estimate.id);
       window.location.href = url; // Stripe Checkout
     } catch (error) {
-      toast.error(estimateActionError(locale, error, spanish ? "No se pudo abrir el pago." : "Could not open the payment."));
+      if (isEstimateExpiredError(error)) {
+        toast.error(paymentExpiryNotice(locale, currentUser?.role?.name === "client"));
+        router.refresh();
+      } else toast.error(estimateActionError(locale, error, spanish ? "No se pudo abrir el pago." : "Could not open the payment."));
       setIsPaying(false);
     }
   };
@@ -516,7 +524,14 @@ function EstimateActionsCell({ row, column }: CellContext<EstimateWithRelations,
 
   return (
     <div className="flex items-center justify-end gap-2">
-      {canPay && (
+      {newPaymentBlocked && (canPay || canCopyPaymentLink) && (
+        <span className="max-w-40 whitespace-normal text-right text-xs font-medium text-amber-800">
+          {currentUser?.role?.name === "client"
+            ? (spanish ? "Cotización vencida. Solicita una actualización." : "Estimate expired. Ask for an update.")
+            : (spanish ? "Cotización vencida. Recalcula antes de cobrar." : "Estimate expired. Recalculate before payment.")}
+        </span>
+      )}
+      {canPay && !newPaymentBlocked && (
         <Button
           type="button"
           size="sm"
@@ -531,17 +546,18 @@ function EstimateActionsCell({ row, column }: CellContext<EstimateWithRelations,
           ) : (
             <CreditCard className="h-4 w-4" />
           )}
-          {isPaying ? (spanish ? "Abriendo..." : "Opening...") : (spanish ? "Pagar ahora" : "Pay now")}
+          {isPaying ? (spanish ? "Abriendo..." : "Opening...") : paymentExpired ? (spanish ? "Reanudar pago" : "Resume payment") : (spanish ? "Pagar ahora" : "Pay now")}
         </Button>
       )}
 
-      {canCopyPaymentLink && (
+      {canCopyPaymentLink && !newPaymentBlocked && (
         <EstimatePaymentLinkActions
           locale={locale}
           disabled={estimate.networkPaymentBlocked || !linkFulfillmentReady}
           checkFulfillment={checkLinkFulfillment}
           onFulfillmentBlocked={() => router.refresh()}
           estimateId={estimate.id}
+          firstPaymentExpiresAt={hasOpenCheckout ? null : estimate.firstPaymentExpiresAt}
           estimateNumber={estimate.number}
           size="sm"
         />

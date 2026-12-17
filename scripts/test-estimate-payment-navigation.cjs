@@ -49,6 +49,8 @@ function fixture(isPublic, type, {orderId = null, agreementId, role = 'dealer', 
    assert.deepEqual(f.paths,[agreementId?'/public/estimates/v2_fixture/agreements/agreement%2F1':'/public/payments/v2_fixture']);assert.deepEqual(f.calls,[]);
   }else{assert.deepEqual(f.paths,[]);assert.deepEqual(f.calls,[['publicCheckout','v2_fixture',undefined,agreementId]])}count++;
  }
+ const stale=fixture(false,'MATERIAL',{conflict:'ESTIMATE_EXPIRED'});await stale.button.props.onClick();assert.deepEqual(stale.paths,['/estimates']);
+ const stalePublic=fixture(true,'MATERIAL',{conflict:'ESTIMATE_EXPIRED'});await stalePublic.button.props.onClick();assert.deepEqual(stalePublic.paths,['/public/payments/v2_fixture']);count+=2;
  for(const conflict of ['FULFILLMENT_REQUIRED','FULFILLMENT_CHANGED']){
   const privateCase=fixture(false,'MATERIAL',{conflict});await privateCase.button.props.onClick();assert.deepEqual(privateCase.paths,['/estimates/94/edit#estimate-fulfillment']);
   const publicCase=fixture(true,'MATERIAL',{conflict,agreementId:'agreement/1'});await publicCase.button.props.onClick();

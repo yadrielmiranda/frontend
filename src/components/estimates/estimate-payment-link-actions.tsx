@@ -36,6 +36,7 @@ export function EstimatePaymentLinkActions({
   showShare = false,
   size = "default",
   beforeAction,
+  firstPaymentExpiresAt,
   disabled = false,
   checkFulfillment = false,
   onFulfillmentBlocked,
@@ -46,6 +47,7 @@ export function EstimatePaymentLinkActions({
   showShare?: boolean;
   size?: "default" | "sm";
   beforeAction?: () => Promise<boolean>;
+  firstPaymentExpiresAt?: string | null;
   disabled?: boolean;
   checkFulfillment?: boolean;
   onFulfillmentBlocked?: () => void;
@@ -59,16 +61,17 @@ export function EstimatePaymentLinkActions({
   useEffect(() => {
     const generation = version;
     return () => { generation.current++; };
-  }, [estimateId, disabled, checkFulfillment]);
+  }, [estimateId, disabled, checkFulfillment, firstPaymentExpiresAt]);
 
   const handlePaymentLink = async (action: "copy" | "share") => {
-    if (disabled || inFlight.current) return;
+    const expired = () => firstPaymentExpiresAt && Date.parse(firstPaymentExpiresAt) <= Date.now();
+    if (disabled || inFlight.current || expired()) return;
     inFlight.current = true;
     const started = version.current;
     setBusyAction(action);
     try {
       if (beforeAction && !(await beforeAction())) return;
-      if (started !== version.current) return;
+      if (started !== version.current || expired()) return;
       // The row or editor may predate a cancellation in another tab. Check before requesting
       // the shared token, which is also used for non-payment estimate links.
       if (checkFulfillment) {
@@ -84,8 +87,9 @@ export function EstimatePaymentLinkActions({
           return;
         }
       }
+      if (expired()) return;
       const response = await getOrCreateEstimatePublicToken(estimateId, "detailed");
-      if (started !== version.current) return;
+      if (started !== version.current || expired()) return;
       if (!response.token) throw new Error("Could not generate the payment link.");
       const url = `${window.location.origin}/public/payments/${response.token}`;
       if (action === "share" && navigator.share) {

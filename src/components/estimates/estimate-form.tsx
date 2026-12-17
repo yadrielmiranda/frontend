@@ -1909,6 +1909,7 @@ export function EstimateForm({
             estimateOwnerId={estimate.idUser}
             ownerRole={ownerRole}
             estimateStatus={promotionEstimate?.status?.name ?? ""}
+            firstPaymentExpiresAt={savedEstimate?.firstPaymentExpiresAt}
             manualDiscount={discountData.summary}
             allowNoCharge={(Number(promotionEstimate?.discountAmount) > 0 || Number(discountData.summary?.discount) > 0) && Number(promotionEstimate?.units) > 0}
             order={estimate.order ?? null}

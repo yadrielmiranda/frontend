@@ -476,6 +476,7 @@ export interface Estimate {
   name: string;
   date: string;
   expiresAt?: string | null;
+  firstPaymentExpiresAt?: string | null;
   customerFirstName?: string | null;
   customerLastName?: string | null;
   customerEmail?: string | null;
