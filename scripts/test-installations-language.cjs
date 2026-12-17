@@ -141,6 +141,83 @@ for (const locale of ["en", "es"]) {
     assert.doesNotMatch(text(nodes), /will continue with materials only|seguirá solo con los materiales/i);
   };
 
+  const permit = { id: 61, status: "SUBMITTED", permitFeeSnapshot: "1500", cityFee: null, notes: "Staff memo" };
+  const savePermit = nodes => nodes.find(n => n?.type === "Button" && n.props.children === (es ? "Guardar permiso" : "Save permit"));
+  const historyMessage = es ? /permiso son solo de consulta/ : /Permit information is read-only/;
+
+  test(locale + " keeps canceled permits read-only, including a legacy job with a recorded cancellation date", () => {
+    for (const userRole of ["admin", "operator", "dealer", "client", "technician"]) {
+      const initialJob = {
+        ...paidInstallation({ status: "CANCELED" }), paymentSchedule: {}, permit,
+        manualDiscountSummary: { city: { total: 0 }, permit: { total: 0 } },
+      };
+      const render = detailRenderer({ initialJob, userId: 4, userRole, locale }, { updateInstallationPermit: assert.fail });
+      const nodes = render();
+      assert.equal(savePermit(nodes), undefined);
+      assert.ok(!nodes.some(node => node?.props?.id?.startsWith?.("permit-")));
+      assert.match(text(nodes), historyMessage);
+      assert.ok(nodes.includes(es ? "Presentado" : "Submitted"));
+      assert.ok(nodes.includes("$1,500.00"));
+      assert.ok(nodes.includes(es ? "Sin registrar" : "Not recorded"));
+      assert.doesNotMatch(text(nodes), /permit can be submitted|permiso se puede presentar|Included in the project payment|Incluida en el plan de pagos/i);
+      assert.equal(nodes.includes(permit.notes), ["admin", "operator"].includes(userRole));
+      const pending = render({ initialJob: { ...initialJob, permit: { ...permit, status: "PAYMENT_PENDING" } } });
+      assert.ok(pending.includes(es ? "Pendiente" : "Pending"));
+      assert.doesNotMatch(text(pending), /payment pending|pago pendiente/i);
+      const legacy = render({ initialJob: {
+        ...paidInstallation({ plan: false, status: "PERMIT_PROCESSING" }), canceledAt: "2026-11-01T12:00:00Z",
+        permit: { ...permit, status: "APPROVED", cityFee: 310 },
+      } });
+      assert.equal(savePermit(legacy), undefined);
+      assert.ok(legacy.includes("$310.00"));
+      assert.ok(legacy.includes(es ? "Aprobado" : "Approved"));
+    }
+  });
+
+  test(locale + " refreshes a permit canceled in another session and shows only saved notes", async () => {
+    const initialJob = { ...paidInstallation(), paymentSchedule: {}, permit };
+    const errors = [];
+    let refreshes = 0;
+    const render = detailRenderer({ initialJob, userId: 1, userRole: "admin", locale }, {
+      async updateInstallationPermit() {
+        throw Object.assign(new Error("This installation was canceled. Permit information is read-only."), { status: 409 });
+      },
+    }, { refresh: () => refreshes++, onError: error => errors.push(error) });
+    render().find(node => node?.props?.id === "permit-notes").props.onChange({ target: { value: "Unsaved" } });
+    const save = savePermit(render());
+    assert.equal(save.props.disabled, false);
+    await save.props.onClick();
+    assert.match(errors[0], historyMessage);
+    assert.equal(refreshes, 1);
+    assert.equal(savePermit(render()), undefined);
+    assert.ok(render().includes(permit.notes));
+    assert.ok(!render().includes("Unsaved"));
+  });
+
+  test(locale + " preserves active permit edits, scheduling and start requirements", async () => {
+    const initialJob = { ...paidInstallation({ order: true }), paymentSchedule: {}, permit };
+    const calls = [];
+    const render = detailRenderer({ initialJob, userId: 1, userRole: "operator", locale }, {
+      async updateInstallationPermit(id, data) {
+        calls.push({ id, data });
+        return { ...initialJob, permit: { ...permit, ...data } };
+      },
+    });
+    const start = nodes => nodes.find(n => n?.type === "Button" &&
+      n.props.children === (es ? "Iniciar instalación" : "Start installation"));
+    assert.ok(render().includes(es ? "Proponer fecha para la instalación" : "Propose installation date"));
+    assert.equal(start(render()).props.disabled, true);
+    render().find(node => node?.type === "Select" && descendants(node).includes(es ? "Aprobado" : "Approved"))
+      .props.onValueChange("APPROVED");
+    render().find(node => node?.props?.id === "permit-city-fee").props.onChange({ target: { value: "310" } });
+    const save = savePermit(render());
+    assert.equal(save.props.disabled, false);
+    await save.props.onClick();
+    assert.deepEqual(calls, [{ id: 7, data: { status: "APPROVED", cityFee: 310, notes: permit.notes } }]);
+    assert.equal(start(render()).props.disabled, false);
+    assert.equal(start(render({ initialJob: { ...initialJob, permit: null } })).props.disabled, false);
+  });
+
   test(locale + " hides direct cancellation for an order with a plan while keeping installation controls", () => {
     const initialJob = paidInstallation({ order: true, allowed: false, block: "ORDER_WITH_PLAN" });
     const render = detailRenderer({ initialJob, userId: 1, userRole: "admin", locale }, { cancelInstallation: assert.fail });

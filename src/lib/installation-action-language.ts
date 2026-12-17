@@ -37,6 +37,11 @@ export function installationCancellationMessage(locale: CompanyLocale, block: Pa
   return cancellationMessages[block]?.[locale];
 }
 
+export const canceledPermitMessage = {
+  en: "This installation was canceled. Permit information is read-only.",
+  es: "Esta instalación fue cancelada. Los datos del permiso son solo de consulta.",
+};
+
 // These messages originate in the installation workflow. Notes and other saved
 // project data are rendered directly and never pass through this lookup.
 const workflowErrors = new Map<string, string>([
@@ -85,6 +90,7 @@ const workflowErrors = new Map<string, string>([
   ["Dealer measurements can only be accepted while the installation deposit is pending.", "Solo puedes aceptar las medidas del distribuidor mientras esté pendiente el depósito de instalación."],
   ["This exception requires installation measurements from the estimate pieces only.", "Esta excepción requiere que todas las medidas provengan de las piezas de la cotización."],
   ["This installation did not request a permit.", "Esta instalación no tiene una solicitud de permiso."],
+  [canceledPermitMessage.en, canceledPermitMessage.es],
   ["Permit status and City Fee are frozen after material checkout starts.", "El estado del permiso y la tasa municipal quedan bloqueados al iniciar el pago del material."],
   ["Permit payment status is controlled by checkout.", "El estado del pago del permiso se actualiza al procesar el pago."],
   ["The Permit Fee must be paid before permit processing begins.", "Es necesario pagar la tarifa del permiso antes de iniciar el trámite."],

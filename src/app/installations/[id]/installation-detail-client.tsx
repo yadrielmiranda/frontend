@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { isApiError } from "@/app/api/_base";
 import { usePortalLanguage } from "@/contexts/PortalLanguageContext";
-import { installationActionError, installationCancellationMessage } from "@/lib/installation-action-language";
+import { canceledPermitMessage, installationActionError, installationCancellationMessage } from "@/lib/installation-action-language";
 import { pieceFormText } from "@/lib/piece-form-language";
 import { isAdminRole, isOperatorRole } from "@/lib/rbac";
 import { toast } from "sonner";
@@ -855,6 +855,7 @@ export function InstallationDetailClient({
   );
   const [cityFee, setCityFee] = useState(numeric(job.permit?.cityFee));
   const [permitNotes, setPermitNotes] = useState(job.permit?.notes ?? "");
+  const [canceledPermitJobId, setCanceledPermitJobId] = useState<number | null>(null);
   useEffect(() => {
     setPermitStatus(
       job.permit?.status === "PAID"
@@ -954,11 +955,16 @@ export function InstallationDetailClient({
       "MEASUREMENT_PENDING",
     ].includes(job.status);
   const permitUsesPaymentPlan = Boolean(job.paymentSchedule);
+  const permitHistoryOnly = job.status === "CANCELED" || Boolean(job.canceledAt) || canceledPermitJobId === job.id;
+  // After cancellation the material-only discount summary omits both permit charges.
+  const permitDiscount = permitHistoryOnly ? null : job.manualDiscountSummary;
   const permitLocked = !permitUsesPaymentPlan && (job.payments ?? []).some(
     (payment) =>
       ["MATERIAL", "INSTALLMENT"].includes(payment.type) &&
       (payment.status === "PAID" || Boolean(payment.stripeSessionId)),
   );
+  const canEditPermit = privileged && job.permit && !permitHistoryOnly && !permitLocked &&
+    (permitUsesPaymentPlan || job.permit.status !== "PAYMENT_PENDING");
   const permitOptions: InstallationPermitStatus[] = job.permit ? (permitUsesPaymentPlan && job.permit.status === "PAYMENT_PENDING" ? ["SUBMITTED"] : PERMIT_TRANSITIONS[job.permit.status]) : [];
   const approvingPermit = permitStatus === "APPROVED";
   const validCityFee =
@@ -979,8 +985,8 @@ export function InstallationDetailClient({
     (permitStatus === job.permit?.status &&
       !["PAYMENT_PENDING", "PAID"].includes(permitStatus));
   const canSavePermit =
+    canEditPermit &&
     !busy &&
-    !permitLocked &&
     validPermitStatus &&
     (!approvingPermit || validCityFee) &&
     permitChanged;
@@ -1057,6 +1063,10 @@ export function InstallationDetailClient({
       toast.success(typeof success === "function" ? success(result) : success);
     } catch (error) {
       toast.error(installationActionError(locale, error));
+      if (isApiError(error) && error.status === 409 && error.message === canceledPermitMessage.en) {
+        setCanceledPermitJobId(job.id);
+        router.refresh();
+      }
     } finally {
       setBusy(false);
     }
@@ -1795,21 +1805,21 @@ export function InstallationDetailClient({
               </CardHeader>
               <CardContent className="space-y-3">
                 <div className="flex items-center justify-between gap-3 text-sm">
-                  <span>{t("Permit status", "Estado del permiso")}</span>
+                  <span>{permitHistoryOnly
+                    ? t("Last permit status", "Último estado del permiso")
+                    : t("Permit status", "Estado del permiso")}</span>
                   <Badge variant="outline">
                     {permitUsesPaymentPlan && ["PAYMENT_PENDING", "PAID"].includes(job.permit.status)
                       ? t("Pending", "Pendiente")
                       : installationPermitStatusLabel(job.permit.status, locale)}
                   </Badge>
                 </div>
-                {permitUsesPaymentPlan && privileged && (
+                {!permitHistoryOnly && permitUsesPaymentPlan && privileged && (
                   <p className="text-sm text-muted-foreground">
                     {t("The permit can be submitted before or after the order is placed.", "El permiso se puede presentar antes o después de realizar la orden.")}
                   </p>
                 )}
-                {privileged &&
-                  (permitUsesPaymentPlan || job.permit.status !== "PAYMENT_PENDING") &&
-                  !permitLocked && (
+                {canEditPermit && (
                     <div className="space-y-3 rounded-lg border p-3">
                       {permitOptions.length > 0 && (
                         <div className="space-y-2">
@@ -1882,12 +1892,14 @@ export function InstallationDetailClient({
                       </Button>
                     </div>
                   )}
-                {privileged && permitLocked && (
+                {(permitHistoryOnly || (privileged && permitLocked)) && (
                   <div className="rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground">
                     <p>
-                      {t("Permit status and City Fee are locked because material checkout has started.", "El estado del permiso y la tasa municipal están bloqueados porque ya comenzó el pago de los materiales.")}
+                      {permitHistoryOnly
+                        ? canceledPermitMessage[locale]
+                        : t("Permit status and City Fee are locked because material checkout has started.", "El estado del permiso y la tasa municipal están bloqueados porque ya comenzó el pago de los materiales.")}
                     </p>
-                    {job.permit.notes && (
+                    {privileged && job.permit.notes && (
                       <p className="mt-2 whitespace-pre-wrap text-foreground">
                         {job.permit.notes}
                       </p>
@@ -1897,20 +1909,20 @@ export function InstallationDetailClient({
                 <div className="space-y-3 border-t pt-3">
                   <div className="flex justify-between gap-3 text-sm">
                     <span>{t("Permit Fee", "Tarifa del permiso")}</span>
-                    <strong>{money(job.manualDiscountSummary?.permit.total ?? job.permit.permitFeeSnapshot)}</strong>
+                    <strong>{money(permitDiscount?.permit.total ?? job.permit.permitFeeSnapshot)}</strong>
                   </div>
-                  {permitUsesPaymentPlan && (
+                  {!permitHistoryOnly && permitUsesPaymentPlan && (
                     <p className="text-xs text-muted-foreground">
                       {t("Included in the project payment schedule.", "Incluida en el plan de pagos del proyecto.")}
                     </p>
                   )}
                   <div className="flex justify-between gap-3 text-sm">
                     <span>{t("City Fee", "Tasa municipal")}</span>
-                    <strong>{job.permit.cityFee == null
-                      ? t("Pending", "Pendiente")
-                      : money(job.manualDiscountSummary?.city.total ?? job.permit.cityFee)}</strong>
+                    <strong>{job.permit.cityFee != null
+                      ? money(permitDiscount?.city.total ?? job.permit.cityFee)
+                      : permitHistoryOnly ? t("Not recorded", "Sin registrar") : t("Pending", "Pendiente")}</strong>
                   </div>
-                  {job.permit.cityFee == null && (
+                  {!permitHistoryOnly && job.permit.cityFee == null && (
                     <p className="text-xs text-muted-foreground">
                       {t("The amount is entered when the permit is approved.", "El importe se indica al aprobar el permiso.")}
                     </p>

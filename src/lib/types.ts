@@ -913,6 +913,7 @@ export interface InstallationJob {
   dealerMeasurementsAcceptedById?: number | null;
   dealerMeasurementsAcceptedBy?: { id: number; firstName: string; lastName: string } | null;
   cancellationReason?: string | null;
+  canceledAt?: string | null;
   requestedAt: string;
   updatedAt: string;
   estimate: Estimate & {
