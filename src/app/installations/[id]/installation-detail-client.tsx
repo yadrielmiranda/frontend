@@ -93,6 +93,7 @@ import {
   installationStageLabel,
   netInstallationDeposit,
   paidBaseFor,
+  schedulableAppointmentType,
 } from "@/lib/installation-flow";
 import { PieceModal } from "@/components/estimates/piece-modal";
 import type { PieceFormProps } from "@/components/estimates/piece-form";
@@ -836,9 +837,11 @@ export function InstallationDetailClient({
   const { locale } = usePortalLanguage();
   const t = (english: string, spanish: string) => locale === "es" ? spanish : english;
   const [job, setJob] = useState(initialJob);
+  const [appointmentsStale, setAppointmentsStale] = useState(false);
   // Incorpora los datos del servidor al refrescar la ruta sin desmontar la vista.
   useEffect(() => {
     setJob(initialJob);
+    setAppointmentsStale(false);
   }, [initialJob]);
   const [busy, setBusy] = useState(false);
   const [manualDraft, setManualDraft] = useState(measurementDraft());
@@ -1007,19 +1010,7 @@ export function InstallationDetailClient({
     ["REQUESTED", "DEPOSIT_PAYMENT_PENDING", "MEASUREMENT_SCHEDULING"].includes(
       job.status,
     );
-  const appointmentType = [
-    "MEASUREMENT_SCHEDULING",
-    "MEASUREMENT_SCHEDULED",
-  ].includes(job.status)
-    ? "REMEASUREMENT"
-    : "INSTALLATION";
-  const canManageAppointmentScheduling = [
-    "MEASUREMENT_SCHEDULING",
-    "MEASUREMENT_SCHEDULED",
-    "INSTALLATION_PAID",
-    "SCHEDULING",
-    "SCHEDULED",
-  ].includes(job.status);
+  const appointmentType = appointmentsStale ? null : schedulableAppointmentType(job);
   const activeAppointmentsForType = job.appointments.filter(
     (appointment) =>
       appointment.type === appointmentType &&
@@ -1032,8 +1023,6 @@ export function InstallationDetailClient({
   const rescheduleRequested = activeAppointmentsForType.some(
     (appointment) => appointment.status === "RESCHEDULE_REQUESTED",
   );
-  const canProposeAppointment =
-    canManageAppointmentScheduling && !blockingAppointment;
   const installationOrder = job.estimate.order;
   const deliveryOverride = installationOrder?.deliveries?.find(
     (delivery) =>
@@ -1055,6 +1044,7 @@ export function InstallationDetailClient({
   const run = async (
     action: () => Promise<InstallationJob>,
     success: string | ((result: InstallationJob) => string),
+    onConflict?: () => void,
   ) => {
     setBusy(true);
     try {
@@ -1066,10 +1056,17 @@ export function InstallationDetailClient({
       if (isApiError(error) && error.status === 409 && error.message === canceledPermitMessage.en) {
         setCanceledPermitJobId(job.id);
         router.refresh();
+      } else if (isApiError(error) && error.status === 409) {
+        onConflict?.();
       }
     } finally {
       setBusy(false);
     }
+  };
+
+  const refreshAppointments = () => {
+    setAppointmentsStale(true);
+    router.refresh();
   };
 
   const respondToAppointment = async (
@@ -1096,6 +1093,7 @@ export function InstallationDetailClient({
       );
     } catch (error) {
       toast.error(installationActionError(locale, error));
+      if (isApiError(error) && error.status === 409) refreshAppointments();
     } finally {
       setBusy(false);
     }
@@ -1965,7 +1963,7 @@ export function InstallationDetailClient({
                     </p>
                   )}
 
-                  {owner && appointment.status === "PROPOSED" && (
+                  {owner && appointment.type === appointmentType && appointment.status === "PROPOSED" && (
                     <div className="mt-3 space-y-2 border-t pt-3">
                       <Textarea
                         value={appointmentResponseNotes[appointment.id] ?? ""}
@@ -2009,7 +2007,7 @@ export function InstallationDetailClient({
                 </div>
               ))}
               {privileged &&
-                canManageAppointmentScheduling &&
+                appointmentType &&
                 blockingAppointment && (
                   <div className="rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground">
                     <p className="font-medium text-foreground">
@@ -2023,7 +2021,7 @@ export function InstallationDetailClient({
                   </div>
                 )}
               {privileged &&
-                canProposeAppointment &&
+                appointmentType && !blockingAppointment &&
                 (appointmentType !== "INSTALLATION" ||
                   deliveryOverridePaid) && (
                 <>
@@ -2068,6 +2066,7 @@ export function InstallationDetailClient({
                         appointmentType === "REMEASUREMENT"
                           ? t("Remeasurement date proposed.", "Se propuso una fecha para la nueva medición.")
                           : t("Installation date proposed.", "Se propuso una fecha para la instalación."),
+                        refreshAppointments,
                       )
                     }
                   >

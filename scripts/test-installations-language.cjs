@@ -34,23 +34,35 @@ function descendants(node) {
 }
 
 const flow = load(path.join(root, "lib/installation-flow.ts"));
-function detailRenderer(props, api, { refresh, onError = assert.fail } = {}) {
+function detailRenderer(props, api, {
+  refresh, onError = assert.fail,
+  file = "app/installations/[id]/installation-detail-client.tsx", component = "InstallationDetailClient",
+} = {}) {
   const states = [], effects = [];
   let index, pending, dirty;
-  const { InstallationDetailClient } = load(path.join(root, "app/installations/[id]/installation-detail-client.tsx"), {
+  const { [component]: Component } = load(path.join(root, file), {
     "@/contexts/PortalLanguageContext": { usePortalLanguage: () => ({ locale: props.locale }) },
     "next/navigation": { useRouter: () => ({ refresh }) },
     sonner: { toast: { success() {}, error: onError } },
     "@/app/api/_base": { isApiError: error => error instanceof Error && typeof error.status === "number" },
     "@/app/api/installations.api": api,
+    "@/app/api/payments.api": {},
+    "@/lib/use-address-confirmation": { useAddressConfirmation: () => ({}) },
+    "./estimate-revision-dialog": ui,
+    "./order-payment-section": ui,
     react: {
+      useRef(value) { return states[index++] ??= { current: value }; },
       useEffect(run, deps) {
         const key = index++, previous = effects[key];
         if (!previous || deps.some((value, i) => !Object.is(value, previous[i]))) pending.push(run);
         effects[key] = deps;
       },
       useMemo: calculate => calculate(),
-      useCallback: callback => callback,
+      useCallback(callback, deps) {
+        const key = index++, previous = states[key];
+        if (!previous || deps.some((value, i) => !Object.is(value, previous.deps[i]))) states[key] = { callback, deps };
+        return states[key].callback;
+      },
       useState(initial) {
         const key = index++;
         if (!(key in states)) states[key] = typeof initial === "function" ? initial() : initial;
@@ -67,7 +79,7 @@ function detailRenderer(props, api, { refresh, onError = assert.fail } = {}) {
     do {
       assert.ok(++count < 10, "Installation detail effects settle");
       index = 0; pending = []; dirty = false;
-      tree = InstallationDetailClient({ services: [], returnHref: "/installations", ...props });
+      tree = Component({ services: [], returnHref: "/installations", ...props });
       pending.forEach(run => run());
     } while (dirty);
     return descendants(tree);
@@ -144,6 +156,109 @@ for (const locale of ["en", "es"]) {
   const permit = { id: 61, status: "SUBMITTED", permitFeeSnapshot: "1500", cityFee: null, notes: "Staff memo" };
   const savePermit = nodes => nodes.find(n => n?.type === "Button" && n.props.children === (es ? "Guardar permiso" : "Save permit"));
   const historyMessage = es ? /permiso son solo de consulta/ : /Permit information is read-only/;
+
+  const proposed = { id: 21, type: "REMEASUREMENT", status: "PROPOSED", startsAt: "2026-02-02T18:00:00Z", note: "Side door" };
+  const activeJob = { ...paidInstallation({ status: "MEASUREMENT_SCHEDULING" }), appointments: [proposed] };
+  const canceledJob = { ...activeJob, status: "CANCELED", appointments: [{ ...proposed, status: "CANCELED" }] };
+  const response = nodes => nodes.find(n => n?.type === "Button" && n.props.children === (es ? "Solicitar otra fecha" : "Request reschedule"));
+  const start = nodes => nodes.find(n => n?.props?.id === "installation-appointment-start");
+  const conflict = message => Object.assign(new Error(message), { status: 409 });
+
+  test(locale + " keeps appointment history while limiting responses and proposals to the current stage and role", () => {
+    const render = detailRenderer({ userId: 4, userRole: "client", locale }, {});
+    for (const initialJob of [
+      { ...activeJob, status: "CANCELED" }, { ...activeJob, canceledAt: "2026-02-01" },
+      { ...activeJob, status: "COMPLETED" }, { ...activeJob, status: "QUOTE_DRAFT" },
+      { ...activeJob, estimate: { ...activeJob.estimate, status: { name: "Canceled" } } },
+    ]) {
+      const nodes = render({ initialJob, userRole: "client" });
+      assert.ok(nodes.includes(proposed.note));
+      assert.ok(!response(nodes));
+      assert.ok(!start(render({ userRole: "operator", initialJob: { ...initialJob, appointments: [] } })));
+    }
+    for (const status of ["MEASUREMENT_SCHEDULING", "MEASUREMENT_SCHEDULED", "INSTALLATION_PAID", "SCHEDULING", "SCHEDULED"]) {
+      const type = status.startsWith("MEASUREMENT") ? "REMEASUREMENT" : "INSTALLATION";
+      const initialJob = { ...activeJob, status, appointments: [{ ...proposed, type }] };
+      assert.ok(response(render({ initialJob, userRole: "client", userId: 4 })));
+      assert.ok(!response(render({ userId: 2 })));
+      assert.ok(!start(render({ userRole: "operator" })));
+      assert.ok(start(render({ initialJob: { ...initialJob, appointments: [] } })));
+    }
+    assert.ok(!response(render({ initialJob: { ...activeJob, status: "SCHEDULING" }, userId: 4, userRole: "client" })));
+  });
+
+  test(locale + " refreshes stale proposals and responses once without repeating the action", async () => {
+    for (const propose of [false, true]) {
+      const errors = [];
+      let posts = 0, refreshes = 0;
+      const reject = async () => {
+        posts++;
+        throw conflict(propose ? "This appointment is no longer available at the current installation stage."
+          : "This appointment is no longer available because the installation was canceled.");
+      };
+      const render = detailRenderer({
+        initialJob: propose ? { ...activeJob, appointments: [] } : activeJob,
+        userId: propose ? 2 : 4, userRole: propose ? "operator" : "client", locale,
+      }, { proposeInstallationAppointment: reject, respondInstallationAppointment: reject },
+      { refresh: () => refreshes++, onError: message => errors.push(message) });
+      if (propose) {
+        start(render()).props.onChange({ target: { value: "2026-02-05T10:00" } });
+        const save = render().find(n => n?.type === "Button" && descendants(n).includes(
+          es ? "Proponer fecha para la nueva medición" : "Propose remeasurement date"));
+        await save.props.onClick();
+      } else {
+        response(render()).props.onClick();
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      assert.ok(!response(render()) && !start(render()));
+      assert.ok(render({ initialJob: canceledJob }).includes(proposed.note));
+      assert.equal(refreshes, 1);
+      assert.equal(posts, 1);
+      assert.equal(errors.length, 1);
+      assert.match(errors[0], propose ? (es ? /etapa actual/ : /current installation stage/) : (es ? /se canceló/ : /was canceled/));
+    }
+  });
+
+  test(locale + " estimate and order panels refresh the job after a stale response", async () => {
+    for (const order of [false, true]) {
+      const initialJob = order ? { ...activeJob, status: "INSTALLATION_PAID", appointments: [{ ...proposed, type: "INSTALLATION" }] } : activeJob;
+      const errors = [];
+      let posts = 0, refreshes = 0, reads = 0;
+      const render = detailRenderer({
+        initialJob, locale, currentUserId: 4, estimateOwnerId: 4, estimateId: 12, isOwner: true, estimateStatus: "Active",
+        order: order ? { idEst: 12, estimate: initialJob.estimate } : null, suggestedAddress: {}, estimatePayments: [], pieces: [],
+      }, {
+        getInstallationServices: async () => [],
+        getEstimateInstallation: async () => ++reads === 1 ? activeJob : canceledJob,
+        async respondInstallationAppointment(id, choice) {
+          posts++;
+          assert.equal(id, proposed.id);
+          assert.equal(choice, "ACCEPT");
+          throw conflict("This appointment proposal is no longer awaiting a response.");
+        },
+      }, {
+        file: order ? "components/orders/order-installation-panel.tsx" : "components/estimates/installation-estimate-panel.tsx",
+        component: order ? "OrderInstallationPanel" : "InstallationEstimatePanel",
+        refresh: () => refreshes++, onError: message => errors.push(message),
+      });
+      render();
+      await new Promise(resolve => setImmediate(resolve));
+      const label = es ? (order ? "Aceptar fecha" : "Aceptar fecha y hora") : "Accept schedule";
+      await render().find(n => n?.type === "Button" && n.props.children === label).props.onClick();
+      assert.ok(!response(render()));
+      assert.equal(posts, 1);
+      assert.equal(refreshes, order ? 1 : 0);
+      assert.equal(reads, order ? 0 : 2);
+      if (order) {
+        const current = render({ initialJob: canceledJob }).find(n => n?.type === "InstallationQuoteSummary");
+        assert.equal(current.props.job.status, "CANCELED");
+      } else {
+        assert.ok(render().includes(es ? "Instalación cancelada" : "Installation canceled"));
+      }
+      assert.equal(errors.length, 1);
+      assert.match(errors[0], es ? /ya no está pendiente/ : /no longer awaiting/);
+    }
+  });
 
   test(locale + " keeps canceled permits read-only, including a legacy job with a recorded cancellation date", () => {
     for (const userRole of ["admin", "operator", "dealer", "client", "technician"]) {

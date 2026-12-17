@@ -50,7 +50,7 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { canEditInstallationBeforePayment, hasStartedInstallationPayment, installationStageLabel, netInstallationDeposit } from "@/lib/installation-flow";
+import { canEditInstallationBeforePayment, hasStartedInstallationPayment, installationStageLabel, netInstallationDeposit, schedulableAppointmentType } from "@/lib/installation-flow";
 import { EstimateRevisionDialog } from "./estimate-revision-dialog";
 import { DeleteConfirmationDialog } from "@/components/delete-conf-dialog";
 import { AdditionalServiceFields } from "@/components/installations/additional-service-fields";
@@ -162,6 +162,7 @@ export function InstallationEstimatePanel({
   const [rows, setRows] = useState<RequestedRow[]>([]);
   const [decisionComment, setDecisionComment] = useState("");
   const [appointmentResponseNote, setAppointmentResponseNote] = useState("");
+  const [staleAppointmentId, setStaleAppointmentId] = useState<number | null>(null);
   const [removeDialogOpen, setRemoveDialogOpen] = useState(false);
 
   const confirmation = useAddressConfirmation({ purpose: "INSTALLATION", address, contextKey: requestContext,
@@ -817,7 +818,9 @@ export function InstallationEstimatePanel({
     : job.revisions?.[0];
   const proposedRemeasurement = job.appointments.find(
     (appointment) =>
-      appointment.type === "REMEASUREMENT" && appointment.status === "PROPOSED",
+      appointment.type === "REMEASUREMENT" && appointment.status === "PROPOSED" &&
+      appointment.id !== staleAppointmentId &&
+      schedulableAppointmentType(job, estimateStatus) === appointment.type,
   );
   const acceptedRemeasurement = job.appointments.find(
     (appointment) =>
@@ -875,6 +878,17 @@ export function InstallationEstimatePanel({
       );
     } catch (error) {
       toast.error(estimateActionError(locale, error, spanish ? "No se pudo guardar tu respuesta a la cita." : "Could not save your appointment response."));
+      if (error instanceof Error && "status" in error && error.status === 409) {
+        setStaleAppointmentId(proposedRemeasurement.id);
+        setAppointmentResponseNote("");
+        const version = ++jobVersion.current;
+        try {
+          const current = await getEstimateInstallation(estimateId);
+          if (mounted.current && jobVersion.current === version) commitJob(current);
+        } catch {
+          toast.error(spanish ? "No se pudo actualizar la instalación. Recarga la página." : "Could not refresh the installation. Reload the page.");
+        }
+      }
     } finally {
       setBusy(false);
     }

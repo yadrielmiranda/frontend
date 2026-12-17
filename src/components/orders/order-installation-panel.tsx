@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { CalendarDays, CreditCard } from "lucide-react";
@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import type { CompanyLocale } from "@/components/company/company-content";
 import type { InstallationJob, OrderWithRelations } from "@/lib/types";
 import { createCheckoutSession } from "@/app/api/payments.api";
+import { isApiError } from "@/app/api/_base";
 import {
   decideInstallationQuoteAsCustomer,
   respondInstallationAppointment,
@@ -18,7 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatMoney } from "@/lib/formatters";
 import { ManualPaymentDialog } from "@/components/payments/manual-payment-dialog";
 import { EstimatePaymentLinkActions } from "@/components/estimates/estimate-payment-link-actions";
-import { paidInstallationCredit } from "@/lib/installation-flow";
+import { paidInstallationCredit, schedulableAppointmentType } from "@/lib/installation-flow";
 import { customerChargeAdditions } from "@/lib/customer-charge-additions";
 import { CardFeeBreakdown } from "@/components/payments/card-fee-breakdown";
 import { getCardPaymentBreakdown } from "@/lib/card-payment";
@@ -49,6 +50,8 @@ export function OrderInstallationPanel({
   const canPay = order.estimate.dealerNetwork ? order.estimate.dealerNetwork.canPay : isOwner;
   const router = useRouter();
   const [job, setJob] = useState(initialJob);
+  const [staleAppointmentId, setStaleAppointmentId] = useState<number | null>(null);
+  useEffect(() => { setJob(initialJob); }, [initialJob]);
   const [busy, setBusy] = useState(false);
   const [responseNote, setResponseNote] = useState("");
   const [decisionComment, setDecisionComment] = useState("");
@@ -60,7 +63,9 @@ export function OrderInstallationPanel({
   );
   const proposedAppointment = job.appointments.find(
     (appointment) =>
-      appointment.type === "INSTALLATION" && appointment.status === "PROPOSED",
+      appointment.type === "INSTALLATION" && appointment.status === "PROPOSED" &&
+      appointment.id !== staleAppointmentId &&
+      schedulableAppointmentType(job, order.estimate.status?.name) === appointment.type,
   );
   const activeInstallationCheckout = job.payments.find(
     (payment) =>
@@ -103,6 +108,11 @@ export function OrderInstallationPanel({
       );
     } catch (error) {
       toast.error(estimateActionError(locale, error, spanish ? "No se pudo guardar la respuesta a la cita." : "Could not save the appointment response."));
+      if (isApiError(error) && error.status === 409) {
+        setStaleAppointmentId(proposedAppointment.id);
+        setResponseNote("");
+        router.refresh();
+      }
     } finally {
       setBusy(false);
     }

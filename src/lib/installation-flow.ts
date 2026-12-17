@@ -117,6 +117,21 @@ const quoteStatusesEs: Record<InstallationQuoteStatus, string> = {
   SUPERSEDED: "Sustituida",
 };
 
+export function schedulableAppointmentType(job: InstallationJob, estimateStatus?: string): InstallationAppointmentType | null {
+  if (job.canceledAt || estimateStatus === "Canceled" || job.estimate.status?.name === "Canceled") return null;
+  switch (job.status) {
+    case "MEASUREMENT_SCHEDULING":
+    case "MEASUREMENT_SCHEDULED":
+      return "REMEASUREMENT";
+    case "INSTALLATION_PAID":
+    case "SCHEDULING":
+    case "SCHEDULED":
+      return "INSTALLATION";
+    default:
+      return null;
+  }
+}
+
 export function installationAppointmentTypeLabel(type: InstallationAppointmentType, locale: CompanyLocale) {
   if (locale === "en") return titleCase(type);
   return type === "REMEASUREMENT" ? "Nueva medición" : "Instalación";
