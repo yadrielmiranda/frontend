@@ -8,9 +8,10 @@ const chargeAmount = (line: { amount: string | null } | null) =>
       ? "Pending"
       : formatMoney(Number(line.amount));
 
-export function ChangeOrderDetails({ change, paymentPreview }: {
+export function ChangeOrderDetails({ change, paymentPreview, paymentsEnabled }: {
   change: ChangeOrderSummary;
   paymentPreview?: ChangePaymentPreview | null;
+  paymentsEnabled?: boolean;
 }) {
   return (
     <div className="space-y-4" aria-label="Change Order details">
@@ -78,7 +79,7 @@ export function ChangeOrderDetails({ change, paymentPreview }: {
           <dd>{formatMoney(Number(change.newTotal))}</dd>
         </div>
       </dl>
-      {paymentPreview && (
+      {paymentsEnabled && paymentPreview && (
         <div className="space-y-3 rounded-lg border border-slate-300 bg-slate-50 p-4" aria-label="Change Order payment summary">
           <dl className="space-y-2 text-sm">
             <div className="flex justify-between gap-4"><dt>Payments already made</dt><dd>{formatMoney(Number(paymentPreview.paid))}</dd></div>
@@ -96,10 +97,12 @@ export function ChangeOrderDetails({ change, paymentPreview }: {
           the known total.
         </p>
       )}
-      <p className="text-sm text-muted-foreground">
-        Payments already made remain credited. Each adjustment follows the
-        agreed payment plan.
-      </p>
+      {paymentsEnabled && (
+        <p className="text-sm text-muted-foreground">
+          Payments already made remain credited. Each adjustment follows the
+          agreed payment plan.
+        </p>
+      )}
     </div>
   );
 }

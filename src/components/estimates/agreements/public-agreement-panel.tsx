@@ -16,6 +16,7 @@ import { SignaturePad } from "./signature-pad";
 import { ContractPages } from "./contract-pages";
 import { ChangeOrderDetails } from "./change-order-details";
 import { MaterialChangeDetails } from "./material-change-details";
+import { CustomerChangesDialog } from "./customer-changes-dialog";
 import { PublicEstimatePaymentCard } from "@/components/estimates/public-estimate-payment-card";
 import { getPublicPaymentContext, type PublicPaymentContext } from "@/app/api/payments.api";
 import type { EstimateWithRelations } from "@/lib/types";
@@ -43,6 +44,8 @@ export function PublicAgreementPanel({
   const [error, setError] = useState("");
   const paymentExpired = usePromotionExpired(paymentContext ?? undefined);
   const agreementId = initialStatus.current?.id;
+  const initialState = initialStatus.current?.state;
+  const { paymentsEnabled, estimateCanceled: initiallyCanceled } = initialStatus;
   useEffect(() => {
     setStatus(initialStatus);
   }, [initialStatus]);
@@ -57,17 +60,25 @@ export function PublicAgreementPanel({
   }, [agreementId]);
   const refresh = useCallback(async () => {
     if (!agreementId) return;
-    const [next, payments] = await Promise.all([
-      getPublicAgreement(token, agreementId),
-      initialStatus.paymentsEnabled ? getPublicPaymentContext(token) : Promise.resolve(null),
-    ]);
-    setStatus(next);
-    setPaymentContext(payments);
-    if (next.current?.state !== initialStatus.current?.state || next.estimateCanceled !== initialStatus.estimateCanceled) router.refresh();
-  }, [token, agreementId, initialStatus.current?.state, initialStatus.paymentsEnabled, initialStatus.estimateCanceled, router]);
+    try {
+      const [next, payments] = await Promise.all([
+        getPublicAgreement(token, agreementId),
+        paymentsEnabled ? getPublicPaymentContext(token) : Promise.resolve(null),
+      ]);
+      setStatus(next);
+      setPaymentContext(payments);
+      if (next.current?.state !== initialState || next.estimateCanceled !== initiallyCanceled) router.refresh();
+    } catch {
+      // A superseded unsigned link can disappear during review. Only show
+      // the comparison again once the server confirms it is still current.
+      setStatus(previous => previous.current?.id === agreementId && previous.customerChanges
+        ? { ...previous, customerChanges: null }
+        : previous);
+    }
+  }, [token, agreementId, initialState, paymentsEnabled, initiallyCanceled, router]);
   useEffect(() => {
     const timer = setInterval(() => {
-      void refresh().catch(() => undefined);
+      void refresh();
     }, 30000);
     return () => clearInterval(timer);
   }, [refresh]);
@@ -100,6 +111,13 @@ export function PublicAgreementPanel({
   ), [estimate, showPaymentStatus, pendingChangeSignature]);
   if (!agreement) return report;
   const isChangeOrder = agreement.kind === "CHANGE_ORDER";
+  // Change Orders already include their signed comparison. A dealer's deposit
+  // must never be presented as a payment made by their customer.
+  const changes = status.customerChanges;
+  const canCompare = agreement.kind === "AGREEMENT" && agreement.id === agreementId &&
+    agreement.state === "AWAITING_SIGNATURE" && !agreement.invalidatedAt &&
+    !agreement.signedAt && !estimateCanceled && !acceptedInAnotherView &&
+    (changes?.basis === "SIGNED" || (changes?.basis === "DEPOSIT" && status.paymentsEnabled));
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (!agreement || busy || estimateCanceled) return;
@@ -111,12 +129,12 @@ export function PublicAgreementPanel({
         signature,
         accepted,
       });
-      setStatus((previous) => ({ ...previous, current: result.current }));
-      await refresh().catch(() => undefined);
+      setStatus((previous) => ({ ...previous, current: result.current, customerChanges: null }));
+      await refresh();
       router.refresh();
     } catch (e) {
       setError((e as Error).message);
-      await refresh().catch(() => undefined);
+      await refresh();
     } finally {
       setBusy(false);
     }
@@ -135,6 +153,13 @@ export function PublicAgreementPanel({
             ? `Change Order #${agreement.changeOrderNumber}`
             : "Contract"}
         </h2>
+        {canCompare && changes && (
+          <CustomerChangesDialog
+            key={agreement.id}
+            changes={changes}
+            detailed={agreement.pricingMode === "detailed" && estimate.publicPricingMode === "detailed"}
+          />
+        )}
         {!agreement.signedAt && isChangeOrder && (
           <a
             className="text-sm underline underline-offset-4"
@@ -150,9 +175,19 @@ export function PublicAgreementPanel({
           </a>
         )}
       </div>
-      {status.changeOrder && <ChangeOrderDetails change={status.changeOrder} paymentPreview={pendingChangeSignature ? status.changeOrderPaymentPreview : null} />}
+      {status.changeOrder && (
+        <ChangeOrderDetails
+          change={status.changeOrder}
+          paymentPreview={pendingChangeSignature ? status.changeOrderPaymentPreview : null}
+          paymentsEnabled={status.paymentsEnabled}
+        />
+      )}
       {status.materialChange && !agreement.invalidatedAt && (
-        <MaterialChangeDetails change={status.materialChange} awaitingSignature={pendingChangeSignature} />
+        <MaterialChangeDetails
+          change={status.materialChange}
+          awaitingSignature={pendingChangeSignature}
+          paymentsEnabled={status.paymentsEnabled}
+        />
       )}
       {isChangeOrder &&
         status.history.some((item) => item.id !== agreement.id) && (

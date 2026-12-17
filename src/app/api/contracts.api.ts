@@ -43,10 +43,39 @@ export type MaterialChangeSummary = {
   incomplete: boolean;
   paymentPreview: ChangePaymentPreview | null;
 };
+export type CustomerChangePiece = {
+  name: string;
+  qty: number;
+  specs: string[];
+  unitPrice?: string;
+};
+type CustomerChangeAmount = { amount: string | null; pending?: boolean };
+export type CustomerChanges = {
+  basis: "SIGNED" | "DEPOSIT";
+  previousTotal: string;
+  newTotal: string;
+  difference: string;
+  previousQty: number;
+  newQty: number;
+  previousIncomplete: boolean;
+  newIncomplete: boolean;
+  details: boolean;
+  pieces: Array<{
+    action: "ADD" | "REMOVE" | "UPDATE" | "REPLACE";
+    before: CustomerChangePiece | null;
+    after: CustomerChangePiece | null;
+  }>;
+  charges: Array<{
+    description: string;
+    before: CustomerChangeAmount | null;
+    after: CustomerChangeAmount | null;
+  }>;
+};
 export type AgreementStatus = {
   estimateCanceled?: boolean;
   changeOrderPaymentPreview?: ChangePaymentPreview | null;
   materialChange?: MaterialChangeSummary | null;
+  customerChanges?: CustomerChanges | null;
   pendingMaterialRevisionId?: number | null;
   current: AgreementInfo | null;
   history: AgreementInfo[];
