@@ -155,7 +155,9 @@ test('profile server page fetches provider rates only for admin', async () => {
   }
 });
 const Financial = load('components/installations/installation-financial-summary.tsx', { '@/lib/formatters': formatters }).InstallationFinancialSummary;
-const quote = { total: '560', providerCostSnapshot: { total: '500' }, lines: [{ id: 1, serviceNameSnapshot: 'Installation', rate: '100', saleRate: '120', occurrences: 3, billableQuantity: 1, adjustedAmount: '360' }] };
+const quote = { total: '560', providerCostSnapshot: { total: '500' }, companyGrossMargin: '60.00',
+  additionalInstallationCharge: '200.00', lines: [{ id: 1, serviceNameSnapshot: 'Installation', rate: '100',
+    saleRate: '120', occurrences: 3, billableQuantity: 1, adjustedAmount: '360', unitPrice: '120.000000' }] };
 const share = { collected: '250', processingFee: '8', surcharge: '3', netProcessingCost: '5', netCollected: '245' };
 const processing = { status: 'CONFIRMED', provider: share, company: { ...share, collected: '30', netCollected: '29' }, dealer: { ...share, collected: '0', netCollected: '0' } };
 test('admin summary separates total provider cost and gross margin from partial card collections', () => {
@@ -197,6 +199,40 @@ test('quote table displays provider/profile rates only in internal view', () => 
   const admin = text(Table({ quote, showInternal: true }));
   assert.ok(admin.includes('Provider rate')); assert.ok(admin.includes('Profile rate')); assert.ok(admin.includes('$100.00')); assert.ok(admin.includes('$120.00'));
   const customer = text(Table({ quote })); assert.ok(!customer.includes('Provider rate')); assert.ok(!customer.includes('$100.00')); assert.ok(customer.includes('$120.00'));
+  assert.ok(customer.includes('$200.00'));
+  const incomplete = text(Table({ quote: { ...quote, additionalInstallationCharge: undefined,
+    lines: [{ ...quote.lines[0], unitPrice: undefined }] } }));
+  assert.doesNotMatch(incomplete, /\$120\.00|\$200\.00|NaN/);
+});
+
+const flow = { isInstallationCanceled: job => job.status === 'CANCELED' || job.canceledAt != null };
+const { InstallationQuoteSummary } = load('components/estimates/installation-quote-summary.tsx', {
+  '@/lib/formatters': formatters, '@/lib/installation-flow': flow,
+  '@/lib/estimate-financial-language': load('lib/estimate-financial-language.ts'),
+  '@/components/promotions/promotion-price': { OriginalPrice: 'OriginalPrice' },
+});
+test('order installation uses visible server amounts and distinguishes pending, zero and excluded fees', () => {
+  const job = { quotes: [{ ...quote, installationSurcharge: '10.00', additionalServices: [
+    { serviceId: 1, name: 'Cutting', amount: '72.00' },
+  ] }], permit: { permitFeeSnapshot: '1500.00', cityFee: null },
+    installationAmounts: { installationBase: '478.00', installationDiscount: '5.00', installationTotal: '555.00',
+      permitFee: '1420.00', cityFee: null, total: '1975.00' } };
+  for (const locale of ['en', 'es']) {
+    const view = (changes = {}) => InstallationQuoteSummary({ locale, job: { ...job, ...changes } });
+    const output = view();
+    const original = all(output, node => node.type === 'OriginalPrice');
+    assert.equal(original[0].props.amount, 478);
+    assert.match(text(output), /\$10\.00.*\$72\.00.*−\$5\.00.*\$1,420\.00.*(Pending|Pendiente).*\$1,975\.00/);
+    assert.doesNotMatch(text(output), /\$1,500\.00|\$500\.00|\$560\.00/);
+    const zero = text(view({ installationAmounts: { ...job.installationAmounts, cityFee: '0.00' } }));
+    assert.match(zero, /\$0\.00/);
+    assert.doesNotMatch(zero, /pending|pendiente/i);
+    const excluded = text(view({ permit: null, installationAmounts: { ...job.installationAmounts, permitFee: null, total: '555' } }));
+    assert.match(excluded, /Not included|No incluida/);
+    assert.match(excluded, /\$555\.00/);
+    assert.doesNotMatch(excluded, /\$1,420\.00/);
+    assert.doesNotMatch(text(view({ status: 'CANCELED' })), /\$/);
+  }
 });
 (async () => {
   let failures = 0;

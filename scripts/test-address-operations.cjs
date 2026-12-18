@@ -401,6 +401,24 @@ const acceptedDelivery = { choice: 'DELIVERY', revision: 'fixture-revision', acc
   deliveryQuote: { destination: { ...selected, addressLine2: 'Suite 5', confirmedLocation: { lat: 25.7, lng: -80.2 } },
     roadMiles: '21.5', total: '195.00' } };
 
+test('order delivery displays the saved mileage charge even when the visible rate has fewer decimals', async () => {
+  const row = { id: 1, type: 'STANDARD', sequence: 1, status: 'PAYMENT_DUE', roadMiles: '74.56',
+    includedMilesSnapshot: '60', basePriceSnapshot: '600.00', additionalMiles: '14.56',
+    additionalMilePriceSnapshot: '5.00', additionalMileageCharge: '72.82', total: '672.82' };
+  for (const locale of ['en', 'es']) {
+    const existing = fulfillmentPanel({ method: 'COMPANY_DELIVERY', deliveries: [row], locale });
+    const created = fulfillmentPanel({ selection: acceptedDelivery, locale, createDelivery: async () => row });
+    created.click(locale === 'es' ? 'Usar la entrega aceptada' : 'Use accepted delivery');
+    await flush();
+    for (const panel of [existing, created]) {
+      const output = text(panel.render());
+      assert.match(output, /\$72\.82/);
+      assert.doesNotMatch(output, /\$72\.80/);
+      assert.match(output, /\$672\.82/);
+    }
+  }
+});
+
 test('the order displays the agreed destination and price before release and enables the accepted charge at fulfillment', async () => {
   const early = fulfillmentPanel({ selection: acceptedDelivery, status: 'In production' });
   assert.match(text(early.render()), /Delivery accepted on the estimate.*\$195.00/);

@@ -16,7 +16,6 @@ const baseMocks = {
   '@/lib/formatters': { formatMoney: money, roundMoney: rounding },
   '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
   '@/lib/rbac': { canSetCustomerOnEstimate: role => ['admin', 'operator', 'dealer'].includes(role), isDealerRole: role => role === 'dealer' },
-  '@/lib/installation-service-totals': { additionalServiceTotals: () => [] },
   '@/lib/estimate-customer-promotions': { customerCanSeePromotions: () => true },
   '@/components/promotions/promotion-price': { OriginalPrice: 'OriginalPrice' },
   '@/components/payments/payment-schedule': { PaymentScheduleView: 'PaymentScheduleView' },

@@ -21,7 +21,6 @@ const mocks = {
   '@/lib/formatters': { formatMoney: money, roundMoney: value => Math.round(value * 100) / 100, formatDateEn: () => 'Today' },
   './formatters': { roundMoney: value => Math.round(value * 100) / 100 },
   '@/lib/installation-flow': { paidBaseFor: () => 0, paidInstallationCredit: () => 0 },
-  '@/lib/installation-service-totals': { additionalServiceTotals: () => [] },
   '@/lib/estimate-customer-promotions': { customerCanSeePromotions: () => true },
   'next/link': { __esModule: true, default: childrenOnly },
   'lucide-react': stub,

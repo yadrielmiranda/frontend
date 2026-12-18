@@ -179,6 +179,9 @@ test('an authorized order view distinguishes gross and net real material profits
 });
 test('the client order uses the selected language and preserves the project name, PO visibility and amounts', () => {
   const record = order({ number: '3207', date: '2026-11-27T15:00:00Z', status: { name: 'Ready to pick up' },
+    orderMaterialAmounts: { customer: false, beforePromotion: '300.00', promotionDiscount: '0.00',
+      beforeDiscount: '300.00', manualNetDiscount: '0.00', subtotal: '300.00',
+      taxPercent: '6.50', taxAmount: '19.50', total: '319.50' },
     estimate: estimate({ name: 'Single Hung - North Wing' }), poNumber: 'FACTORY-PRIVATE', dealerModeSnapshot: null, dealerEarnings: null });
   const english = orderView(record, false);
   portalLocale = 'es';
@@ -189,6 +192,7 @@ test('the client order uses the selected language and preserves the project name
     }
     for (const html of [english, spanish]) {
       assert.ok(html.includes('Single Hung - North Wing'));
+      for (const amount of ['$300.00', '6.50%', '$19.50', '$319.50']) assert.ok(html.includes(amount), amount);
       assert.ok(!html.includes('FACTORY-PRIVATE'));
     }
     assert.deepEqual(spanish.match(/\$[\d,.]+/g), english.match(/\$[\d,.]+/g));

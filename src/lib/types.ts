@@ -833,6 +833,8 @@ export type AddressLocation = { lat: number; lng: number };
 export type InstallationAddress = { street: string; addressLine2?: string | null; city: string; state: string; postalCode: string; confirmedLocation?: AddressLocation };
 
 export interface InstallationQuote {
+  profileIncrease?: string;
+  companyGrossMargin?: string | null;
   profileRateAdjustmentsSnapshot?: { schema: 1; adjustments: InstallationProfileAdjustment[] } | null;
   providerCostSnapshot?: {
     schema: 1;
@@ -903,8 +905,20 @@ export type PaidInstallationCancellationBlock =
 
 export interface InstallationJob {
   quoteReviewToken?: string | null;
+  installationAmounts?: InstallationSummaryAmounts & {
+    installationBase: string | null;
+    installationDiscount: string;
+    total: string | null;
+  };
   measurementRevisionId?: number | null;
   canCancelPaidInstallation?: boolean;
+  depositSummary?: {
+    hasDepositCredit: boolean;
+    hasNetDeposit: boolean;
+    netDeposit?: string;
+    depositCredited?: string;
+    installationCredited?: string;
+  };
   canChangePermitResponsibility?: boolean;
   paidInstallationCancellationBlock?: PaidInstallationCancellationBlock | null;
   installationDeliveryCancellation?: { deliveryId: number; amount: string; updatedAt: string } | null;
@@ -982,7 +996,14 @@ export interface InstallationRevisionComparison {
   difference: string | null;
 }
 
+export interface InstallationSummaryAmounts {
+  installationTotal: string | null;
+  permitFee: string | null;
+  cityFee: string | null;
+}
+
 export interface EstimateInstallationReportSummary {
+  amounts?: InstallationSummaryAmounts;
   installationSurcharge?: string | number;
   installationAddress?: InstallationAddress | null;
   status: InstallationJobStatus;
@@ -1200,6 +1221,7 @@ export interface OrderDelivery {
   includedMilesSnapshot: string | number;
   additionalMilePriceSnapshot: string | number;
   additionalMiles: string | number;
+  additionalMileageCharge?: string | null;
   tollAmount: string | number;
   taxable: boolean;
   taxRateSnapshot: string | number;
@@ -1547,6 +1569,17 @@ export type EstimateWithRelations = Estimate & {
 };
 
 export type OrderWithRelations = Order & {
+  orderMaterialAmounts?: {
+    customer: boolean;
+    beforePromotion: string;
+    promotionDiscount: string;
+    beforeDiscount: string;
+    manualNetDiscount: string;
+    subtotal: string;
+    taxPercent: string;
+    taxAmount: string;
+    total: string;
+  };
   serviceEarnings?: import('./estimate-editor-amounts').ServiceEarnings;
   paymentSchedule?: import("./payment-plan").PaymentSchedule | null;
   paymentAnchor?: "estimate-payment" | "order-additional-payments" | null;

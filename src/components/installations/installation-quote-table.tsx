@@ -44,17 +44,7 @@ export function InstallationQuoteTable({
   locale?: CompanyLocale;
 }) {
   const spanish = locale === "es";
-  const additionalCharge = Number(
-    quote.additionalInstallationCharge ??
-      Math.max(
-        0,
-        Number(quote.total) - Number(quote.installationSurcharge ?? 0) -
-          quote.lines.reduce(
-            (sum, line) => sum + Number(line.adjustedAmount),
-            0,
-          ),
-      ),
-  );
+  const additionalCharge = Number(quote.additionalInstallationCharge);
   return (
     <div className="overflow-x-auto rounded-lg border border-slate-200">
       <table className="w-full text-sm">
@@ -100,13 +90,7 @@ export function InstallationQuoteTable({
               <td className="p-3 text-right">
                 {showInternal
                   ? unitMoney(Number(line.rate))
-                  : unitMoney(
-                      Number(
-                        line.unitPrice ??
-                          Number(line.adjustedAmount) /
-                            Math.max(1, line.occurrences),
-                      ),
-                    )}
+                  : line.unitPrice == null ? "—" : unitMoney(Number(line.unitPrice))}
               </td>
               {showInternal && <td className="p-3 text-right">{line.saleRate != null ? unitMoney(Number(line.saleRate)) : "—"}</td>}
               <td className="p-3 text-right">

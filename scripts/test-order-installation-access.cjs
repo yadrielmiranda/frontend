@@ -42,7 +42,7 @@ function load(file) {
     if (id in mocks) return mocks[id];
     if (id.startsWith('@/app/api/')) return {};
     if (id.startsWith('@/components/ui/')) return ui;
-    if (id.startsWith('@/components/') && !id.startsWith('@/components/orders/') &&
+    if (id.startsWith('@/components/') && !id.startsWith('@/components/orders/') && id !== '@/components/promotions/promotion-price' &&
         !['@/components/payments/payment-schedule', '@/components/payments/installment-selection',
           '@/components/payments/custom-payment-amount'].includes(id)) return new Proxy({}, { get: () => empty });
     if (!id.startsWith('@/') && !id.startsWith('.')) return require(id);
@@ -56,7 +56,8 @@ const page = load(path.join(root, 'app/orders/[id]/page.tsx')).default;
 const render = async () => renderToStaticMarkup(await page({ params: Promise.resolve({ id: '43' }) }));
 const operator = { id: 5, role: { name: 'operator' } };
 const summary = { status: 'SCHEDULED', quoteStatus: 'APPROVED', installationTotal: '1500',
-  permitIncluded: true, permitFee: '450', cityFee: null };
+  permitIncluded: true, permitFee: '450', cityFee: null,
+  amounts: { installationTotal: '1500.00', permitFee: '450.00', cityFee: null } };
 const job = { id: 54, status: summary.status };
 const schedule = { rows: [], total: '3000', paid: '2900', balance: '100', canRelease: true };
 
@@ -64,12 +65,19 @@ async function main() {
   actor = operator;
   order = { id: 43, idEst: 37, userId: 7, user: { role: { name: 'client' } }, date: '2026-03-06',
     status: { name: 'Preparing for pickup' }, fulfillmentMethod: 'UNDECIDED', paymentSchedule: schedule,
-    estimate: { id: 37, idUser: 7, installationJob: job, installationSummary: summary } };
+    orderMaterialAmounts: {
+      customer: false, beforePromotion: '1234.56', promotionDiscount: '34.56', beforeDiscount: '1200.00',
+      manualNetDiscount: '100.00', subtotal: '1100.00', taxPercent: '6.50', taxAmount: '71.50', total: '1171.50',
+    },
+    estimate: { id: 37, idUser: 7, taxRate: '0', taxAmount: '0', installationJob: job, installationSummary: summary } };
   readOrder = async () => order;
   readInstallation = () => assert.fail('An operator must not request another account’s installation');
   for (locale of ['en', 'es']) {
     const html = await render();
     assert.match(html, locale === 'en' ? /Installation scheduled/ : /Instalación programada/);
+    assert.match(html, /\$1,234\.56.*\$34\.56.*\$100\.00.*\$1,100\.00/);
+    assert.match(html, locale === 'en' ? /Sales Tax \(6\.50%\)/ : /Impuesto sobre las ventas \(6\.50%\)/);
+    assert.match(html, /\$71\.50.*\$1,171\.50/);
     assert.match(html, /\$1,500\.00/);
     assert.match(html, /\$450\.00/);
     assert.match(html, locale === 'en' ? /City Fee.*Pending/ : /Tasa municipal.*Pendiente/);
@@ -90,14 +98,13 @@ async function main() {
   order.estimate.installationJob = { ...job, status: 'INSTALLATION_PAYMENT_PENDING' };
   assert.match(await render(), /Awaiting required installments/);
   order.estimate.installationJob = job;
-  order.estimate.manualDiscountSummary = {
-    material: { netDiscount: '0', tax: '0' },
-    installation: { total: '1300' }, permit: { total: '425' }, city: { total: '0' },
-  };
+  order.estimate.installationSummary = { ...summary,
+    amounts: { installationTotal: '1300.00', permitFee: '425.00', cityFee: null } };
   const discounted = await render();
   assert.match(discounted, /\$1,300\.00.*\$425\.00.*City Fee.*Pending/);
-  delete order.estimate.manualDiscountSummary;
-  order.estimate.installationSummary = { ...summary, installationTotal: null, quoteStatus: null };
+  assert.doesNotMatch(discounted, /\$1,500\.00|\$450\.00/);
+  order.estimate.installationSummary = { ...summary, installationTotal: null, quoteStatus: null,
+    amounts: { ...summary.amounts, installationTotal: null } };
   assert.match(await render(), /Installation total.*Pending/);
   order.status.name = 'Delivered';
   assert.match(await render(), /Add extra charge/);

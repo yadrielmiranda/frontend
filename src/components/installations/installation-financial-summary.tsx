@@ -27,7 +27,7 @@ export function InstallationFinancialSummary({ quote, processing, userRole, loca
     </div>
     {provider ? <dl className="grid gap-3 sm:grid-cols-3">
       <div><dt className="text-muted-foreground">{t("Provider cost", "Costo del proveedor")}</dt><dd className="mt-1 font-semibold">{money(provider.total)}</dd></div>
-      <div><dt className="text-muted-foreground">{t("Company gross margin", "Margen bruto de la empresa")}</dt><dd className="mt-1 font-semibold">{money(Number(quote.total) - Number(provider.total))}</dd></div>
+      <div><dt className="text-muted-foreground">{t("Company gross margin", "Margen bruto de la empresa")}</dt><dd className="mt-1 font-semibold">{quote.companyGrossMargin == null ? "—" : money(quote.companyGrossMargin)}</dd></div>
       <div><dt className="text-muted-foreground">{t("Quote total", "Total de la cotización")}</dt><dd className="mt-1 font-semibold">{money(quote.total)}</dd></div>
     </dl> : <p className="text-muted-foreground">{t("Provider cost was not recorded for this quote.", "Esta cotización no tiene un costo de proveedor registrado.")}</p>}
     <div className="space-y-2 border-t pt-3">

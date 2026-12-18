@@ -11,7 +11,7 @@ export function InstallationSummaryPanel({
   paymentSchedule,
   showAmounts = true,
 }: {
-  estimate: Pick<Estimate, "installationJob" | "manualDiscountSummary"> & {
+  estimate: Pick<Estimate, "installationJob"> & {
     installationSummary?: EstimateInstallationReportSummary | null;
   };
   locale: CompanyLocale;
@@ -23,9 +23,9 @@ export function InstallationSummaryPanel({
   const es = locale === "es";
   const summary = estimate.installationSummary;
   const status = estimate.installationJob?.status ?? summary?.status;
-  const discount = estimate.manualDiscountSummary;
-  const amount = (value: string | number | null, discounted?: string) =>
-    value == null ? t("Pending") : formatMoney(discounted ?? value);
+  const amounts = summary?.amounts;
+  const amount = (value?: string | null) =>
+    value == null ? t("Pending") : formatMoney(value);
 
   return (
     <section className="min-w-0 overflow-hidden rounded-lg border bg-white">
@@ -47,13 +47,13 @@ export function InstallationSummaryPanel({
               <>
                 <dl className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-3">
                   <dt className="text-muted-foreground">{t("Installation total")}</dt>
-                  <dd className="text-right font-medium">{amount(summary.installationTotal, discount?.installation.total)}</dd>
+                  <dd className="text-right font-medium">{amount(amounts?.installationTotal)}</dd>
                   {summary.permitIncluded && (
                     <>
                       <dt className="text-muted-foreground">{t("Permit Fee")}</dt>
-                      <dd className="text-right font-medium">{amount(summary.permitFee, discount?.permit.total)}</dd>
+                      <dd className="text-right font-medium">{amount(amounts?.permitFee)}</dd>
                       <dt className="text-muted-foreground">{t("City Fee")}</dt>
-                      <dd className="text-right font-medium">{amount(summary.cityFee, discount?.city.total)}</dd>
+                      <dd className="text-right font-medium">{amount(amounts?.cityFee)}</dd>
                     </>
                   )}
                 </dl>

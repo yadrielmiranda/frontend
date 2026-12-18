@@ -99,8 +99,6 @@ import {
   installationQuoteStatusLabel,
   installationStageLabel,
   isInstallationCanceled,
-  netInstallationDeposit,
-  paidBaseFor,
   schedulableAppointmentType,
 } from "@/lib/installation-flow";
 import { PieceModal } from "@/components/estimates/piece-modal";
@@ -1036,10 +1034,10 @@ export function InstallationDetailClient({
   );
   const selectedService =
     serviceChoices.find((service) => service.id === Number(serviceId)) ?? null;
-  const depositPaid = paidBaseFor(job, "INSTALLATION_DEPOSIT");
+  const deposit = job.depositSummary;
   const cancellationBlock = privileged && !installationCanceled ? job.paidInstallationCancellationBlock : null;
   const canCancelPaidInstallation = privileged && !installationCanceled && job.canCancelPaidInstallation === true &&
-    !cancellationBlock && depositPaid > 0 && paidBaseFor(job, "INSTALLATION") === 0;
+    !cancellationBlock && deposit?.netDeposit != null;
   const deliveryCancellation = job.installationDeliveryCancellation;
   // A refreshed charge must be reviewed again, even if cancellation is still allowed.
   useEffect(() => {
@@ -1048,8 +1046,8 @@ export function InstallationDetailClient({
   useEffect(() => {
     setCancellationReason("");
   }, [canCancelPaidInstallation, job.id]);
-  const netDeposit = netInstallationDeposit(job);
-  const depositNotice = netDeposit > 0
+  const netDeposit = deposit?.netDeposit;
+  const depositNotice = deposit?.hasNetDeposit
     ? t(
         `The project will continue with materials only. The ${money(netDeposit)} deposit will be retained for remeasurement and will not reduce the material balance.`,
         `El proyecto seguirá solo con los materiales. El depósito de ${money(netDeposit)} se retendrá por la nueva medición y no reducirá el saldo de materiales.`,
@@ -1066,7 +1064,7 @@ export function InstallationDetailClient({
       (userRole === "dealer" && job.status === "DEPOSIT_PAYMENT_PENDING"));
   const showServiceChangeNotice =
     !installationCanceled && userRole === "client" &&
-    depositPaid > 0 &&
+    deposit?.hasDepositCredit &&
     [
       "MEASUREMENT_SCHEDULING",
       "MEASUREMENT_SCHEDULED",
@@ -1081,8 +1079,8 @@ export function InstallationDetailClient({
   useEffect(() => {
     setPermitChangeReason(null);
   }, [canChangePermitResponsibility, job.id, quoteId, job.permit?.id]);
-  // After cancellation the material-only discount summary omits both permit charges.
-  const permitDiscount = permitHistoryOnly ? null : job.manualDiscountSummary;
+  // On a cancellation conflict, display the saved fees until the new job arrives.
+  const permitAmounts = permitHistoryOnly && !isInstallationCanceled(job) ? null : job.installationAmounts;
   const permitLocked = !permitUsesPaymentPlan && (job.payments ?? []).some(
     (payment) =>
       ["MATERIAL", "INSTALLMENT"].includes(payment.type) &&
@@ -1357,7 +1355,7 @@ export function InstallationDetailClient({
             job.estimate.user.role?.name === "dealer" &&
             job.status === "DEPOSIT_PAYMENT_PENDING" &&
             !job.dealerMeasurementsAcceptedAt &&
-            depositPaid === 0 && (
+            deposit?.hasDepositCredit === false && (
               <Card className="border-blue-200">
                 <CardHeader>
                   <CardTitle>{t("Accept dealer measurements", "Aceptar las medidas del distribuidor")}</CardTitle>
@@ -1708,7 +1706,7 @@ export function InstallationDetailClient({
                     {t("Profile increases", "Incrementos del perfil")} ({latest.profileNameSnapshot})
                   </span>
                   <span className="text-right">
-                    {money(Number(latest.adjustedSubtotal ?? 0) - Number(latest.baseSubtotal ?? 0))}
+                    {latest.profileIncrease == null ? "—" : money(latest.profileIncrease)}
                   </span>
                   <span className="text-muted-foreground">
                     {t("Adjusted subtotal", "Subtotal ajustado")}
@@ -2112,7 +2110,7 @@ export function InstallationDetailClient({
                 <div className="space-y-3 border-t pt-3">
                   <div className="flex justify-between gap-3 text-sm">
                     <span>{t("Permit Fee", "Tarifa del permiso")}</span>
-                    <strong>{money(permitDiscount?.permit.total ?? job.permit.permitFeeSnapshot)}</strong>
+                    <strong>{money(permitAmounts?.permitFee ?? job.permit.permitFeeSnapshot)}</strong>
                   </div>
                   {!permitHistoryOnly && permitUsesPaymentPlan && (
                     <p className="text-xs text-muted-foreground">
@@ -2122,7 +2120,7 @@ export function InstallationDetailClient({
                   <div className="flex justify-between gap-3 text-sm">
                     <span>{t("City Fee", "Tasa municipal")}</span>
                     <strong>{job.permit.cityFee != null
-                      ? money(permitDiscount?.city.total ?? job.permit.cityFee)
+                      ? money(permitAmounts?.cityFee ?? job.permit.cityFee)
                       : permitHistoryOnly ? t("Not recorded", "Sin registrar") : t("Pending", "Pendiente")}</strong>
                   </div>
                   {!permitHistoryOnly && job.permit.cityFee == null && (

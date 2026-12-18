@@ -51,7 +51,7 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { canEditInstallationBeforePayment, hasStartedInstallationPayment, installationStageLabel, isInstallationCanceled, netInstallationDeposit, schedulableAppointmentType } from "@/lib/installation-flow";
+import { canEditInstallationBeforePayment, hasStartedInstallationPayment, installationStageLabel, isInstallationCanceled, schedulableAppointmentType } from "@/lib/installation-flow";
 import { EstimateRevisionDialog } from "./estimate-revision-dialog";
 import { DeleteConfirmationDialog } from "@/components/delete-conf-dialog";
 import { AdditionalServiceFields } from "@/components/installations/additional-service-fields";
@@ -967,7 +967,7 @@ export function InstallationEstimatePanel({
         {canceled && (
           <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
             <strong className="block">{spanish ? "Instalación cancelada" : "Installation canceled"}</strong>
-            {netInstallationDeposit(job) > 0
+            {job.depositSummary?.hasNetDeposit
               ? (spanish ? "El depósito se retuvo por la nueva medición. Puedes continuar con los materiales al precio acordado." : "The deposit was retained for remeasurement. You can continue with materials at the agreed price.")
               : (spanish ? "Puedes continuar la cotización solo con materiales." : "This estimate can continue with material only.")}
             {job.cancellationReason && (

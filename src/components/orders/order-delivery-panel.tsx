@@ -841,10 +841,8 @@ export function OrderDeliveryPanel({
                     {formatMoney(Number(delivery.additionalMilePriceSnapshot))}
                   </span>
                   <span>
-                    {formatMoney(
-                      Number(delivery.additionalMiles) *
-                        Number(delivery.additionalMilePriceSnapshot),
-                    )}
+                    {delivery.additionalMileageCharge == null
+                      ? "—" : formatMoney(delivery.additionalMileageCharge)}
                   </span>
                 </div>
                 {Number(delivery.tollAmount) > 0 && (

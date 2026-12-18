@@ -142,6 +142,8 @@ function paidInstallation({ order = false, plan = true, allowed, block = null, s
     id: 7, estimateId: 12, requestedAt: "2026-01-01", status: status ?? (order ? "SCHEDULED" : "MATERIAL_PAYMENT_PENDING"),
     measurements: [], quotes: [], appointments: [], permit: null,
     payments: [{ type: "INSTALLATION_DEPOSIT", status: "PAID", baseAmount: 250 }],
+    depositSummary: { hasDepositCredit: true, hasNetDeposit: true, netDeposit: "250.00",
+      depositCredited: "250.00", installationCredited: "0.00" },
     estimate: {
       idUser: 4, number: "EST-8", user: { role: { name: "client" } },
       status: { name: order ? "Ordered" : "Active" },
@@ -888,6 +890,45 @@ for (const locale of ["en", "es"]) {
     const restored = render({ initialJob });
     assert.ok(button(restored));
     assert.ok(!dialog(restored)?.props.isOpen);
+  });
+
+  test(locale + " uses the server's net deposit for cancellation and preserves waiver access", () => {
+    const initialJob = paidInstallation({ allowed: true });
+    initialJob.depositSummary.netDeposit = "183.45";
+    const render = detailRenderer({ initialJob, userId: 1, userRole: "admin", locale }, { cancelInstallation: assert.fail });
+    const nodes = render();
+    assert.match(dialog(nodes).props.description, /\$183\.45/);
+    assert.doesNotMatch(dialog(nodes).props.description, /\$250\.00/);
+    assertNoCancellation(render({ initialJob: { ...initialJob, depositSummary: undefined } }));
+
+    const waive = es ? "Aceptar las medidas y omitir el depósito" : "Accept measurements and waive deposit";
+    const job = paidInstallation({ allowed: false, status: "DEPOSIT_PAYMENT_PENDING" });
+    job.estimate.user = { role: { name: "dealer" }, dealerMode: "INTERNAL" };
+    job.payments = [];
+    assert.ok(!action(render({ initialJob: job }), waive));
+    const unpaid = { ...job, depositSummary: { hasDepositCredit: false, hasNetDeposit: false } };
+    assert.ok(action(render({ initialJob: unpaid }), waive));
+    assert.ok(action(render({ userRole: "dealer", userId: 4 }), waive));
+    assert.ok(!action(render({ userRole: "dealer", userId: 5 }), waive));
+    assert.ok(!action(render({ userRole: "operator", userId: 4 }), waive));
+  });
+
+  test(locale + " distinguishes credited payments from retained deposits in customer notices", async () => {
+    const depositSummary = { hasDepositCredit: true, hasNetDeposit: false };
+    const initialJob = { ...activeJob, payments: [], depositSummary };
+    const render = detailRenderer({ initialJob, userId: 4, userRole: "client", locale }, {});
+    const serviceNotice = es ? /Puedes solicitar servicios adicionales/ : /You can request additional services/;
+    assert.match(text(render()), serviceNotice);
+    assert.doesNotMatch(text(render({ initialJob: { ...initialJob,
+      depositSummary: { ...depositSummary, hasDepositCredit: false } } })), serviceNotice);
+    const retainedNotice = es ? /El depósito se retuvo/ : /The deposit was retained/;
+    for (const hasNetDeposit of [true, false]) {
+      const job = { ...canceledJob, payments: [], depositSummary: { ...depositSummary, hasNetDeposit } };
+      const estimate = quoteRenderer("estimate", job, { getEstimateInstallation: async () => job });
+      estimate();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(retainedNotice.test(text(estimate())), hasNetDeposit);
+    }
   });
 
   test(locale + " preserves allowed pre-order and legacy order cancellations, reason and retained deposit", async () => {

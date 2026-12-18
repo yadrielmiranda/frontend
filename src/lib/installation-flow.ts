@@ -1,4 +1,3 @@
-import { paidPrincipal } from "./payment-accounting";
 import { estimateStatusLabel } from "./estimate-status";
 import type { CompanyLocale } from "@/components/company/company-content";
 import type {
@@ -172,20 +171,6 @@ export function paymentTypeLabel(type: PaymentType): string {
   if (type === "INSTALLATION") return "Installation";
   if (type === "DELIVERY") return "Delivery";
   return "Extra charge";
-}
-
-export function paidBaseFor(job: InstallationJob, type: PaymentType): number {
-  return job.payments
-    .filter((payment) => payment.type === type && (payment.status === "PAID" || payment.netPaidBaseAmount != null))
-    .reduce((sum, payment) => sum + paidPrincipal(payment) + Number(payment.refundCreditAmount ?? 0), 0);
-}
-
-// El importe retenido excluye los recargos y las reducciones aprobadas tras un reembolso.
-export function netInstallationDeposit(job: Pick<InstallationJob, "payments">): number {
-  const net = job.payments
-    .filter(payment => payment.type === "INSTALLATION_DEPOSIT")
-    .reduce((sum, payment) => sum + paidPrincipal(payment), 0);
-  return Number.isFinite(net) ? Math.max(0, net) : 0;
 }
 
 export function hasStartedInstallationPayment(payments: EstimatePayment[]): boolean {
