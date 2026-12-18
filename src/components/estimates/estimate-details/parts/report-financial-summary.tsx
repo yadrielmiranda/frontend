@@ -10,10 +10,10 @@ import type { ReactNode } from "react";
 import { DealerProfitSummary } from "../../dealer-profit-summary";
 import { DealerEarningsSummaryCard } from "../../dealer-earnings-summary";
 import { DealerCompanyMaterialSummary, NetworkProfitBreakdownCard } from "../../network-profit-breakdown-card";
-import { internalDealerServiceEarnings } from "@/lib/dealer-service-earnings";
+import type { EstimateReportAmounts, ReportMaterial as MaterialTotals } from "@/lib/estimate-report-amounts";
 import { MaterialProfitAdjustments } from "../../material-profit-adjustments";
 import { OriginalPrice } from "@/components/promotions/promotion-price";
-import { formatMoney, roundMoney } from "@/lib/formatters";
+import { formatMoney } from "@/lib/formatters";
 import { isDealerRole } from "@/lib/rbac";
 import { customerCanSeePromotions } from "@/lib/estimate-customer-promotions";
 import type {
@@ -28,15 +28,6 @@ export type EstimateReportKind =
   | "dealer-customer-total"
   | "dealer"
   | "admin";
-
-type MaterialTotals = {
-  manualNetDiscount?: number;
-  discount?: number;
-  subtotal: number;
-  taxRate: number;
-  taxAmount: number;
-  total: number;
-};
 
 function numberValue(value: unknown) {
   const parsed = Number(value ?? 0);
@@ -83,7 +74,7 @@ function SingleMaterialSummary({ totals, locale }: { totals: MaterialTotals; loc
         {Number(totals.discount) > 0 && (
           <>
             <MoneyRow label={t("Before promotion")}>
-              <OriginalPrice amount={totals.subtotal + totals.discount!} label={t("Before promotion")} />
+              <OriginalPrice amount={totals.beforePromotion} label={t("Before promotion")} />
             </MoneyRow>
             <MoneyRow label={t("Promotion discount")}>
               <span className="text-red-600">
@@ -103,7 +94,7 @@ function SingleMaterialSummary({ totals, locale }: { totals: MaterialTotals; loc
         </MoneyRow>
         {Number(totals.manualNetDiscount) > 0 && <>
           <MoneyRow label={t("Additional discount")} value={`−${formatMoney(totals.manualNetDiscount!)}`} />
-          <MoneyRow label={t("Subtotal after discount")} value={formatMoney(totals.subtotal - totals.manualNetDiscount!)} accentValue />
+          <MoneyRow label={t("Subtotal after discount")} value={formatMoney(totals.afterDiscount)} accentValue />
         </>}
         <MoneyRow
           label={`${t("Sales Tax")} (${(totals.taxRate * 100).toFixed(2)}%)`}
@@ -153,7 +144,7 @@ function ComparativeMaterialSummary({
                 <td className="px-4 py-3 text-right">
                   {Number(internal.discount) > 0 ? (
                     <OriginalPrice
-                      amount={internal.subtotal + internal.discount!}
+                      amount={internal.beforePromotion}
                       label={t("Before promotion")}
                     />
                   ) : (
@@ -163,7 +154,7 @@ function ComparativeMaterialSummary({
                 <td className="px-4 py-3 text-right">
                   {Number(customer.discount) > 0 ? (
                     <OriginalPrice
-                      amount={customer.subtotal + customer.discount!}
+                      amount={customer.beforePromotion}
                       label={t("Before promotion")}
                     />
                   ) : (
@@ -226,8 +217,8 @@ function ComparativeMaterialSummary({
           </tr>
           <tr className="border-t font-semibold text-emerald-700">
             <td className="px-4 py-3">{t("Subtotal after discount")}</td>
-            <td className="px-4 py-3 text-right">{formatMoney(internal.subtotal - (internal.manualNetDiscount ?? 0))}</td>
-            <td className="px-4 py-3 text-right">{formatMoney(customer.subtotal - (customer.manualNetDiscount ?? 0))}</td>
+            <td className="px-4 py-3 text-right">{formatMoney(internal.afterDiscount)}</td>
+            <td className="px-4 py-3 text-right">{formatMoney(customer.afterDiscount)}</td>
           </tr>
           </>}
           <tr className="border-t border-slate-200">
@@ -271,6 +262,7 @@ function ExternalDealerChargesSummary({
   discount = 0,
   installationDiscount = 0,
   customerDiscount = 0,
+  amounts,
 }: {
   locale: CompanyLocale;
   summary: EstimateCustomerChargeSummary;
@@ -278,6 +270,7 @@ function ExternalDealerChargesSummary({
   discount?: number;
   installationDiscount?: number;
   customerDiscount?: number;
+  amounts: EstimateReportAmounts;
 }) {
   const t = summaryText(locale);
   const customerLines = summary.lines.filter(
@@ -374,10 +367,10 @@ function ExternalDealerChargesSummary({
             <tr className="border-t border-slate-200 bg-slate-50/60 font-semibold">
               <td className="px-4 py-3">{t("Services total")}</td>
               <td className="px-4 py-3 text-right">
-                {formatMoney(numberValue(summary.systemTotal) - discount)}
+                {formatMoney(amounts.internalCharges!)}
               </td>
               <td className="px-4 py-3 text-right">
-                {formatMoney(numberValue(summary.customerTotal) - customerDiscount)}
+                {formatMoney(amounts.customerServiceCharges!)}
               </td>
             </tr>
           )}
@@ -424,10 +417,12 @@ function InstallationSummary({
   locale,
   summary,
   discount = 0,
+  amounts,
 }: {
   locale: CompanyLocale;
   summary: EstimateInstallationReportSummary | null;
   discount?: number;
+  amounts: EstimateReportAmounts;
 }) {
   const t = summaryText(locale);
   if (!summary) {
@@ -445,8 +440,8 @@ function InstallationSummary({
             {summary.installationAmount == null
               ? t("Pending")
               : discount > 0
-                ? <OriginalPrice amount={(numberValue(summary.installationAmount) - numberValue(summary.installationSurcharge))} label={t("Before discount")} />
-                : formatMoney((numberValue(summary.installationAmount) - numberValue(summary.installationSurcharge)))}
+                ? <OriginalPrice amount={amounts.installationBase!} label={t("Before discount")} />
+                : formatMoney(amounts.installationBase!)}
           </span>
         </MoneyRow>
 
@@ -470,7 +465,7 @@ function InstallationSummary({
                 <MoneyRow label={t("Additional discount · Installation")} value={`−${formatMoney(discount)}`} />
                 <MoneyRow
                   label={t("Installation total")}
-                  value={formatMoney(numberValue(summary.installationTotal) - discount)}
+                  value={formatMoney(amounts.installationAfterDiscount!)}
                   strong
                 />
               </>
@@ -587,21 +582,17 @@ function AdminProfitability({
   locale,
   estimate,
   ownerIsDealer,
+  company,
 }: {
   locale: CompanyLocale;
   estimate: EstimateWithRelations;
   ownerIsDealer: boolean;
+  company: NonNullable<EstimateReportAmounts["company"]>;
 }) {
   const t = summaryText(locale);
   const internalDealer =
     ownerIsDealer && estimate.dealerModeSnapshot === "INTERNAL";
-  const factoryRate = numberValue(internalDealer ? estimate.order?.rate ?? estimate.rateT : estimate.rateT);
-  const manual = estimate.manualDiscountSummary;
-  const internalMaterialSubtotal = manual?.payer === "ACCOUNT_OWNER" ? Number(manual.material.subtotal) : numberValue(estimate.priceT);
-  const materialSaleSubtotal = estimate.dealerNetwork ? Number(estimate.order?.saleSubtotal ?? manual?.material.subtotal ?? estimate.networkBillingPriceT ?? 0) : internalDealer
-    ? estimate.order?.saleSubtotal ?? (manual?.payer === "CUSTOMER" ? Number(manual.material.subtotal) : numberValue(estimate.customerPriceT))
-    : internalMaterialSubtotal;
-  const estimatedCompanyProfit = roundMoney(materialSaleSubtotal - factoryRate);
+  const { factoryRate, materialSaleSubtotal, estimatedCompanyProfit } = company;
   const saleChannel = ownerIsDealer
     ? (estimate.dealerModeSnapshot === "INTERNAL" ? t("INTERNAL DEALER") : t("EXTERNAL DEALER"))
     : t("DIRECT CLIENT");
@@ -632,7 +623,7 @@ function AdminProfitability({
         <div>
           <div className="text-muted-foreground">{internalDealer ? t("Expected material profit") : t("Estimated material profit")}</div>
           <div className="font-medium">
-            {formatMoney((internalDealer || estimate.dealerNetwork) && estimate.materialProfits ? Number(estimate.materialProfits.expectedProfit) : estimatedCompanyProfit)}
+            {formatMoney(estimatedCompanyProfit)}
           </div>
         </div>
         {estimate.materialProfits && (
@@ -665,7 +656,7 @@ export function ReportFinancialSummary({
   showPaymentSchedule = true,
 }: {
   locale?: CompanyLocale;
-  estimate: EstimateWithRelations;
+  estimate: EstimateWithRelations & { reportAmounts?: EstimateReportAmounts };
   reportKind: EstimateReportKind;
   isAdmin?: boolean;
   isDealer?: boolean;
@@ -684,31 +675,13 @@ export function ReportFinancialSummary({
     (reportKind === "dealer-customer" ||
       reportKind === "dealer-customer-total") &&
     !customerCanSeePromotions(estimate);
-  const internalMaterial: MaterialTotals = {
-    discount: numberValue(estimate.discountAmount),
-    subtotal: numberValue(estimate.priceT),
-    taxRate: numberValue(estimate.taxRate),
-    taxAmount: numberValue(estimate.taxAmount),
-    total: numberValue(estimate.totalPayable),
-  };
-  const customerMaterial: MaterialTotals = {
-    discount: hideDealerPromotions
-      ? 0
-      : numberValue(estimate.customerDiscountAmount),
-    subtotal: numberValue(estimate.customerPriceT),
-    taxRate: numberValue(estimate.customerTaxRate),
-    taxAmount: numberValue(estimate.customerTaxAmount),
-    total: numberValue(estimate.customerTotalPayable),
-  };
+  const amounts = estimate.reportAmounts;
+  const internalMaterial = amounts?.internal;
+  const customerMaterial = amounts?.customer && hideDealerPromotions
+    ? { ...amounts.customer, discount: 0 } : amounts?.customer;
   const manualDiscount = hideDealerPromotions ? null : estimate.manualDiscountSummary;
-  const manualMaterial = manualDiscount?.payer === 'CUSTOMER' ? customerMaterial : internalMaterial;
-  if (manualDiscount) {
-    manualMaterial.taxAmount = Number(manualDiscount.material.tax);
-    manualMaterial.total = Number(manualDiscount.material.total);
-    manualMaterial.manualNetDiscount = Number(manualDiscount.material.netDiscount);
-  }
-  const serviceDiscount = Number(manualDiscount?.installation.discount ?? 0) + Number(manualDiscount?.permit.discount ?? 0) + Number(manualDiscount?.city.discount ?? 0);
-  const otherServiceDiscount = roundMoney(serviceDiscount - numberValue(manualDiscount?.installation.discount));
+  const serviceDiscount = manualDiscount ? amounts?.serviceDiscount ?? 0 : 0;
+  const otherServiceDiscount = manualDiscount ? amounts?.otherServiceDiscount ?? 0 : 0;
   const ownerIsDealer =
     reportKind === "dealer" ||
     reportKind === "dealer-customer" ||
@@ -725,24 +698,7 @@ export function ReportFinancialSummary({
   const externalDealerCharges = ownerIsDealer
     ? (estimate.customerChargesSummary ?? null)
     : null;
-  const installationTotal = numberValue(installationSummary?.installationTotal);
-  const permitFee = installationSummary?.permitIncluded
-    ? numberValue(installationSummary.permitFee)
-    : 0;
-  const cityFee = numberValue(installationSummary?.cityFee);
-  const sharedCharges = roundMoney(installationTotal + permitFee + cityFee);
-  const customerServiceCharges = externalDealerCharges
-    ? numberValue(externalDealerCharges.customerTotal) - (manualDiscount?.payer === "CUSTOMER" ? serviceDiscount : 0)
-    : sharedCharges - (manualDiscount?.payer === "CUSTOMER" ? serviceDiscount : 0);
-  const internalCharges = sharedCharges - (manualDiscount?.payer === "ACCOUNT_OWNER" ? serviceDiscount : 0);
-  const dealerMaterialProfit = roundMoney(
-    customerMaterial.subtotal - (customerMaterial.manualNetDiscount ?? 0) -
-      (internalMaterial.subtotal - (internalMaterial.manualNetDiscount ?? 0)),
-  );
-  const dealerServiceProfit = roundMoney(customerServiceCharges - internalCharges);
-  const serviceEarnings = internalDealerServiceEarnings({
-    dealerMode: estimate.dealerModeSnapshot, network: estimate.dealerNetwork, summary: estimate.customerChargesSummary,
-  });
+  const serviceEarnings = amounts?.serviceEarnings;
   const selection = fulfillmentForSummary(estimate);
   const hasInstallation = Boolean(installationSummary ||
     (estimate.installationJob && estimate.installationJob.status !== "CANCELED"));
@@ -751,18 +707,14 @@ export function ReportFinancialSummary({
   // A public total-only link already includes delivery and omits its individual price.
   const includesDelivery = deliveryTotal > 0 ||
     (projectTotalOnly && estimate.publicProjectTotal != null && fulfillment?.choice === "DELIVERY");
-  const internalProjectTotal = roundMoney(
-    internalMaterial.total + internalCharges + deliveryTotal,
-  );
-  const ownerProjectTotal = !ownerPricing ? internalProjectTotal : ownerPricing.total == null ? null
-    : roundMoney(numberValue(ownerPricing.total) + internalCharges + deliveryTotal);
-  const customerProjectTotal = roundMoney(
-    customerMaterial.total + customerServiceCharges + deliveryTotal,
-  );
+  const ownerProjectTotal = amounts?.ownerProjectTotal;
+  const customerProjectTotal = amounts?.customerProjectTotal;
   const selectedProjectTotal =
     projectTotalOnly && estimate.publicProjectTotal != null
       ? numberValue(estimate.publicProjectTotal)
-      : customerFacing ? customerProjectTotal : internalProjectTotal;
+      : customerFacing ? customerProjectTotal : amounts?.internalProjectTotal;
+  if (selectedProjectTotal == null || (!projectTotalOnly && (!amounts || !selectedMaterial)) ||
+    (comparisonView && (!customerMaterial || !internalMaterial || customerProjectTotal == null))) return null;
   const cityFeePending = Boolean(
     installationSummary?.permitIncluded && installationSummary.cityFee == null,
   );
@@ -815,12 +767,12 @@ export function ReportFinancialSummary({
             ) : comparisonView ? (
               <ComparativeMaterialSummary
                 locale={locale}
-                internal={internalMaterial}
-                customer={customerMaterial}
+                internal={internalMaterial!}
+                customer={customerMaterial!}
                 adminView={reportKind === "admin"}
               />
             ) : (
-              <SingleMaterialSummary locale={locale} totals={selectedMaterial} />
+              <SingleMaterialSummary locale={locale} totals={selectedMaterial!} />
             )}
           </div>
 
@@ -828,13 +780,14 @@ export function ReportFinancialSummary({
             <ExternalDealerChargesSummary
               locale={locale}
               summary={externalDealerCharges}
+              amounts={amounts!}
               comparison={comparisonView}
               discount={manualDiscount?.payer === "ACCOUNT_OWNER" ? serviceDiscount : 0}
               installationDiscount={manualDiscount?.payer === "ACCOUNT_OWNER" ? numberValue(manualDiscount.installation.discount) : 0}
               customerDiscount={manualDiscount?.payer === "CUSTOMER" ? serviceDiscount : 0}
             />
           ) : (
-            <InstallationSummary locale={locale} summary={installationSummary} discount={numberValue(manualDiscount?.installation.discount)} />
+            <InstallationSummary locale={locale} summary={installationSummary} amounts={amounts!} discount={numberValue(manualDiscount?.installation.discount)} />
           )}
         </div>
       )}
@@ -853,7 +806,7 @@ export function ReportFinancialSummary({
           <>
             <MoneyRow
               label={t(includesDelivery ? "Customer Project Total Including Delivery" : "Customer Project Total")}
-              value={formatMoney(customerProjectTotal)}
+              value={formatMoney(customerProjectTotal!)}
               strong
             />
             <MoneyRow label={materialProjectCostLabel(locale, ownerPricing, includesDelivery)}
@@ -895,20 +848,21 @@ export function ReportFinancialSummary({
       {showNetworkProfit ? (
         <NetworkProfitBreakdownCard locale={locale} breakdown={estimate.networkProfitBreakdown} isAdmin={isAdmin && reportKind === "admin"} participantProfits={participantProfits} dealerCompanyMaterialProfit={companyMaterial} />
       ) : canShowPersonalProfit && comparisonView && (estimate.dealerModeSnapshot === "INTERNAL" || estimate.dealerEarnings) ? (
-        <DealerEarningsSummaryCard locale={locale} earnings={estimate.dealerEarnings} serviceProfit={serviceEarnings.dealer} />
-      ) : canShowPersonalProfit && comparisonView && (
+        <DealerEarningsSummaryCard locale={locale} earnings={estimate.dealerEarnings} serviceProfit={serviceEarnings?.dealer} projectProfit={serviceEarnings?.dealerTotal} />
+      ) : canShowPersonalProfit && comparisonView && amounts?.profit && (
         <DealerProfitSummary
           locale={locale}
-          materialProfit={estimate.dealerNetwork?.materialProfit != null ? Number(estimate.dealerNetwork.materialProfit) : dealerMaterialProfit}
-          serviceProfit={estimate.dealerNetwork && !estimate.dealerNetwork.viewerIsOwner ? 0 : dealerServiceProfit}
+          materialProfit={amounts.profit.material}
+          serviceProfit={amounts.profit.services}
+          projectProfit={amounts.profit.total}
         />
       )}
 
       {!showNetworkProfit && companyMaterial && <DealerCompanyMaterialSummary locale={locale} profit={companyMaterial} />}
-      {!showNetworkProfit && reportKind === "admin" && estimate.subdealerEarnings && <DealerEarningsSummaryCard locale={locale} label={serviceEarnings.subdealer === undefined ? t("Subdealer material earnings") : t("Subdealer Profit")} earnings={estimate.subdealerEarnings} serviceProfit={serviceEarnings.subdealer} />}
+      {!showNetworkProfit && reportKind === "admin" && estimate.subdealerEarnings && <DealerEarningsSummaryCard locale={locale} label={serviceEarnings?.subdealer === undefined ? t("Subdealer material earnings") : t("Subdealer Profit")} earnings={estimate.subdealerEarnings} serviceProfit={serviceEarnings?.subdealer} projectProfit={serviceEarnings?.subdealerTotal} />}
 
-      {reportKind === "admin" && (
-        <AdminProfitability locale={locale} estimate={estimate} ownerIsDealer={ownerIsDealer} />
+      {reportKind === "admin" && amounts?.company && (
+        <AdminProfitability locale={locale} estimate={estimate} ownerIsDealer={ownerIsDealer} company={amounts.company} />
       )}
 
       {!(projectTotalOnly && includesDelivery) && !(customerFacing && estimate.dealerModeSnapshot === "EXTERNAL") && (

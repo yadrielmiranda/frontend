@@ -59,15 +59,24 @@ const profits = { expectedProfit: '180.00', realProfit: '200.00', netProfitD: '8
 const earnings = { planId: 1, planName: 'Saved plan', basis: 'REAL_PROFIT', percent: '20',
   label: 'Saved plan', status: 'CALCULATED', amount: '40.00' };
 function estimate(overrides = {}) {
+  const { serviceEarnings = { dealer: null, dealerTotal: null }, ...rest } = overrides;
   return { id: 1, number: 63, name: 'Fixture', user: { id: 3, username: 'dealer', role: { name: 'dealer' } },
     dealerModeSnapshot: 'INTERNAL', rateT: '120.00', priceT: '220.00', customerPriceT: '300.00',
     totalPayable: '220.00', customerTotalPayable: '300.00', taxRate: '0', customerTaxRate: '0',
-    dealerEarnings: earnings, materialProfits: profits, payments: [], ...overrides };
+    reportAmounts: {
+      internal: { subtotal: 220, taxRate: 0, taxAmount: 0, total: 220 },
+      customer: { subtotal: 300, taxRate: 0, taxAmount: 0, total: 300 },
+      internalProjectTotal: 220, customerProjectTotal: 300, ownerProjectTotal: 220,
+      company: { factoryRate: 120, materialSaleSubtotal: 300, estimatedCompanyProfit: 180 },
+      internalCharges: 1000, customerServiceCharges: 1600, serviceEarnings,
+    },
+    dealerEarnings: earnings, materialProfits: profits, payments: [], ...rest };
 }
 function order(overrides = {}) {
   return { id: 24, idEst: 1, units: 1, userId: 3, user: { username: 'dealer', role: { name: 'dealer' } },
     status: { name: 'Ordered' }, estimate: estimate(), createdAt: '2026-10-01T00:00:00.000Z',
     dealerModeSnapshot: 'INTERNAL', rate: '120.00', rateReal: '100.00', saleSubtotal: '300.00',
+    serviceEarnings: overrides.estimate?.reportAmounts.serviceEarnings ?? { dealer: null, dealerTotal: null },
     netProfit: '180.00', netProfitReal: '200.00', dealerEarnings: earnings, materialProfits: profits, ...overrides };
 }
 function orderView(value, canViewFinancials) {
@@ -224,7 +233,7 @@ const serviceCharges = { enabled: true, lines: [serviceLine], systemTotal: '1000
 const profitSection = (html, label = 'Dealer Profit') => html.match(new RegExp(`<section aria-label="${label}"[^>]*>[\\s\\S]*?</section>`))?.[0] ?? '';
 const network = { level: 'SUBDEALER', viewerIsOwner: false, rootMode: 'INTERNAL', payerType: 'CUSTOMER' };
 test('internal reports and orders add only the dealer increase to the supplied material earnings plan', () => {
-  const value = estimate({ customerChargesSummary: serviceCharges });
+  const value = estimate({ customerChargesSummary: serviceCharges, serviceEarnings: { dealer: 600, dealerTotal: 640 } });
   for (const html of [reportView(value, 'dealer'), orderView(order({ estimate: value }), false)]) {
     const card = profitSection(html);
     for (const expected of ['$640.00', 'Material:', '$40.00', 'Installation &amp; services:', '$600.00', 'before card processing fees']) assert.ok(card.includes(expected), expected);
@@ -233,13 +242,15 @@ test('internal reports and orders add only the dealer increase to the supplied m
   }
 });
 test('a company-funded installation discount does not reduce the dealer increase', () => {
-  const value = estimate({ customerChargesSummary: serviceCharges, manualDiscountSummary: { payer: 'CUSTOMER', scope: 'INSTALLATION', discount: '100',
+  const value = estimate({ customerChargesSummary: serviceCharges, serviceEarnings: { dealer: 600, dealerTotal: 640 },
+    manualDiscountSummary: { payer: 'CUSTOMER', scope: 'INSTALLATION', discount: '100',
     material: { tax: '0', total: '300', netDiscount: '0' }, installation: { discount: '100', total: '900' }, permit: { discount: '0', total: '0' }, city: { discount: '0', total: '0' } } });
   const card = profitSection(reportView(value, 'dealer'));
   assert.ok(card.includes('$640.00')); assert.ok(card.includes('$600.00')); assert.ok(!card.includes('$540.00'));
 });
 test('pending material keeps the known service increase visible without inventing a total', () => {
   const card = profitSection(reportView(estimate({ customerChargesSummary: serviceCharges,
+    serviceEarnings: { dealer: 600, dealerTotal: null },
     dealerEarnings: { ...earnings, status: 'PENDING_REAL_COST', amount: null } }), 'dealer'));
   assert.ok(card.includes('Profit pending confirmation')); assert.ok(card.includes('$600.00'));
   assert.ok(!card.includes('$640.00')); assert.ok(!card.includes('$0.00'));
@@ -250,11 +261,12 @@ test('missing or incomplete service charges remain pending, while a confirmed em
     const card = profitSection(reportView(estimate({ customerChargesSummary: summary }), 'dealer'));
     assert.ok(card.includes('Profit pending confirmation')); assert.ok(card.includes('$40.00')); assert.ok(!card.includes('$600.00')); assert.ok(!card.includes('$0.00'));
   }
-  const card = profitSection(reportView(estimate({ customerChargesSummary: { ...serviceCharges, lines: [], customerTotal: '0', systemTotal: '0' } }), 'dealer'));
+  const card = profitSection(reportView(estimate({ serviceEarnings: { dealer: 0, dealerTotal: 40 },
+    customerChargesSummary: { ...serviceCharges, lines: [], customerTotal: '0', systemTotal: '0' } }), 'dealer'));
   assert.ok(card.includes('$40.00')); assert.ok(card.includes('$0.00')); assert.ok(!card.includes('Pending'));
 });
 test('network parent keeps its material plan and does not acquire the owning subdealer service increase', () => {
-  const value = estimate({ dealerNetwork: network, customerChargesSummary: serviceCharges });
+  const value = estimate({ dealerNetwork: network, customerChargesSummary: serviceCharges, serviceEarnings: {} });
   for (const html of [reportView(value, 'dealer'), orderView(order({ estimate: value }), false)]) {
     assert.ok(profitSection(html, 'Dealer material earnings').includes('$40.00'));
     assert.equal(profitSection(html), '');
@@ -262,7 +274,8 @@ test('network parent keeps its material plan and does not acquire the owning sub
 });
 test('admin attributes service increases once, to the owning internal subdealer card', () => {
   const subdealerEarnings = { ...earnings, amount: '17' };
-  const value = estimate({ dealerNetwork: network, customerChargesSummary: serviceCharges, subdealerEarnings });
+  const value = estimate({ dealerNetwork: network, customerChargesSummary: serviceCharges, subdealerEarnings,
+    serviceEarnings: { subdealer: 600, subdealerTotal: 617 } });
   for (const html of [reportView(value, 'admin'), orderView(order({ estimate: value, subdealerEarnings }), true)]) {
     assert.ok(profitSection(html, 'Dealer material earnings').includes('$40.00'));
     const card = profitSection(html, 'Subdealer Profit');
@@ -270,12 +283,13 @@ test('admin attributes service increases once, to the owning internal subdealer 
   }
 });
 test('owning subdealer sees its mapped material plan plus its service increases', () => {
-  const value = estimate({ dealerNetwork: { ...network, viewerIsOwner: true }, customerChargesSummary: serviceCharges, dealerEarnings: { ...earnings, amount: '17' } });
+  const value = estimate({ dealerNetwork: { ...network, viewerIsOwner: true }, customerChargesSummary: serviceCharges,
+    serviceEarnings: { dealer: 600, dealerTotal: 617 }, dealerEarnings: { ...earnings, amount: '17' } });
   assert.ok(profitSection(reportView(value, 'dealer')).includes('$617.00'));
 });
 test('external distributor increases are never assigned to the internal upstream material plans', () => {
   const subdealerEarnings = { ...earnings, amount: '17' };
-  const value = estimate({ dealerModeSnapshot: 'EXTERNAL', dealerNetwork: { ...network, level: 'DISTRIBUTOR' }, customerChargesSummary: serviceCharges, subdealerEarnings });
+  const value = estimate({ dealerModeSnapshot: 'EXTERNAL', dealerNetwork: { ...network, level: 'DISTRIBUTOR' }, customerChargesSummary: serviceCharges, subdealerEarnings, serviceEarnings: {} });
   for (const html of [reportView(value, 'admin'), orderView(order({ dealerModeSnapshot: 'INTERNAL', estimate: value, subdealerEarnings }), true)]) {
     assert.equal(profitSection(html), ''); assert.equal(profitSection(html, 'Subdealer Profit'), '');
     assert.ok(profitSection(html, 'Subdealer material earnings').includes('$17.00'));

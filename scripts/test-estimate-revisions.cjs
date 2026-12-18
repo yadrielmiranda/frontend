@@ -320,6 +320,19 @@ test('missing capabilities keep customer and original removal controls hidden', 
   assert.equal(all(f.render(), node => node.type === 'RevisionCustomerDetails').length, 0);
   assert.ok(!text(f.render()).includes('Remove Piece'));
 });
+test('the comparison renders the server-provided differences with only the permitted amounts', () => {
+  const restricted = { ...revision, id: 8, status: 'APPLIED',
+    original: { paymentsVisible: false, customerProjectTotal: '200.00' },
+    revised: { paymentsVisible: false, customerProjectTotal: '201.00' },
+    differences: { customerProjectTotal: '1.00' } };
+  const f = client({ current: { ...revision, differences: { projectTotal: '-3.21', balance: '0.00' } },
+    history: [restricted] });
+  const [current, history] = all(f.render(), node => node.type?.name === 'Totals').map(node => text(node.type(node.props)));
+  assert.match(current, /Change in total payable: -\$3\.21/);
+  assert.match(current, /Remaining balance/);
+  assert.match(history, /Change in customer project total: \$1\.00/);
+  assert.doesNotMatch(history, /Remaining balance|Payments already credited|Total payable to company/);
+});
 test('history is read-only even when the server actor can edit the active revision', () => {
   const f = client({}, {}, { readOnly: true });
   for (const forbidden of ['Add Piece', 'Modify Piece', 'Remove Piece', 'Cancel revision', 'Accept revision']) assert.ok(!text(f.render()).includes(forbidden), forbidden);

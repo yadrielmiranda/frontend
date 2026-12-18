@@ -336,7 +336,8 @@ test("The empty list offers a single first-estimate link only to eligible client
 test("Language changes preserve raw filter values, scoped rows, role access and prices", async () => {
   const owner = { id: 12, username: "Ana", role: { name: "client" } };
   const estimates = [
-    { ...sample[0], id: 41, idUser: owner.id, user: owner, name: "Eco Windows", priceT: "125.50" },
+    { ...sample[0], id: 41, idUser: owner.id, user: owner, name: "Eco Windows", priceT: "125.50",
+      listAmounts: { material: "125.50", tax: "0.00", services: null } },
     { ...sample[0], id: 42, idUser: owner.id, user: owner, status: { name: "Project hold" } },
     { ...sample[0], id: 43, idUser: 9, user: { ...owner, id: 9, username: "Luis" } },
   ];

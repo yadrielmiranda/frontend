@@ -171,6 +171,7 @@ const energyResponse = (overrides = {}) => ({ schemaVersion: 1, status: "AVAILAB
 const response = (price = 100) => ({ idFC: initial.idFC, price, subtotal: price * 2, netProfitD: price / 2,
   customerPrice: price * 1.25, customerSubtotal: price * 2.5,
   regularPrice: price + 10, regularCustomerPrice: (price + 10) * 1.25,
+  regularSubtotal: ((price + 10) * 2).toFixed(2), regularCustomerSubtotal: ((price + 10) * 2.5).toFixed(2),
   promotionSnapshot: { label: "Test promotion" }, highBottom: false,
   highBottomPercent: null, muntin: null, panelCount: 2, dpPosPsf: "70", dpNegPsf: "-80",
   energyRatingId: 11, energySnapshot: energyResponse() });
@@ -490,6 +491,8 @@ for (const revision of [false, true]) {
     await f.resolve(0); await done;
     assert.equal(f.form.getValues("price"), 100); assert.equal(f.form.getValues("subtotal"), 200);
     assert.equal(f.form.getValues("customerPrice"), 125); assert.equal(f.form.getValues("total"), 250);
+    assert.equal(f.form.getValues("regularSubtotal"), "220.00");
+    assert.equal(f.form.getValues("regularCustomerSubtotal"), "275.00");
     assert.equal(f.form.getValues("dpPosPsf"), 70); assert.equal(f.form.getValues("dpNegPsf"), -80);
     const results = f.resultsHtml();
     for (const [key, value] of [["uFactor", "1.053"], ["shgc", "0.608"], ["vlt", "0.709"]]) {

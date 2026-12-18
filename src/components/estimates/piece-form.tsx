@@ -63,7 +63,6 @@ import {
   DimensionParseError,
   formatPsf,
 } from "@/lib/dimensions";
-import { roundMoney } from "@/lib/formatters";
 import { halfEyebrowHeightError } from "@/lib/half-eyebrow";
 import { formatEnergyValue, type EnergySelection } from "@/lib/energy-ratings";
 
@@ -503,13 +502,13 @@ export function PieceForm({
       ? Number(pieceValues.regularCustomerPrice)
       : undefined;
   const originalLinePrice =
-    originalUnitPrice == null
+    originalUnitPrice == null || pieceValues.regularSubtotal == null
       ? undefined
-      : originalUnitPrice * Number(pieceValues.qty || 1);
+      : Number(pieceValues.regularSubtotal);
   const originalCustomerLinePrice =
-    originalCustomerUnitPrice == null
+    originalCustomerUnitPrice == null || pieceValues.regularCustomerSubtotal == null
       ? undefined
-      : originalCustomerUnitPrice * Number(pieceValues.qty || 1);
+      : Number(pieceValues.regularCustomerSubtotal);
   const hasResults =
     Number(price || 0) > 0 ||
     (originalUnitPrice != null && originalUnitPrice > 0);
@@ -2498,15 +2497,11 @@ export function PieceForm({
           );
       if (!isCurrentCalculation()) return;
 
-      const unitPrice = roundMoney(Number(calculated.price) || 0);
-      const lineSubtotal = roundMoney(Number(calculated.subtotal) || 0);
-      const dealerProfitLine = roundMoney(Number(calculated.netProfitD) || 0);
-      const customerSubtotalLine = roundMoney(
-        Number(calculated.customerSubtotal) || 0,
-      );
-      const customerUnitPrice = roundMoney(
-        Number(calculated.customerPrice) || 0,
-      );
+      const unitPrice = Number(calculated.price);
+      const lineSubtotal = Number(calculated.subtotal);
+      const dealerProfitLine = Number(calculated.netProfitD ?? 0);
+      const customerSubtotalLine = Number(calculated.customerSubtotal ?? 0);
+      const customerUnitPrice = Number(calculated.customerPrice ?? 0);
 
       setValue("price", unitPrice);
       setValue("subtotal", lineSubtotal);
@@ -2522,6 +2517,8 @@ export function PieceForm({
       setValue("customerPrice", customerUnitPrice);
       // Mantiene la comparación alineada con el último cálculo del servidor.
       setValue("regularPrice", calculated.regularPrice ?? unitPrice);
+      setValue("regularSubtotal", calculated.regularSubtotal ?? null);
+      setValue("regularCustomerSubtotal", calculated.regularCustomerSubtotal ?? null);
       setValue(
         "regularCustomerPrice",
         calculated.regularCustomerPrice ?? customerUnitPrice,

@@ -1,18 +1,19 @@
 import type { CompanyLocale } from "@/components/company/company-content";
 import { summaryText } from "@/lib/estimate-financial-language";
-import { formatMoney, roundMoney } from "@/lib/formatters";
+import { formatMoney } from "@/lib/formatters";
 
 export function DealerProfitSummary({
   locale = "en",
   materialProfit,
   serviceProfit,
+  projectProfit,
 }: {
   locale?: CompanyLocale;
   materialProfit: number;
   serviceProfit: number;
+  projectProfit: number;
 }) {
   const t = summaryText(locale);
-  const projectProfit = roundMoney(materialProfit + serviceProfit);
 
   return (
     <section

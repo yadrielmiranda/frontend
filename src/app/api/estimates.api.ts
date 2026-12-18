@@ -25,6 +25,8 @@ export interface CalculatedPiece extends CreatePieceData {
   customerPrice: number;
   regularPrice?: number | string;
   regularCustomerPrice?: number | string;
+  regularSubtotal?: string | null;
+  regularCustomerSubtotal?: string | null;
   promotionSnapshot?: unknown;
   customerSubtotal: number;
   netProfitD: number;
@@ -377,15 +379,27 @@ export function getEstimateCustomerCharges(estimateId: number) {
   );
 }
 
+type SystemCustomerChargeInput = {
+  source: Exclude<EstimateCustomerChargeSource, "CUSTOM">;
+  sourceRefId?: number | null;
+  pricingMode: EstimateCustomerChargePricingMode;
+  value: number;
+  usedInCustomerQuote: boolean;
+};
+
+export function previewSystemCustomerCharge(
+  estimateId: number,
+  data: SystemCustomerChargeInput,
+) {
+  return apiFetch<{ customerAmount: string | null }>(
+    `/api/estimates/${estimateId}/customer-charges/system/preview`,
+    { method: "POST", body: data },
+  );
+}
+
 export function saveSystemCustomerCharge(
   estimateId: number,
-  data: {
-    source: Exclude<EstimateCustomerChargeSource, "CUSTOM">;
-    sourceRefId?: number | null;
-    pricingMode: EstimateCustomerChargePricingMode;
-    value: number;
-    usedInCustomerQuote: boolean;
-  },
+  data: SystemCustomerChargeInput,
 ) {
   return apiFetch<EstimateCustomerChargeSummary>(
     `/api/estimates/${estimateId}/customer-charges/system`,
@@ -424,8 +438,9 @@ export function deleteEstimateCustomerCharge(
   );
 }
 
-export function getEstimateDiscount(id: number) {
+export function getEstimateDiscount(id: number, customerTaxPercent?: number) {
   return apiFetch<Pick<EstimateWithRelations, "installationJob" | "installationSummary" | "installationAllowsMaterialEdit"> & {
+    editorAmounts?: EstimateWithRelations['editorAmounts'];
     materialPricing?: import('@/lib/material-pricing').MaterialPricingColumn[];
     networkProfitBreakdown?: import('@/lib/network-profit-breakdown').NetworkProfitBreakdown | null;
     dealerCompanyMaterialProfit?: import('@/lib/network-profit-breakdown').DealerCompanyMaterialProfit;
@@ -435,7 +450,7 @@ export function getEstimateDiscount(id: number) {
     dealerEarnings: import('@/lib/dealer-earnings').DealerEarningsSummary | null;
     subdealerEarnings?: import('@/lib/dealer-earnings').DealerEarningsSummary | null;
     paymentSchedule: import('@/lib/payment-plan').PaymentSchedule | null;
-  }>(`/api/estimates/${id}/discount`, { cache: 'no-store' });
+  }>(`/api/estimates/${id}/discount`, { cache: 'no-store', query: { customerTaxPercent } });
 }
 export function updateEstimateDiscount(id: number, body: import('@/lib/estimate-discount').EstimateDiscountUpdate | { scope?: import('@/lib/estimate-discount').EstimateDiscountScope; type?: 'PERCENTAGE' | 'AMOUNT'; value: number }) {
   return apiFetch<EstimateWithRelations>(`/api/estimates/${id}/discount`, { method: 'PATCH', body });

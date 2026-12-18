@@ -17,7 +17,7 @@ import { RevisionCustomerComparison, RevisionCustomerDetails, revisionCustomerCh
 import {
   beginMaterialRevision, calculateMaterialRevisionPiece, decideMaterialRevision, getMaterialRevisions,
   removeMaterialRevisionItem, removeMaterialRevisionPiece, saveMaterialRevisionCustomer, saveMaterialRevisionPiece, submitMaterialRevision,
-  type MaterialRevision, type MaterialRevisionItem, type MaterialRevisionsData, type MaterialRevisionSummary,
+  type MaterialRevision, type MaterialRevisionItem, type MaterialRevisionsData, type MaterialRevisionDifferences,
 } from "@/app/api/material-revisions.api";
 
 type Catalogs = Pick<PieceFormProps, "productsWithBrands" | "systemsWithConfigs" | "frameColors" | "crystals" | "tints" | "coatings" | "privacies" | "muntinPatterns" | "muntinTypes">;
@@ -30,20 +30,22 @@ const statusText: Record<MaterialRevision["status"], string> = {
 const date = (value: string) => new Date(value).toLocaleString();
 const panel = "rounded-lg border bg-white p-4 sm:p-6";
 
-function Totals({ before, after, dealerPricing }: { before: MaterialRevisionSummary; after: MaterialRevisionSummary | null; dealerPricing: boolean }) {
+function Totals({ revision, dealerPricing }: { revision: MaterialRevision; dealerPricing: boolean }) {
   const { locale } = usePortalLanguage();
-  if (!after) return null;
-  const rows: Array<[string, keyof MaterialRevisionSummary]> = [
+  const { original: before, revised: after, differences } = revision;
+  if (!before || !after || !differences) return null;
+  const totalDifference = after.paymentsVisible === false ? differences.customerProjectTotal : differences.projectTotal;
+  const rows: Array<[string, keyof MaterialRevisionDifferences]> = [
     ["Material", "material"], ["Installation and services", "installation"], ["Permit and city fees", "servicesAndFees"],
     [dealerPricing ? "Total payable to company" : "Project total", "projectTotal"],
-    ...(dealerPricing ? [["Customer project total", "customerProjectTotal"] as [string, keyof MaterialRevisionSummary]] : []),
+    ...(dealerPricing ? [["Customer project total", "customerProjectTotal"] as [string, keyof MaterialRevisionDifferences]] : []),
     ["Payments already credited", "paid"], ["Approved credit", "approvedCredit"], ["Remaining balance", "balance"],
   ];
   return <div className="overflow-x-auto"><table className="w-full text-sm"><caption className="mb-3 text-left text-lg font-semibold">Revised project totals</caption>
     <thead><tr className="border-b"><th className="pb-2 text-left">Amount</th><th className="pb-2 pl-3 text-right">Current</th><th className="pb-2 pl-3 text-right">Revised</th><th className="pb-2 pl-3 text-right">Difference</th></tr></thead>
-    <tbody>{rows.filter(([, key]) => before[key] != null && after[key] != null).map(([label, key]) => <tr key={key} className={`border-b ${key === "projectTotal" || key === "balance" ? "font-semibold" : ""}`}><td className="py-3 pr-3">{label}</td>
-      <td className="py-3 pl-3 text-right">{money(before[key] as string)}</td><td className="py-3 pl-3 text-right">{money(after[key] as string)}</td><td className="py-3 pl-3 text-right">{money(Number(after[key]) - Number(before[key]))}</td></tr>)}</tbody></table>
-    <p className="mt-4 font-medium">{after.paymentsVisible === false ? "Change in customer project total" : "Change in total payable"}: {money(after.paymentsVisible === false ? Number(after.customerProjectTotal) - Number(before.customerProjectTotal) : Number(after.projectTotal) - Number(before.projectTotal))}</p>
+    <tbody>{rows.filter(([, key]) => differences[key] != null).map(([label, key]) => <tr key={key} className={`border-b ${key === "projectTotal" || key === "balance" ? "font-semibold" : ""}`}><td className="py-3 pr-3">{label}</td>
+      <td className="py-3 pl-3 text-right">{money(before[key])}</td><td className="py-3 pl-3 text-right">{money(after[key])}</td><td className="py-3 pl-3 text-right">{money(differences[key])}</td></tr>)}</tbody></table>
+    {totalDifference != null && <p className="mt-4 font-medium">{after.paymentsVisible === false ? "Change in customer project total" : "Change in total payable"}: {money(totalDifference)}</p>}
     {Number(after.creditBalance) > 0 && <p className="mt-2 text-sm">Credit balance: {money(after.creditBalance)}. No refund is issued automatically.</p>}
     {after.provisionalInstallation && <p className="mt-2 text-sm text-muted-foreground">Installation is provisional until measurement and installation quote approval are complete. New units remain pending measurement.</p>}
     {after.customerTotalIncomplete && <p className="mt-2 text-sm text-muted-foreground">The customer total includes only charges currently available in the project.</p>}
@@ -281,7 +283,7 @@ export function MaterialRevisionClient({ initialData, readOnly = false, ...catal
         <Button asChild variant="outline"><Link href={`/installations/${data.installationId}`}>View installation</Link></Button>
       </section>}
       <h3 className="text-lg font-semibold">Review changes</h3>
-      <Totals before={current.original} after={current.revised} dealerPricing={data.dealerPricing} />
+      <Totals revision={current} dealerPricing={data.dealerPricing} />
       {(canEdit || canApprove) && (current.items.length > 0 || customerChanged) && <div className="space-y-4 border-t pt-4">
         <label className="flex items-start gap-3 text-sm"><input type="checkbox" className="mt-1" disabled={busy || customerDirty || !reviewToken} checked={accepted} onChange={event => setAcceptedToken(event.target.checked && reviewToken ? reviewToken : null)} /><span>{data.isOwner ? "I accept the listed customer details, piece changes, quantities, installation and updated project total." : "I have reviewed the listed changes and totals and will submit them to the estimate owner for approval."}</span></label>
         {current.requiresSignature && <p className="text-sm text-muted-foreground">A signed agreement already exists. These changes will not apply until the customer signs the updated agreement.</p>}
@@ -297,7 +299,7 @@ export function MaterialRevisionClient({ initialData, readOnly = false, ...catal
       </div>}
     </section>}
     {data.history.length > 0 && <section className={`${panel} space-y-4`}><h2 className="text-xl font-semibold">Revision history</h2>{data.history.map(revision => <details key={revision.id} className="rounded-lg border p-4"><summary className="cursor-pointer font-medium">Revision {revision.version} · {statusText[revision.status]} · {date(revision.appliedAt ?? revision.closedAt ?? revision.createdAt)}</summary>
-      <div className="mt-4 space-y-4"><p className="whitespace-pre-wrap text-sm">{revision.reason}</p><RevisionCustomerComparison before={revision.originalCustomer} after={revision.customer} />{revision.items.map(item => itemCard(item, false))}<Totals before={revision.original} after={revision.revised} dealerPricing={data.dealerPricing} /></div>
+      <div className="mt-4 space-y-4"><p className="whitespace-pre-wrap text-sm">{revision.reason}</p><RevisionCustomerComparison before={revision.originalCustomer} after={revision.customer} />{revision.items.map(item => itemCard(item, false))}<Totals revision={revision} dealerPricing={data.dealerPricing} /></div>
     </details>)}</section>}
     {editor && current && canEdit && <PieceModal {...catalogs} open locale={locale}
       onOpenChange={open => { if (!open && !busy) setEditor(null); }}

@@ -24,12 +24,14 @@ type PieceReportCardProps = {
       showPrices: false;
       unitPrice?: never;
       originalUnitPrice?: never;
+      originalSubtotal?: never;
       subtotal?: never;
     }
   | {
       showPrices?: true;
       unitPrice: number;
       originalUnitPrice?: number;
+      originalSubtotal?: string | null;
       subtotal: number;
     }
 );
@@ -220,9 +222,9 @@ export function PieceReportCard(props: PieceReportCardProps) {
                       locale={locale}
                       amount={props.subtotal}
                       originalAmount={
-                        props.originalUnitPrice == null
+                        props.originalUnitPrice == null || props.originalSubtotal == null
                           ? undefined
-                          : props.originalUnitPrice * piece.qty
+                          : Number(props.originalSubtotal)
                       }
                     />
                   }

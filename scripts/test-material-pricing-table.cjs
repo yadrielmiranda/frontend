@@ -96,6 +96,12 @@ const estimate = {
   user: { role: { name: 'dealer' } }, dealerModeSnapshot: 'EXTERNAL', dealerNetwork: { level: 'DISTRIBUTOR', canAssist: true },
   priceT: '1300.00', totalPayable: '1391.00', taxRate: '0.07', taxAmount: '91.00',
   customerPriceT: '1500.00', customerTaxRate: '0.07', customerTaxAmount: '105.00', customerTotalPayable: '1605.00',
+  reportAmounts: {
+    internal: { subtotal: 1300, taxRate: 0.07, taxAmount: 91, total: 1391 },
+    customer: { subtotal: 1500, taxRate: 0.07, taxAmount: 105, total: 1605 },
+    internalProjectTotal: 1391, ownerProjectTotal: 1391, customerProjectTotal: 1605,
+    profit: { material: 200, services: 0, total: 200 },
+  },
   materialPricing: full,
 };
 const report = props => renderToStaticMarkup(React.createElement(ReportFinancialSummary, { estimate, ...props }));
@@ -119,7 +125,14 @@ const pricing = [
   column('CUSTOMER', 'Customer Sample', '14038.53', '0.07', '982.70', '15021.23'),
 ];
 const distributorEstimate = {
-  ...estimate, priceT: '13470.75', totalPayable: '14413.70', taxAmount: '942.95',
+  ...estimate,
+  priceT: '13470.75', totalPayable: '14413.70', taxAmount: '942.95',
+  reportAmounts: {
+    internal: { subtotal: 13470.75, taxRate: 0.07, taxAmount: 942.95, total: 14413.70 },
+    customer: { subtotal: 14038.53, taxRate: 0.07, taxAmount: 982.70, total: 15021.23 },
+    internalProjectTotal: 14413.70, ownerProjectTotal: 14413.70, customerProjectTotal: 15021.23,
+    profit: { material: 567.78, services: 0, total: 567.78 },
+  },
   customerPriceT: '14038.53', customerTaxAmount: '982.70', customerTotalPayable: '15021.23',
   dealerNetwork: { level: 'DISTRIBUTOR', canAssist: true, viewerIsOwner: true, materialProfit: '567.78' },
   materialPricing: [{ ...pricing[2], isYourCost: true }, pricing[3]],
@@ -161,10 +174,19 @@ assert.match(text(fullView), /\$6,236\.47/);
 
 const { EstimateFinancialSummary } = load(path.join(src, 'components/estimates/estimate-financial-summary.tsx'));
 const editor = props => renderToStaticMarkup(React.createElement(EstimateFinancialSummary, {
-  ownerRole: 'dealer', dealerMode: 'EXTERNAL', dealerNetwork: estimate.dealerNetwork, materialPricing: full,
-  materialSummary: { totalUnits: 1, pieceBreakdown: {}, subtotal: 1300, taxAmount: 91, totalPayable: 1391,
-    dealerTotal: 1500, dealerTaxAmount: 105, dealerGrandTotal: 1605, dealerProfit: 200 },
-  taxRate: 0.07, customerTaxRatePercent: 7, ownerIsTaxExempt: false, ...props,
+  ownerRole: 'dealer', dealerMode: 'EXTERNAL', ownerIsTaxExempt: false, dealerNetwork: estimate.dealerNetwork, materialPricing: full,
+  materialSummary: { totalUnits: 1, pieceBreakdown: {} },
+  amounts: {
+    proposed: false, internalProjectTotal: 1391, customerProjectTotal: 1605,
+    deliveryTotal: 0, installationTotal: 0, installationBase: 0, permitFee: 0, cityFee: null, extras: [],
+    retainedDeposit: 0, systemServices: 0, customerServices: 0, serviceDiscount: 0,
+    internal: { subtotal: 1300, taxAmount: 91, taxRate: 0.07, total: 1391,
+      beforePromotion: 1300, discount: 0, manualNetDiscount: 0, afterDiscount: 1300 },
+    customer: { subtotal: 1500, taxAmount: 105, taxRate: 0.07, total: 1605,
+      beforePromotion: 1500, discount: 0, manualNetDiscount: 0, afterDiscount: 1500 },
+    profit: { material: 200, services: 0, total: 200 }, serviceEarnings: {},
+  },
+  ...props,
 }));
 assert.match(editor({ isAdmin: true }), projectedTable);
 const scopedEditor = editor({ isDealer: true, materialPricing: full.slice(1).map((col, i) => ({ ...col, isYourCost: i === 0 })) });

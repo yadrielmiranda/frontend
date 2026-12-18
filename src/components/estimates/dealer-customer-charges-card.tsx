@@ -24,10 +24,11 @@ import {
   createDealerCustomerCharge,
   deleteEstimateCustomerCharge,
   getEstimateCustomerCharges,
+  previewSystemCustomerCharge,
   saveSystemCustomerCharge,
   updateDealerCustomerCharge,
 } from "@/app/api/estimates.api";
-import { formatMoney, roundMoney } from "@/lib/formatters";
+import { formatMoney } from "@/lib/formatters";
 import { cn } from "@/lib/utils";
 import type {
   DealerMode,
@@ -55,25 +56,6 @@ function initialPricingValue(
     return "0";
   }
   return pricingValue == null ? "" : String(numberValue(pricingValue));
-}
-
-function customerPricePreview(
-  line: EstimateCustomerChargeSummaryLine,
-  mode: UiPricingMode,
-  rawValue: string,
-) {
-  const systemAmount =
-    line.systemAmount == null ? null : numberValue(line.systemAmount);
-  const value = Number(rawValue);
-
-  if (mode === "SAME") return systemAmount;
-  if (!Number.isFinite(value) || value < 0) return null;
-  if (mode === "FINAL") return roundMoney(value);
-  if (systemAmount === null) return null;
-  if (mode === "PERCENTAGE") {
-    return roundMoney(systemAmount * (1 + value / 100));
-  }
-  return roundMoney(systemAmount + value);
 }
 
 function SystemChargeRow({
@@ -117,7 +99,6 @@ function SystemChargeRow({
     internalDealer,
   ]);
 
-  const preview = customerPricePreview(line, mode, value);
   const numericValue = Number(value);
   const needsValue = mode !== "SAME";
   const invalidValue =
@@ -126,15 +107,50 @@ function SystemChargeRow({
   const derivedModeBlocked =
     costPending && (mode === "PERCENTAGE" || mode === "AMOUNT");
 
+  const input = useMemo(() => ({
+    source: line.source as Exclude<typeof line.source, "CUSTOM">,
+    sourceRefId: line.sourceRefId,
+    pricingMode: mode,
+    value: mode === "SAME" ? 0 : numericValue,
+    usedInCustomerQuote: internalDealer || usedInCustomerQuote,
+  }), [line, mode, numericValue, internalDealer, usedInCustomerQuote]);
+  const changed = editable && (mode !== initialMode ||
+    (needsValue && numericValue !== Number(initialPricingValue(line.pricingMode, line.pricingValue, internalDealer))));
+  const shouldPreview = changed && input.usedInCustomerQuote && !busy && !invalidValue && !derivedModeBlocked;
+  const [quote, setQuote] = useState<{
+    estimateId: number;
+    line: EstimateCustomerChargeSummaryLine;
+    input: typeof input;
+    amount: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!shouldPreview) return;
+    let current = true;
+    const timer = setTimeout(async () => {
+      try {
+        const { customerAmount } = await previewSystemCustomerCharge(estimateId, input);
+        if (current) setQuote({ estimateId, line, input, amount: customerAmount });
+      } catch {
+        // Keep the price pending. Save independently revalidates the current quote.
+        if (current) setQuote(null);
+      }
+    }, 300);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [estimateId, line, input, shouldPreview]);
+
+  const preview = !changed
+    ? line.customerAmount
+    : shouldPreview && quote?.estimateId === estimateId && quote.line === line && quote.input === input
+      ? quote.amount
+      : null;
+
   const save = async () => {
     if (!editable || busy || invalidValue || derivedModeBlocked) return;
-    const saved = await runMutation(() => saveSystemCustomerCharge(estimateId, {
-        source: line.source as Exclude<typeof line.source, "CUSTOM">,
-        sourceRefId: line.sourceRefId,
-        pricingMode: mode,
-        value: mode === "SAME" ? 0 : numericValue,
-        usedInCustomerQuote: internalDealer || usedInCustomerQuote,
-      }));
+    const saved = await runMutation(() => saveSystemCustomerCharge(estimateId, input));
     if (saved) toast.success("Customer price saved.");
   };
 
@@ -203,7 +219,7 @@ function SystemChargeRow({
                 ? "Not used"
                 : preview == null
                   ? "Pending"
-                  : formatMoney(preview)}
+                  : formatMoney(numberValue(preview))}
             </p>
           </div>
         </div>
@@ -287,7 +303,7 @@ function SystemChargeRow({
       {usedInCustomerQuote &&
         preview !== null &&
         line.systemAmount !== null &&
-        preview < numberValue(line.systemAmount) && (
+        numberValue(preview) < numberValue(line.systemAmount) && (
           <p className="text-xs font-medium text-amber-800">
             Customer price is below your cost.
           </p>

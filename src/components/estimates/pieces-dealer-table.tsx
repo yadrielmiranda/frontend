@@ -175,8 +175,11 @@ export function PiecesDealerTable({
                   ? Number(currentPieceData.regularCustomerPrice)
                   : undefined;
 
-              const customerLineTotal = Number(currentPieceData.total) || 0;
-              const customerUnitPrice = qty > 0 ? customerLineTotal / qty : 0;
+              const customerLineTotal = Number(currentPieceData.customerSubtotal);
+              const customerUnitPrice = Number(currentPieceData.customerPrice);
+              const originalCustomerSubtotal = currentPieceData.regularCustomerSubtotal == null
+                ? undefined
+                : Number(currentPieceData.regularCustomerSubtotal);
 
               const markupPercent = Number(currentPieceData.dealerMarkup) || 0;
 
@@ -324,11 +327,7 @@ export function PiecesDealerTable({
                               <PromotionPrice
                                 locale={locale}
                                 amount={customerLineTotal}
-                                originalAmount={
-                                  originalCustomerUnitPrice == null
-                                    ? undefined
-                                    : originalCustomerUnitPrice * qty
-                                }
+                                originalAmount={originalCustomerSubtotal}
                                 formatValue={formatCurrency}
                               />
                             </p>
@@ -417,11 +416,7 @@ export function PiecesDealerTable({
                       <PromotionPrice
                         locale={locale}
                         amount={customerLineTotal}
-                        originalAmount={
-                          originalCustomerUnitPrice == null
-                            ? undefined
-                            : originalCustomerUnitPrice * qty
-                        }
+                        originalAmount={originalCustomerSubtotal}
                         formatValue={formatCurrency}
                       />
                     </td>

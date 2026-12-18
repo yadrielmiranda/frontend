@@ -30,7 +30,7 @@ const actualFiles = new Set([
   'lib/estimate-fulfillment-policy.ts',
   'components/estimates/estimate-fulfillment-summary.tsx', 'components/estimates/estimate-fulfillment-copy.ts',
   'lib/estimate-payment-language.ts',
-  'lib/estimate-financial-language.ts', 'lib/rbac.ts', 'lib/dealer-service-earnings.ts', 'lib/customer-charge-additions.ts',
+  'lib/estimate-financial-language.ts', 'lib/rbac.ts', 'lib/customer-charge-additions.ts',
   'components/estimates/network-profit-breakdown-card.tsx',
   'components/estimates/material-profit-provisional-label.tsx',
 ]);
@@ -73,10 +73,18 @@ const breakdown = {
 };
 const earnings = { status: 'CALCULATED', amount: '135', basis: 'AVAILABLE_PROFIT', percent: '100', label: 'Profit' };
 const financialProps = {
-  ownerRole: 'dealer', dealerMode: 'INTERNAL', dealerEarnings: earnings, subdealerEarnings: earnings,
-  ownerIsTaxExempt: false, taxRate: 0, customerTaxRatePercent: 0,
-  materialSummary: { totalUnits: 1, pieceBreakdown: {}, subtotal: 1000, taxAmount: 0, totalPayable: 1000,
-    dealerTotal: 1200, dealerTaxAmount: 0, dealerGrandTotal: 1200, dealerProfit: 200 },
+  ownerRole: 'dealer', dealerMode: 'INTERNAL', ownerIsTaxExempt: false, dealerEarnings: earnings, subdealerEarnings: earnings,
+  materialSummary: { totalUnits: 1, pieceBreakdown: {} },
+  amounts: {
+    proposed: false, internalProjectTotal: 1000, customerProjectTotal: 1200,
+    deliveryTotal: 0, installationTotal: 0, installationBase: 0, permitFee: 0, cityFee: null, extras: [],
+    retainedDeposit: 0, systemServices: 0, customerServices: 0, serviceDiscount: 0,
+    internal: { subtotal: 1000, taxAmount: 0, taxRate: 0, total: 1000,
+      beforePromotion: 1000, discount: 0, manualNetDiscount: 0, afterDiscount: 1000 },
+    customer: { subtotal: 1200, taxAmount: 0, taxRate: 0, total: 1200,
+      beforePromotion: 1200, discount: 0, manualNetDiscount: 0, afterDiscount: 1200 },
+    profit: { material: 200, services: 0, total: 200 }, serviceEarnings: {},
+  },
   installationJob: null, customerChargesSummary: null, networkProfitBreakdown: breakdown,
 };
 const estimate = {
@@ -85,6 +93,12 @@ const estimate = {
   priceT: 1000, taxRate: 0, taxAmount: 0, totalPayable: 1000,
   customerPriceT: 1200, customerTaxRate: 0, customerTaxAmount: 0, customerTotalPayable: 1200,
   rateT: 800, networkProfitBreakdown: breakdown,
+  reportAmounts: {
+    internal: { subtotal: 1000, taxRate: 0, taxAmount: 0, total: 1000 },
+    customer: { subtotal: 1200, taxRate: 0, taxAmount: 0, total: 1200 },
+    internalProjectTotal: 1000, customerProjectTotal: 1200, ownerProjectTotal: 1000,
+    company: { factoryRate: 800, materialSaleSubtotal: 1200, estimatedCompanyProfit: 400 },
+  },
 };
 const orderProps = {
   order: { number: '2000', estimate, user: estimate.user, dealerModeSnapshot: 'INTERNAL',
@@ -343,7 +357,7 @@ test('saving a discount and approving an installation quote replace the complete
   for (const name of ['onDiscountSaved', 'refreshAfterQuoteApproval']) {
     let state;
     const updated = { ...estimate, networkProfitBreakdown: { ...breakdown, company: { ...breakdown.company, expectedTotal: amount(999) } },
-      dealerCompanyMaterialProfit: { material: amount(66.73) }, pieces: [] };
+      dealerCompanyMaterialProfit: { material: amount(66.73) }, editorAmounts: financialProps.amounts, pieces: [] };
     const scope = { estimate, getEstimate: async () => updated, replace() {}, mapEstimatePieceToForm: x => x,
       setPromotionEstimate() {}, setCustomerChargesSummary() {}, setDiscountDirty() {}, router: { refresh() {} },
       setDiscountData: value => { state = value; } };
@@ -351,22 +365,30 @@ test('saving a discount and approving an installation quote replace the complete
     assert.equal(state.networkProfitBreakdown.company.expectedTotal.amount, '999');
     assert.equal(state.dealerCompanyMaterialProfit, updated.dealerCompanyMaterialProfit);
     assert.equal(state.dealerEarnings, updated.dealerEarnings);
+    assert.equal(state.editorAmounts, updated.editorAmounts);
   }
 });
 
 test('discount refresh uses only the latest server reply and removes unavailable breakdown data', async () => {
   let state = { networkProfitBreakdown: breakdown }, resolveFirst;
   const first = new Promise(resolve => { resolveFirst = resolve; });
-  let calls = 0;
+  const calls = [];
+  const current = { ...financialProps.amounts, customerProjectTotal: 1290,
+    customer: { ...financialProps.amounts.customer, taxRate: 0.075, taxAmount: 90, total: 1290 } };
   const scope = { estimate, useCallback: fn => fn, discountRequestGeneration: { current: 0 },
     setDiscountLoading() {}, setDiscountError() {}, setDiscountData: value => { state = value; },
-    getEstimateDiscount: () => ++calls === 1 ? first : Promise.resolve({ networkProfitBreakdown: null }) };
+    getEstimateDiscount: (id, tax) => {
+      calls.push([id, tax]);
+      return calls.length === 1 ? first : Promise.resolve({ networkProfitBreakdown: null, editorAmounts: current });
+    } };
   const refresh = callback('refreshDiscountData', scope);
   const earlier = refresh();
-  await refresh();
-  resolveFirst({ networkProfitBreakdown: breakdown });
+  await refresh(7.5);
+  resolveFirst({ networkProfitBreakdown: breakdown, editorAmounts: financialProps.amounts });
   await earlier;
+  assert.deepEqual(calls, [[estimate.id, undefined], [estimate.id, 7.5]]);
   assert.equal(state.networkProfitBreakdown, null);
+  assert.equal(state.editorAmounts, current);
 });
 
 (async () => {

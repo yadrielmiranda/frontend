@@ -216,6 +216,7 @@ export function EstimateForm({
   const activeLocale = useRef(locale);
   useEffect(() => { activeLocale.current = locale; }, [locale]);
   const [discountData, setDiscountData] = useState<Awaited<ReturnType<typeof getEstimateDiscount>>>({
+    editorAmounts: estimate?.editorAmounts,
     config: estimate?.manualDiscount ?? null,
     summary: estimate?.manualDiscountSummary ?? null,
     dealerEarnings: estimate?.dealerEarnings ?? null,
@@ -266,9 +267,6 @@ export function EstimateForm({
   const dealerMode = savedEstimate
     ? savedEstimate.dealerModeSnapshot ?? null
     : user?.dealerMode ?? null;
-  const isTaxExempt = estimate?.dealerNetwork ? false : estimate
-    ? taxRate === 0 && Boolean(estimate.user.isTaxExempt)
-    : Boolean(user?.isTaxExempt);
   const isEditMode = !!estimate;
   const [financialInstallation, setFinancialInstallation] = useState(
     initialInstallation ?? null,
@@ -626,6 +624,7 @@ export function EstimateForm({
     setPromotionEstimate(updated);
     setCustomerChargesSummary(updated.customerChargesSummary ?? null);
     setDiscountData({
+      editorAmounts: updated.editorAmounts,
       config: updated.manualDiscount ?? null,
       summary: updated.manualDiscountSummary ?? null,
       dealerEarnings: updated.dealerEarnings ?? null,
@@ -980,12 +979,12 @@ export function EstimateForm({
     }
   };
 
-  const refreshDiscountData = useCallback(async () => {
+  const refreshDiscountData = useCallback(async (previewTax?: number) => {
     if (!estimate?.id) return;
     const generation = ++discountRequestGeneration.current;
     setDiscountLoading(true);
     try {
-      const data = await getEstimateDiscount(estimate.id);
+      const data = await getEstimateDiscount(estimate.id, previewTax);
       if (generation === discountRequestGeneration.current) {
         setDiscountData(data);
         setDiscountError(false);
@@ -999,15 +998,33 @@ export function EstimateForm({
       if (generation === discountRequestGeneration.current) setDiscountLoading(false);
     }
   }, [estimate?.id]);
-  const discountRefreshKey = JSON.stringify([watchedPieces, financialInstallation?.id, financialInstallation?.status, financialInstallation?.updatedAt, financialInstallation?.quotes?.[0]?.status, financialInstallation?.quotes?.[0]?.total, financialInstallation?.permit?.cityFee, taxRate, customerTaxRatePercent, promotionEstimate]);
+  const taxInput = Number(customerTaxRatePercent) || 0;
+  const previewTax = canUseCustomerPricing && !readOnly && !needsRecalculation &&
+    taxInput >= 0 && Number.isFinite(taxInput) &&
+    taxInput !== roundMoney(Number(savedEstimate?.customerTaxRate ?? 0) * 100)
+    ? roundMoney(taxInput) : undefined;
+  const discountRefreshKey = JSON.stringify([watchedPieces, financialInstallation?.id, financialInstallation?.status,
+    financialInstallation?.updatedAt, financialInstallation?.quotes?.[0]?.status, financialInstallation?.quotes?.[0]?.total,
+    financialInstallation?.permit?.cityFee, fulfillmentSummary, taxRate, promotionEstimate]);
   useEffect(() => {
-    void refreshDiscountData().catch(() => undefined);
-    return () => { discountRequestGeneration.current += 1; };
-  }, [refreshDiscountData, discountRefreshKey]);
+    // Header fields autosave separately. A temporary preview must not update the
+    // stored estimate or overwrite a newer reply after blur/save.
+    const refresh = () => { void refreshDiscountData(previewTax).catch(() => undefined); };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (previewTax === undefined) refresh();
+    else {
+      setDiscountLoading(true);
+      timer = setTimeout(refresh, 250);
+    }
+    return () => {
+      if (timer !== undefined) clearTimeout(timer);
+      discountRequestGeneration.current += 1;
+    };
+  }, [refreshDiscountData, discountRefreshKey, previewTax]);
   const onCustomerChargesChange = async (next: EstimateCustomerChargeSummary | null) => {
     setCustomerChargesSummary(next);
     // La tarjeta permanece ocupada hasta recibir las cuotas actualizadas.
-    await refreshDiscountData();
+    await refreshDiscountData(previewTax);
   };
   const onCustomerChargesError = () => {
     discountRequestGeneration.current += 1;
@@ -1016,6 +1033,7 @@ export function EstimateForm({
   };
   const onDiscountSaved = (updated: EstimateWithRelations) => {
     setDiscountData({
+      editorAmounts: updated.editorAmounts,
       config: updated.manualDiscount ?? null,
       summary: updated.manualDiscountSummary ?? null,
       dealerEarnings: updated.dealerEarnings ?? null,
@@ -1032,90 +1050,17 @@ export function EstimateForm({
   };
 
   const summary = useMemo(() => {
-    if (!watchedPieces || watchedPieces.length === 0) {
-      return {
-        totalUnits: 0,
-        discountAmount: 0, customerDiscountAmount: 0,
-        subtotal: 0,
-        taxAmount: 0,
-        totalPayable: 0,
-        dealerTotal: 0,
-        dealerProfit: 0,
-        dealerTaxAmount: 0,
-        dealerGrandTotal: 0,
-        pieceBreakdown: {} as Record<string, number>,
-      };
+    const pieceBreakdown: Record<string, number> = {};
+    let totalUnits = 0;
+    for (const piece of watchedPieces ?? []) {
+      if (!piece || !piece.idProd || Number(piece.idProd) <= 0) continue;
+      const qty = Number(piece.qty) || 0;
+      totalUnits += qty;
+      const product = productsWithBrands.find(item => item.id === Number(piece.idProd));
+      if (product) pieceBreakdown[product.name] = (pieceBreakdown[product.name] ?? 0) + qty;
     }
-
-    const breakdown: Record<string, number> = {};
-
-    const totals = watchedPieces.reduce(
-      (acc, piece) => {
-        if (!piece || !piece.idProd || Number(piece.idProd) <= 0) return acc;
-
-        const qty = Number(piece.qty) || 0;
-
-        const unitPrice = roundMoney(Number(piece.price) || 0);
-        const lineFactorySubtotal = roundMoney(unitPrice * qty);
-
-        const lineDealerTotal = roundMoney(
-          Number(piece.total) || lineFactorySubtotal,
-        );
-
-        if (piece.promotionSnapshot) {
-          acc.discount += (Number(piece.regularPrice ?? piece.price) - unitPrice) * qty;
-          acc.customerDiscount += Number(piece.regularCustomerPrice ?? piece.customerPrice) * qty - lineDealerTotal;
-        }
-        acc.totalUnits += qty;
-        acc.subtotal = roundMoney(acc.subtotal + lineFactorySubtotal);
-        acc.dealerTotal = roundMoney(acc.dealerTotal + lineDealerTotal);
-
-        const productIdNumber = Number(piece.idProd);
-        const product = productsWithBrands.find(
-          (p) => p.id === productIdNumber,
-        );
-        if (product) {
-          breakdown[product.name] = (breakdown[product.name] || 0) + qty;
-        }
-
-        return acc;
-      },
-      { totalUnits: 0, subtotal: 0, dealerTotal: 0, discount:0, customerDiscount:0 },
-    );
-
-    const effectiveTaxRate = isTaxExempt ? 0 : taxRate;
-    const factoryTaxAmount = roundMoney(totals.subtotal * effectiveTaxRate);
-    const factoryTotalPayable = roundMoney(totals.subtotal + factoryTaxAmount);
-
-    const customerTaxRateDec = roundMoney(
-      (Number(customerTaxRatePercent) || 0) / 100,
-      4,
-    );
-    const dealerTaxAmount = roundMoney(totals.dealerTotal * customerTaxRateDec);
-    const dealerGrandTotal = roundMoney(totals.dealerTotal + dealerTaxAmount);
-
-    const dealerProfit = roundMoney(totals.dealerTotal - totals.subtotal);
-
-    return {
-      discountAmount: roundMoney(totals.discount),
-      customerDiscountAmount: roundMoney(totals.customerDiscount),
-      totalUnits: totals.totalUnits,
-      subtotal: roundMoney(totals.subtotal),
-      taxAmount: factoryTaxAmount,
-      totalPayable: factoryTotalPayable,
-      dealerTotal: roundMoney(totals.dealerTotal),
-      dealerTaxAmount,
-      dealerGrandTotal,
-      dealerProfit,
-      pieceBreakdown: breakdown,
-    };
-  }, [
-    watchedPieces,
-    productsWithBrands,
-    taxRate,
-    customerTaxRatePercent,
-    isTaxExempt,
-  ]);
+    return { totalUnits, pieceBreakdown };
+  }, [watchedPieces, productsWithBrands]);
 
   const mapPieceForPersistence = (piece: PieceFormValues): CreatePieceData => {
     const product = productsWithBrands.find(
@@ -1245,6 +1190,8 @@ export function EstimateForm({
       doorDesignSnapshot: null,
       regularPrice: undefined,
       regularCustomerPrice: undefined,
+      regularSubtotal: undefined,
+      regularCustomerSubtotal: undefined,
       mark: "",
       rate: 0,
       price: 0,
@@ -1569,7 +1516,6 @@ export function EstimateForm({
           panelCount: piece?.panelCount,
           price: piece?.price,
         })),
-        totalPayable: summary.totalPayable,
         // El resumen también usa los importes del estimado dentro de la instalación.
         // Refrescarlos después de guardar, incluso si solo cambia el precio o
         // el impuesto del cliente y el costo del dealer permanece igual.
@@ -1586,7 +1532,7 @@ export function EstimateForm({
           customerDiscountAmount: promotionEstimate?.customerDiscountAmount,
         },
       }),
-    [watchedPieces, summary.totalPayable, promotionEstimate, legacyPaymentKey],
+    [watchedPieces, promotionEstimate, legacyPaymentKey],
   );
 
   return (
@@ -1882,9 +1828,8 @@ export function EstimateForm({
           dealerNetwork={discountData.dealerNetwork}
           earningsPending={needsRecalculation || discountDirty || discountLoading || discountError}
           serviceEarningsPending={customerChargesBusy || discountError || needsRecalculation || isInstallationRequestEditing}
-          ownerIsTaxExempt={isTaxExempt}
-          taxRate={taxRate}
-          customerTaxRatePercent={Number(customerTaxRatePercent) || 0}
+          amounts={discountData.editorAmounts}
+          ownerIsTaxExempt={!estimate?.dealerNetwork && taxRate === 0 && Boolean(estimate?.user.isTaxExempt)}
           materialSummary={summary}
           installationJob={isEditMode ? financialInstallation : null}
           restrictedInstallation={restrictedInstallation}
@@ -1923,8 +1868,8 @@ export function EstimateForm({
             currentUserId={currentUserId}
             materialAmount={
               dealerMode === "INTERNAL"
-                ? summary.dealerGrandTotal
-                : summary.totalPayable
+                ? Number(savedEstimate?.customerTotalPayable ?? 0)
+                : Number(savedEstimate?.totalPayable ?? 0)
             }
             dealerMode={dealerMode}
             beforePayment={saveEstimateHeader}

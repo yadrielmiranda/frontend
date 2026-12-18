@@ -302,8 +302,7 @@ export const getEstimateColumns = (
             cell: ({ row }) => (
               <div className="text-center tabular-nums">
                 {row.original.earningsReview ? <span className="text-amber-700">{spanish ? "Pendiente de revisión" : "Pending review"}</span> :
-                  formatMoney(row.original.dealerNetwork && row.original.materialProfits ? Number(row.original.materialProfits.expectedProfit) : Number(row.original.netProfit) -
-                    (row.original.manualDiscountSummary?.payer === "ACCOUNT_OWNER" ? Number(row.original.manualDiscountSummary.material.netDiscount) : 0))}
+                  formatMoney(row.original.listAmounts?.netProfit)}
               </div>
             ),
           } satisfies ColumnDef<EstimateWithRelations>,
@@ -318,9 +317,8 @@ export const getEstimateColumns = (
             cell: ({ row }) => (
               <div className="text-center tabular-nums">
                 {row.original.earningsReview ? <span className="text-amber-700">{spanish ? "Pendiente de revisión" : "Pending review"}</span> :
-                  row.original.dealerNetwork && row.original.dealerEarnings ? (row.original.dealerEarnings.amount == null ? (spanish ? "Pendiente" : "Pending") : formatMoney(Number(row.original.dealerEarnings.amount))) : formatMoney(row.original.dealerNetwork?.materialProfit != null ? Number(row.original.dealerNetwork.materialProfit) : Number(row.original.netProfitD) +
-                  Number(row.original.manualDiscountSummary?.material.netDiscount ?? 0) *
-                  (row.original.manualDiscountSummary?.payer === "CUSTOMER" ? -1 : 1))}
+                  row.original.listAmounts?.netProfitD == null ? (spanish ? "Pendiente" : "Pending") :
+                    formatMoney(row.original.listAmounts.netProfitD)}
               </div>
             ),
           } satisfies ColumnDef<EstimateWithRelations>,

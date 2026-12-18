@@ -1,7 +1,7 @@
 import type { CompanyLocale } from "@/components/company/company-content";
 import { summaryText } from "@/lib/estimate-financial-language";
 import type { DealerEarningsSummary } from "@/lib/dealer-earnings";
-import { formatMoney, roundMoney } from "@/lib/formatters";
+import { formatMoney } from "@/lib/formatters";
 
 import { MaterialProfitProvisionalLabel } from "./material-profit-provisional-label";
 
@@ -11,12 +11,14 @@ export function DealerEarningsSummaryCard({
   pendingChanges = false,
   label,
   serviceProfit,
+  projectProfit,
 }: {
   locale?: CompanyLocale;
   earnings?: DealerEarningsSummary | null;
   pendingChanges?: boolean;
   label?: string;
   serviceProfit?: number | null;
+  projectProfit?: number | null;
 }) {
   const t = summaryText(locale);
   const combined = serviceProfit !== undefined;
@@ -30,8 +32,7 @@ export function DealerEarningsSummaryCard({
         ? t("Pending real factory cost")
         : t("Earnings unavailable. Refresh the estimate to try again.");
 
-  const total = amount != null && (!combined || serviceProfit != null)
-    ? roundMoney(Number(amount) + (serviceProfit ?? 0)) : null;
+  const total = amount == null ? null : combined ? (serviceProfit == null ? null : projectProfit) : Number(amount);
   return (
     <section aria-label={heading} className="break-inside-avoid rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-4">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">

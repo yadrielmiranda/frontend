@@ -27,6 +27,8 @@ export interface PieceFormValues extends CreatePieceData {
   customerPrice: number;
   regularPrice?: number | string;
   regularCustomerPrice?: number | string;
+  regularSubtotal?: string | null;
+  regularCustomerSubtotal?: string | null;
   promotionSnapshot?: unknown;
   customerSubtotal: number;
   dpPosPsf: number | null;

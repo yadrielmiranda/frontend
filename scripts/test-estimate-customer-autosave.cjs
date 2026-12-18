@@ -83,9 +83,12 @@ async function main() {
     const browserErrors = [];
     page.on('pageerror', error => browserErrors.push(error.message));
     await page.setRequestInterception(true);
-    page.on('request', request => request.abort());
+    // Give Next Image an origin for relative icons without contacting any server.
+    page.on('request', request => request.url() === 'http://estimate.test/'
+      ? request.respond({ contentType: 'text/html', body: '<html><body><div id="app"></div><script>window.process={env:{}}</script></body></html>' })
+      : request.abort());
     async function fresh() {
-      await page.setContent('<html><body><div id="app"></div></body></html>');
+      await page.goto('http://estimate.test/');
       await page.addScriptTag({ path: path.join(temporary, 'bundle.js') });
       await page.waitForSelector('#customerPhone');
     }

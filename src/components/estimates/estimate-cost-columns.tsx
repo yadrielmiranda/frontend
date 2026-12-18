@@ -2,52 +2,34 @@
 
 import type { ColumnDef } from "@tanstack/react-table";
 import type { Estimate, EstimateInstallationReportSummary } from "@/lib/types";
-import { formatMoney, roundMoney } from "@/lib/formatters";
+import { formatMoney } from "@/lib/formatters";
 import type { CompanyLocale } from "@/components/company/company-content";
 
-type EstimateCosts = Pick<Estimate, "priceT" | "taxAmount" | "installationJob" | "manualDiscountSummary"> & {
+type EstimateCosts = Pick<Estimate, "listAmounts" | "installationJob"> & {
   installationSummary?: EstimateInstallationReportSummary | null;
 };
-
-function installationAmount(estimate: EstimateCosts): number | null {
-  const summary = estimate.installationSummary;
-  if (!summary || summary.installationTotal == null) return null;
-
-  // Mantiene la misma vista de costos del dueño en Estimates y Orders.
-  const discount = estimate.manualDiscountSummary?.payer === "ACCOUNT_OWNER"
-    ? estimate.manualDiscountSummary : null;
-  const installation = Number(discount?.installation.total ?? summary.installationTotal);
-  const permit = summary.permitIncluded ? Number(discount?.permit.total ?? summary.permitFee ?? 0) : 0;
-  const city = summary.permitIncluded && summary.cityFee != null ? Number(discount?.city.total ?? summary.cityFee) : 0;
-  return roundMoney(installation + permit + city);
-}
 
 export function getEstimateCostColumns<T>(getEstimate: (row: T) => EstimateCosts, locale: CompanyLocale = "en"): ColumnDef<T>[] {
   const spanish = locale === "es";
   return [
     {
       id: "priceT",
-      accessorFn: (item) => {
-        const estimate = getEstimate(item);
-        return Number(estimate.manualDiscountSummary?.payer === "ACCOUNT_OWNER"
-          ? estimate.manualDiscountSummary.material.subtotal : estimate.priceT);
-      },
+      accessorFn: (item) => Number(getEstimate(item).listAmounts?.material),
       header: () => <div className="text-center">Material</div>,
       cell: ({ row }) => <div className="whitespace-nowrap text-center font-medium tabular-nums">{formatMoney(row.getValue<number>("priceT"))}</div>,
     },
     {
       id: "taxAmount",
-      accessorFn: (item) => {
-        const estimate = getEstimate(item);
-        return Number(estimate.manualDiscountSummary?.payer === "ACCOUNT_OWNER"
-          ? estimate.manualDiscountSummary.material.tax : estimate.taxAmount);
-      },
+      accessorFn: (item) => Number(getEstimate(item).listAmounts?.tax),
       header: () => <div className="text-center">{spanish ? "Impuesto" : "Tax"}</div>,
       cell: ({ row }) => <div className="whitespace-nowrap text-center font-medium tabular-nums">{formatMoney(row.getValue<number>("taxAmount"))}</div>,
     },
     {
       id: "installationAmount",
-      accessorFn: (item) => installationAmount(getEstimate(item)),
+      accessorFn: (item) => {
+        const amount = getEstimate(item).listAmounts?.services;
+        return amount == null ? null : Number(amount);
+      },
       header: () => <div className="whitespace-nowrap text-center">{spanish ? "Instalación y servicios" : "Installation & services"}</div>,
       cell: ({ row }) => {
         const estimate = getEstimate(row.original);

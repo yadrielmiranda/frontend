@@ -5,11 +5,13 @@ import type { CalculatedPiece } from "./estimates.api";
 export type MaterialRevisionStatus = "DRAFT" | "PENDING_APPROVAL" | "AWAITING_SIGNATURE" | "APPLIED" | "REJECTED" | "CANCELED";
 export type MaterialRevisionSummary = {
   paymentsVisible?: boolean;
-  material: string; installation: string; servicesAndFees: string; projectTotal: string;
+  material?: string; installation?: string; servicesAndFees?: string; projectTotal?: string;
   customerProjectTotal?: string; customerTotalIncomplete?: boolean;
-  paid: string; approvedCredit: string; balance: string; creditBalance: string;
+  paid?: string; approvedCredit?: string; balance?: string; creditBalance?: string;
   provisionalInstallation: boolean;
 };
+export type MaterialRevisionDifferences = Omit<MaterialRevisionSummary,
+  "paymentsVisible" | "customerTotalIncomplete" | "creditBalance" | "provisionalInstallation">;
 export type MaterialRevisionCustomer = {
   name: string; firstName: string; lastName: string; email: string; phone: string;
   street: string; addressLine2: string; city: string; state: string; postalCode: string;
@@ -27,6 +29,7 @@ export type MaterialRevision = {
   appliedAt: string | null; closedAt: string | null; requiresSignature: boolean;
   canEdit: boolean; canApprove: boolean; canCancel: boolean;
   original: MaterialRevisionSummary; revised: MaterialRevisionSummary | null;
+  differences: MaterialRevisionDifferences | null;
   items: MaterialRevisionItem[];
   customer?: MaterialRevisionCustomer | null;
   originalCustomer?: MaterialRevisionCustomer | null;

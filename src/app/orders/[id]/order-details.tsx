@@ -20,7 +20,6 @@ import { OrderDeliveryPanel } from "@/components/orders/order-delivery-panel";
 import { DealerEarningsSummaryCard } from "@/components/estimates/dealer-earnings-summary";
 import { DealerCompanyMaterialSummary, NetworkProfitBreakdownCard } from "@/components/estimates/network-profit-breakdown-card";
 import { MaterialProfitAdjustments } from "@/components/estimates/material-profit-adjustments";
-import { internalDealerServiceEarnings } from "@/lib/dealer-service-earnings";
 
 export function OrderDetails({
   order,
@@ -61,10 +60,7 @@ export function OrderDetails({
   const companyMaterial = canShowPersonalProfit && isDealer ? order.dealerCompanyMaterialProfit : undefined;
   const showNetworkProfit = (isAdmin && Boolean(order.networkProfitBreakdown))
     || (participantProfits?.length ?? 0) > (order.dealerEarnings ? 1 : 0);
-  const serviceEarnings = internalDealerServiceEarnings({
-    dealerMode: order.estimate?.dealerModeSnapshot ?? order.dealerModeSnapshot, network: order.estimate?.dealerNetwork,
-    summary: order.estimate?.customerChargesSummary,
-  });
+  const serviceEarnings = order.serviceEarnings ?? {};
 
   useEffect(() => {
     if (!paymentTarget) return;
@@ -205,11 +201,11 @@ export function OrderDetails({
       {showNetworkProfit ? (
         <NetworkProfitBreakdownCard locale={locale} breakdown={order.networkProfitBreakdown} isAdmin={isAdmin} participantProfits={participantProfits} dealerCompanyMaterialProfit={companyMaterial} />
       ) : canShowPersonalProfit && order.dealerEarnings && (
-        <DealerEarningsSummaryCard locale={locale} earnings={order.dealerEarnings} serviceProfit={serviceEarnings.dealer} />
+        <DealerEarningsSummaryCard locale={locale} earnings={order.dealerEarnings} serviceProfit={serviceEarnings.dealer} projectProfit={serviceEarnings.dealerTotal} />
       )}
 
       {!showNetworkProfit && companyMaterial && <DealerCompanyMaterialSummary locale={locale} profit={companyMaterial} />}
-      {!showNetworkProfit && isPrivileged && order.subdealerEarnings && <DealerEarningsSummaryCard locale={locale} label={t(serviceEarnings.subdealer === undefined ? "Subdealer material earnings" : "Subdealer Profit")} earnings={order.subdealerEarnings} serviceProfit={serviceEarnings.subdealer} />}
+      {!showNetworkProfit && isPrivileged && order.subdealerEarnings && <DealerEarningsSummaryCard locale={locale} label={t(serviceEarnings.subdealer === undefined ? "Subdealer material earnings" : "Subdealer Profit")} earnings={order.subdealerEarnings} serviceProfit={serviceEarnings.subdealer} projectProfit={serviceEarnings.subdealerTotal} />}
 
       {/* Privileged info (solo admin/operator) */}
       {canViewFinancials ? (

@@ -28,18 +28,14 @@ export function EstimateViewDealerPublic({
         <PiecesTable
           locale={locale}
           pieces={estimate.pieces}
+          customerPrices
           getUnitPrice={(p: Piece) => Number(p.customerPrice) || 0}
           getOriginalUnitPrice={(p: Piece) =>
             !showPromotions || p.regularCustomerPrice == null
               ? undefined
               : Number(p.regularCustomerPrice)
           }
-          getSubtotal={(p: Piece) => {
-            const customerSubtotal = Number(p.customerSubtotal);
-            if (Number.isFinite(customerSubtotal)) return customerSubtotal;
-
-            return (Number(p.customerPrice) || 0) * (p.qty || 0);
-          }}
+          getSubtotal={(p: Piece) => Number(p.customerSubtotal)}
         />
       ) : (
         <PiecesTable pieces={estimate.pieces} locale={locale} showPrices={false} />

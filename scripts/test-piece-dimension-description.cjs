@@ -68,6 +68,16 @@ for (const [name, Table] of tableCases) {
     const html = renderList(Table, piece, options);
     return /<span>(French Door[^<]*)<\/span>/.exec(html)?.[1];
   };
+  test(`${name}: both layouts use supplied unit prices, subtotals and saved promotion amounts`, () => {
+    const html = renderList(Table, {
+      qty: 2, price: 70, subtotal: 139.99, regularPrice: 80, regularSubtotal: '159.99',
+      customerPrice: 85, customerSubtotal: 169.99, regularCustomerPrice: 95, regularCustomerSubtotal: '189.99',
+      promotionSnapshot: { version: 1 },
+    });
+    for (const value of name === 'dealer' ? ['$85.00', '$169.99', '$189.99'] : ['$70.00', '$139.99', '$159.99']) {
+      assert.equal(html.split(value).length - 1, 2, value);
+    }
+  });
   test(`${name}: Spanish localizes controls without translating even a mark or product named like a label`, () => {
     const piece = { mark: 'Kitchen W1 – Precio', width: '40', height: '80', qty: 2, price: 150 };
     const html = renderList(Table, piece, { locale: 'es', productName: 'Door' });

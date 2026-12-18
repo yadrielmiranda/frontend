@@ -169,8 +169,10 @@ export function PiecesClientList({
                 currentPieceData.regularPrice != null
                   ? Number(currentPieceData.regularPrice)
                   : undefined;
-              const subtotal =
-                Number(currentPieceData.subtotal) || unitPrice * qty || 0;
+              const subtotal = Number(currentPieceData.subtotal);
+              const originalSubtotal = currentPieceData.regularSubtotal == null
+                ? undefined
+                : Number(currentPieceData.regularSubtotal);
 
               const description = describeListedPiece(currentPieceData, product, selectedSystem, frameColor, locale);
 
@@ -296,11 +298,7 @@ export function PiecesClientList({
                               <PromotionPrice
                                 locale={locale}
                                 amount={subtotal}
-                                originalAmount={
-                                  originalUnitPrice == null
-                                    ? undefined
-                                    : originalUnitPrice * qty
-                                }
+                                originalAmount={originalSubtotal}
                                 formatValue={formatCurrency}
                                 align="center"
                               />
@@ -372,11 +370,7 @@ export function PiecesClientList({
                       <PromotionPrice
                         locale={locale}
                         amount={subtotal}
-                        originalAmount={
-                          originalUnitPrice == null
-                            ? undefined
-                            : originalUnitPrice * qty
-                        }
+                        originalAmount={originalSubtotal}
                         formatValue={formatCurrency}
                       />
                     </td>

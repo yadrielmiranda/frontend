@@ -56,6 +56,7 @@ const review = {
 const source = {
   id: 10, idUser: 7, number: '1001', status: { name: 'Active' },
   priceT: '1200.00', taxAmount: '84.00', customerTotalPayable: '1605.00',
+  listAmounts: { material: '1200.00', tax: '84.00', services: null, netProfit: '999.00', netProfitD: '888.00' },
   netProfit: '999.00', netProfitD: '888.00', dealerModeSnapshot: 'INTERNAL',
   dealerEarnings: null, materialProfits: null, earningsReview: review,
 };
@@ -96,6 +97,19 @@ assert.match(renderCell(orderColumns('admin'), 'status.name', order), /Earnings 
 assert.match(renderCell(orderColumns('admin'), 'netProfitReal', order), /\$600\.00/,
   'Recorded gross sale minus factory cost is independent of the missing earnings allocation');
 assert.match(renderCell(orderColumns('admin'), 'priceT', order), /\$1,200\.00/);
+const discounted = { ...healthy,
+  installationJob: { status: 'APPROVED' },
+  installationSummary: { quoteStatus: 'APPROVED', installationTotal: '500', permitIncluded: true, cityFee: null },
+  listAmounts: { material: '1100.00', tax: '77.00', services: '1750.00', netProfit: '899.00', netProfitD: '988.00' },
+};
+for (const [definitions, row] of [[columns, discounted], [orderColumns('admin'), { ...order, estimate: discounted }]]) {
+  assert.match(renderCell(definitions, 'priceT', row), /\$1,100\.00/);
+  assert.match(renderCell(definitions, 'taxAmount', row), /\$77\.00/);
+  assert.match(renderCell(definitions, 'installationAmount', row), /\$1,750\.00.*City Fee pending/);
+}
+assert.match(renderCell(columns, 'netProfit', discounted), /\$899\.00/);
+assert.match(renderCell(columns, 'netProfitD', discounted), /\$988\.00/);
+assert.match(renderCell(columns, 'netProfitD', { ...discounted, listAmounts: { ...discounted.listAmounts, netProfitD: null } }), /Pending/);
 for (const role of ['client', 'dealer', 'operator']) {
   assert.doesNotMatch(renderCell(orderColumns(role), 'status.name', order), /pending review/i);
 }

@@ -327,6 +327,8 @@ export interface Piece {
   energySnapshot?: import("./energy-ratings").EnergySnapshot | null;
   regularPrice?: string | number;
   regularCustomerPrice?: string | number;
+  regularSubtotal?: string | null;
+  regularCustomerSubtotal?: string | null;
   promotionSnapshot?: unknown;
   id: number;
   idEst: number;
@@ -446,6 +448,7 @@ export interface EstimatePayment {
 }
 
 export interface Estimate {
+  listAmounts?: { material: string; tax: string; services: string | null; netProfit?: string; netProfitD?: string | null };
   materialPricing?: import("./material-pricing").MaterialPricingColumn[];
   dealerCompanyMaterialProfit?: import("./network-profit-breakdown").DealerCompanyMaterialProfit;
   earningsReview?: import("./dealer-earnings").EarningsReview;
@@ -1523,6 +1526,7 @@ export type EstimateFulfillmentSummary = {
 };
 
 export type EstimateWithRelations = Estimate & {
+  editorAmounts?: import('./estimate-editor-amounts').EditorAmounts;
   installationAllowsMaterialEdit?: boolean;
   fulfillmentSummary?: EstimateFulfillmentSummary | null;
   paymentLinkFulfillmentReady?: boolean;
@@ -1543,6 +1547,7 @@ export type EstimateWithRelations = Estimate & {
 };
 
 export type OrderWithRelations = Order & {
+  serviceEarnings?: import('./estimate-editor-amounts').ServiceEarnings;
   paymentSchedule?: import("./payment-plan").PaymentSchedule | null;
   paymentAnchor?: "estimate-payment" | "order-additional-payments" | null;
   estimate: Estimate & {
