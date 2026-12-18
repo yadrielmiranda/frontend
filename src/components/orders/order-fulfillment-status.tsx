@@ -1,5 +1,6 @@
 import type { CompanyLocale } from "@/components/company/company-content";
 import type { OrderWithRelations } from "@/lib/types";
+import { hasDeliveryInstallation } from "@/lib/estimate-fulfillment-policy";
 
 const spanish = {
   "—": "—",
@@ -12,6 +13,7 @@ const spanish = {
   "Factory pickup": "Recogida en fábrica",
   "Delivery": "Entrega",
   "Delivery with installation": "Entrega con instalación",
+  "Delivery needs review": "Entrega por revisar",
   "Delivery payment pending": "Pago de entrega pendiente",
   "Delivery awaiting scheduling": "Entrega por programar",
   "Delivery scheduled": "Entrega programada",
@@ -52,9 +54,15 @@ export function fulfillmentStatus(order: OrderWithRelations): FulfillmentStatus 
   }
 
   const method = order.fulfillmentMethod;
+  const canChoose = stage === "Preparing for pickup" || stage === "Ready to pick up";
+  const installationActive = hasDeliveryInstallation(order.estimate?.installationJob ?? order.estimate?.installationSummary);
+  if (!installationActive && order.deliveries?.some(item => item.type === "INSTALLATION_OVERRIDE" &&
+    item.status !== "CANCELED" && !item.canceledAt && item.status !== "COMPLETED" && !item.completedAt)) {
+    return { label: "Delivery needs review" };
+  }
   if (method === "CUSTOMER_PICKUP") return { label: "Customer pickup" };
   if (method === "FACTORY_PICKUP") return { label: "Factory pickup" };
-  if (method === "UNDECIDED" && (stage === "Preparing for pickup" || stage === "Ready to pick up")) {
+  if (method === "UNDECIDED" && canChoose) {
     // La elección del estimado aún requiere confirmación en la orden.
     if (order.estimateFulfillment?.choice === "DELIVERY") return { label: "Delivery selected on estimate" };
     if (order.estimateFulfillment?.choice === "PICKUP") return { label: "Pickup selected on estimate" };
@@ -70,6 +78,7 @@ export function fulfillmentStatus(order: OrderWithRelations): FulfillmentStatus 
       : item.type === "STANDARD" || item.type === "PRE_DELIVERY"),
   );
   if (delivery?.status === "COMPLETED" || delivery?.completedAt) return { label: "Delivery completed" };
+  if (installation && !installationActive) return { label: canChoose ? "Awaiting selection" : "—" };
   if (delivery?.payment?.refundReviewPending) return { label: "Payment under review" };
   if (delivery?.status === "PAYMENT_DUE") return { label: "Delivery payment pending" };
   if (installation) return { label: "Delivery with installation" };
@@ -88,7 +97,7 @@ export function OrderFulfillmentStatus({ order, locale, compact = false }: {
   const date = scheduledFor ? new Date(scheduledFor) : null;
   const color = label === "Delivery scheduled" ? "text-blue-800"
     : label === "Delivery completed" ? "text-emerald-800"
-    : label === "Delivery payment pending" || label === "Payment pending" || label === "Payment under review"
+    : label === "Delivery payment pending" || label === "Payment pending" || label === "Payment under review" || label === "Delivery needs review"
       ? "text-amber-800" : "text-slate-700";
 
   return (

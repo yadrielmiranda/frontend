@@ -11,6 +11,10 @@ const cancellationMessages: Record<PaidInstallationCancellationBlock, Record<Com
     en: "Installation cannot be canceled while there is a payment in progress.",
     es: "No se puede cancelar la instalación mientras haya un pago en curso.",
   },
+  INSTALLATION_DELIVERY_REVIEW: {
+    en: "Installation cannot be canceled until our team reviews the associated delivery.",
+    es: "No se puede cancelar la instalación hasta que nuestro equipo revise la entrega asociada.",
+  },
   MATERIAL_REVISION: {
     en: "Installation cannot be canceled while a material revision is pending.",
     es: "No se puede cancelar la instalación mientras haya una revisión de materiales pendiente.",
@@ -85,6 +89,8 @@ const workflowErrors = new Map<string, string>([
   ["This material revision is not awaiting customer approval.", "Esta revisión de materiales ya no está pendiente de aprobación del cliente."],
   ["An installation in progress or completed cannot be canceled.", "Una instalación en curso o terminada ya no se puede cancelar."],
   [cancellationMessages.ORDER_WITH_PLAN.en, cancellationMessages.ORDER_WITH_PLAN.es],
+  ["Review the delivery charge with company staff before canceling this installation.", cancellationMessages.INSTALLATION_DELIVERY_REVIEW.es],
+  ["The delivery changed. Refresh the installation and review the cancellation again.", "La entrega cambió. Actualiza la instalación y revisa de nuevo la cancelación."],
   ["Cancel the open checkout before canceling installation.", cancellationMessages.OPEN_CHECKOUT.es],
   ["Installation cannot be canceled after its balance has been paid.", "La instalación ya está pagada y no se puede cancelar."],
   ["Only administrators or the internal dealer who owns the estimate can waive the deposit.", "Solo un administrador o el distribuidor interno titular de la cotización puede eximir el depósito."],

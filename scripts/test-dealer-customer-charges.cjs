@@ -164,6 +164,23 @@ const reportEstimate = { ...financialProps.installationJob.estimate, user: { rol
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
 
+test('reviewed refunds skip only installation deliveries without a current charge and installation', () => {
+  const payment = { id: 53, sequence: 1, type: 'DELIVERY', deliveryId: 44, status: 'REFUNDED', baseAmount: 125,
+    originalBaseAmount: 125, netPaidBaseAmount: 0, refundedAmount: 125, refundCreditAmount: 35 };
+  const delivery = { id: 44, sequence: 1, type: 'INSTALLATION_OVERRIDE', status: 'PAYMENT_DUE' };
+  const active = { status: 'SCHEDULED' };
+  const resolve = (item, job, other = []) => resolvePayment({ estimateStatus: 'Ordered', materialAmount: 0,
+    order: { deliveries: [item], estimate: { installationJob: job } }, installationJob: null, materialPayments: [payment, ...other] });
+  assert.equal(resolve(delivery, active).amount, 90);
+  assert.equal(resolve({ ...delivery, status: 'CANCELED' }, active), null);
+  assert.equal(resolve({ ...delivery, canceledAt: '2027-02-02' }, active), null);
+  for (const job of [null, { status: 'CANCELED' }, { ...active, canceledAt: '2027-02-02' }]) {
+    assert.equal(resolve(delivery, job), null);
+    assert.equal(resolve(delivery, job, [{ ...payment, type: 'EXTRA' }]).type, 'EXTRA');
+    for (const type of ['STANDARD', 'PRE_DELIVERY', 'REDELIVERY']) assert.equal(resolve({ ...delivery, type }, job).amount, 90);
+  }
+});
+
 test('standard delivery is a separate charge in project totals without creating dealer profit', () => {
   const props = { ...financialProps, installationJob: null, manualDiscount: null, customerChargesSummary: null,
     fulfillment: { choice: 'DELIVERY', deliveryTotal: '100' } };

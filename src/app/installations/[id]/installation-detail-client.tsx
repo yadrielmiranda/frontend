@@ -923,12 +923,14 @@ export function InstallationDetailClient({
   const t = (english: string, spanish: string) => locale === "es" ? spanish : english;
   const [job, setJob] = useState(initialJob);
   const [appointmentsStale, setAppointmentsStale] = useState(false);
+  const [cancellationStale, setCancellationStale] = useState(false);
   const [permitChangeStale, setPermitChangeStale] = useState(false);
   const [permitChangeReason, setPermitChangeReason] = useState<string | null>(null);
   // Incorpora los datos del servidor al refrescar la ruta sin desmontar la vista.
   useEffect(() => {
     setJob(initialJob);
     setAppointmentsStale(false);
+    setCancellationStale(false);
     setPermitChangeStale(false);
   }, [initialJob]);
   const [busy, setBusy] = useState(false);
@@ -1038,17 +1040,25 @@ export function InstallationDetailClient({
   const cancellationBlock = privileged && !installationCanceled ? job.paidInstallationCancellationBlock : null;
   const canCancelPaidInstallation = privileged && !installationCanceled && job.canCancelPaidInstallation === true &&
     !cancellationBlock && depositPaid > 0 && paidBaseFor(job, "INSTALLATION") === 0;
+  const deliveryCancellation = job.installationDeliveryCancellation;
+  // A refreshed charge must be reviewed again, even if cancellation is still allowed.
   useEffect(() => {
     setCancelDialogOpen(false);
+  }, [canCancelPaidInstallation, job.id, deliveryCancellation?.deliveryId, deliveryCancellation?.updatedAt, deliveryCancellation?.amount]);
+  useEffect(() => {
     setCancellationReason("");
   }, [canCancelPaidInstallation, job.id]);
   const netDeposit = netInstallationDeposit(job);
-  const cancellationNotice = netDeposit > 0
+  const depositNotice = netDeposit > 0
     ? t(
         `The project will continue with materials only. The ${money(netDeposit)} deposit will be retained for remeasurement and will not reduce the material balance.`,
         `El proyecto seguirá solo con los materiales. El depósito de ${money(netDeposit)} se retendrá por la nueva medición y no reducirá el saldo de materiales.`,
       )
     : t("The estimate will continue with materials only.", "La cotización seguirá solo con los materiales.");
+  const cancellationNotice = deliveryCancellation ? depositNotice + " " + t(
+    `The unpaid delivery charge of ${money(deliveryCancellation.amount)} will also be canceled. Choose pickup or delivery on the order afterward.`,
+    `También se cancelará el cargo de entrega pendiente de ${money(deliveryCancellation.amount)}. Después, elige recogida o entrega en la orden.`,
+  ) : depositNotice;
   const canManageAdditionalServices =
     !estimateCanceled &&
     !installationCanceled && job.status !== "COMPLETED" &&
@@ -1281,14 +1291,14 @@ export function InstallationDetailClient({
   };
 
   const cancelPaidInstallation = async () => {
-    if (!canCancelPaidInstallation || !cancelDialogOpen || busy) return;
+    if (!canCancelPaidInstallation || !cancelDialogOpen || cancellationStale || busy) return;
     setCancelDialogOpen(false);
     setBusy(true);
     try {
-      const result = await cancelInstallation(
-        job.id,
-        cancellationReason.trim() || undefined,
-      );
+      const reason = cancellationReason.trim() || undefined;
+      const result = deliveryCancellation
+        ? await cancelInstallation(job.id, reason, deliveryCancellation)
+        : await cancelInstallation(job.id, reason);
       if (result) {
         setJob(result);
       } else {
@@ -1301,6 +1311,7 @@ export function InstallationDetailClient({
       toast.error(installationActionError(locale, error));
       // An order or payment may have changed while the confirmation was open.
       if (isApiError(error) && (error.status === 400 || error.status === 409)) {
+        if (error.status === 409) setCancellationStale(true);
         router.refresh();
       }
     } finally {
@@ -2314,7 +2325,12 @@ export function InstallationDetailClient({
               {installationCancellationMessage(locale, cancellationBlock)}
             </p>
           )}
-          {canCancelPaidInstallation && (
+          {canCancelPaidInstallation && cancellationStale && (
+            <Button variant="outline" onClick={() => router.refresh()}>
+              {t("Refresh installation", "Actualizar instalación")}
+            </Button>
+          )}
+          {canCancelPaidInstallation && !cancellationStale && (
             <Card className="border-red-200">
               <CardHeader>
                 <CardTitle>{t("Cancel installation", "Cancelar instalación")}</CardTitle>
@@ -2369,7 +2385,7 @@ export function InstallationDetailClient({
 
       {admin && <PaymentScheduleView schedule={job.paymentSchedule} locale={locale} />}
 
-      {canCancelPaidInstallation && (
+      {canCancelPaidInstallation && !cancellationStale && (
         <DeleteConfirmationDialog
           isOpen={cancelDialogOpen}
           onClose={() => setCancelDialogOpen(false)}

@@ -540,6 +540,55 @@ test('only staff can switch factory pickup to warehouse pickup during preparatio
   }
 });
 
+test('installation delivery requires an active installation to collect, share or promise an appointment', () => {
+  const { fulfillmentStatus } = load('components/orders/order-fulfillment-status.tsx');
+  const delivery = { id: 15, sequence: 1, total: '195.00', type: 'INSTALLATION_OVERRIDE', status: 'PAYMENT_DUE' };
+  const order = { id: 41, idEst: 19, user: { role: { name: 'dealer' } }, estimate: { idUser: 7 }, dealerModeSnapshot: 'INTERNAL',
+    fulfillmentMethod: 'INSTALLATION_DELIVERY', status: { name: 'Ready to pick up' }, deliveries: [delivery] };
+  for (const locale of ['en', 'es']) {
+    const active = { status: 'SCHEDULED' };
+    const review = locale === 'es' ? /Entrega por revisar/ : /Delivery needs review/;
+    const appointment = locale === 'es' ? /cita de instalación acordada/ : /accepted installation appointment/;
+    const h = harness('components/orders/order-delivery-panel.tsx', 'OrderDeliveryPanel', {
+      order, locale, installation: active, currentUserId: 7, isOwner: true, isAdmin: true, isPrivileged: true, canRecordManualPayment: true,
+    });
+    const actions = () => all(h.render(), n => n.type === 'OrderPaymentSection').length;
+    assert.equal(actions(), 1);
+    assert.doesNotMatch(text(h.render()), review);
+    const paid = { ...delivery, status: 'READY_TO_SCHEDULE' };
+    h.update({ order: { ...order, deliveries: [paid] } });
+    assert.match(text(h.render()), appointment);
+    for (const installation of [null, { status: 'CANCELED' }, { ...active, canceledAt: '2027-02-02T17:00:00Z' }]) {
+      for (const item of [delivery, paid, { ...paid, status: 'SCHEDULED', scheduledFor: '2027-02-03T17:00:00Z' }]) {
+        const legacy = { ...order, estimate: { ...order.estimate, installationJob: installation }, deliveries: [item] };
+        h.update({ installation, order: legacy });
+        assert.equal(actions(), 0);
+        assert.match(text(h.render()), review);
+        assert.doesNotMatch(text(h.render()), appointment);
+        assert.equal(all(h.render(), n => n.type === 'time').length, 0);
+        assert.deepEqual(fulfillmentStatus(legacy), { label: 'Delivery needs review' });
+        assert.deepEqual(fulfillmentStatus({ ...legacy, fulfillmentMethod: 'UNDECIDED' }), { label: 'Delivery needs review' });
+      }
+    }
+    assert.deepEqual(fulfillmentStatus({ ...order, deliveries: [] }), { label: 'Awaiting selection' });
+    assert.deepEqual(fulfillmentStatus({ ...order, status: { name: 'Delivered' }, deliveries: [] }), { label: '—' });
+    assert.deepEqual(fulfillmentStatus({ ...order, deliveries: [{ ...delivery, status: 'COMPLETED' }] }),
+      { label: 'Delivery completed' });
+    for (const type of ['STANDARD', 'PRE_DELIVERY', 'REDELIVERY']) {
+      h.update({ order: { ...order, deliveries: [{ ...delivery, type }] } });
+      assert.equal(actions(), 1);
+      assert.doesNotMatch(text(h.render()), review);
+    }
+    const canceled = { ...order, fulfillmentMethod: 'UNDECIDED', estimateFulfillment: { choice: 'INSTALLATION' },
+      deliveries: [{ ...delivery, status: 'CANCELED' }] };
+    h.update({ order: canceled });
+    assert.deepEqual(fulfillmentStatus(canceled), { label: 'Awaiting selection' });
+    assert.equal(actions(), 0);
+    assert.match(text(h.render()), locale === 'es' ? /La recogida es gratuita/ : /Pickup is free/);
+    assert.doesNotMatch(text(h.render()), review);
+  }
+});
+
 test('closed deliveries stay closed, while a separate redelivery can still be scheduled', () => {
   const { fulfillmentStatus } = load('components/orders/order-fulfillment-status.tsx');
   const delivery = { id: 15, sequence: 1, total: '195.00', type: 'STANDARD', status: 'SCHEDULED',

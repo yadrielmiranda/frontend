@@ -62,6 +62,7 @@ function paymentChangedNotice(locale: CompanyLocale, confirmed: number, current:
 }
 
 const manualPaymentErrorsEs = new Map([
+  ["This delivery with installation requires staff review before payment.", "Nuestro equipo debe revisar esta entrega con instalación antes del pago."],
   ["Confirm that the funds are already available before recording a manual payment.", "Confirma que los fondos ya están disponibles antes de registrar el pago manual."],
   ["Card and Stripe bank payments must be confirmed through Stripe. Use ACH or WIRE for a verified manual bank payment.", "Confirma en Stripe los pagos procesados por Stripe. Para registrar una transferencia bancaria verificada, selecciona ACH o transferencia bancaria."],
   ["A check number, transfer confirmation, or receipt reference is required.", "Escribe el número del cheque, la confirmación de la transferencia o la referencia del recibo."],

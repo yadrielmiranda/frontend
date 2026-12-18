@@ -80,11 +80,13 @@ function checkOrderStatuses() {
     { ...ready, deliveries: [{ ...delivery, status: 'PAYMENT_DUE' }] },
     { ...ready, deliveries: [{ ...delivery, type: 'PRE_DELIVERY', status: 'READY_TO_SCHEDULE' }] },
     { ...ready, fulfillmentMethod: 'FACTORY_PICKUP' },
-    { ...ready, fulfillmentMethod: 'INSTALLATION_DELIVERY', deliveries: [{ type: 'INSTALLATION_OVERRIDE', status: 'READY_TO_SCHEDULE' }] },
+    { ...ready, estimate: { ...ready.estimate, installationJob: { status: 'SCHEDULED' } },
+      fulfillmentMethod: 'INSTALLATION_DELIVERY', deliveries: [{ type: 'INSTALLATION_OVERRIDE', status: 'READY_TO_SCHEDULE' }] },
     { ...ready, status: { name: 'Delivered' }, deliveries: [{ ...delivery, status: 'COMPLETED' }, { ...delivery, type: 'REDELIVERY' }] },
     { ...ready, fulfillmentMethod: 'UNDECIDED', estimateFulfillment: { choice: 'DELIVERY' } },
     { ...ready, status: { name: 'Awaiting release' }, paymentAnchor: 'estimate-payment' },
     { ...ready, status: { name: 'In production' } },
+    { ...ready, fulfillmentMethod: 'INSTALLATION_DELIVERY', deliveries: [{ type: 'INSTALLATION_OVERRIDE', status: 'PAYMENT_DUE' }] },
   ];
   const original = JSON.stringify(data);
   for (const role of ['admin', 'operator', 'dealer', 'client']) {
@@ -101,6 +103,7 @@ function checkOrderStatuses() {
       const scheduled = locale === 'en' ? 'Delivery scheduled' : 'Entrega programada';
       assert.equal(option('status_name', status), badge);
       assert.equal(option('pickupDelivery', 'Delivery scheduled'), scheduled);
+      assert.equal(option('pickupDelivery', 'Delivery needs review'), locale === 'en' ? 'Delivery needs review' : 'Entrega por revisar');
       const filtered = columnFilters => createTable({
         columns, data, state: { columnFilters }, getCoreRowModel: getCoreRowModel(), getFilteredRowModel: getFilteredRowModel(),
       }).getFilteredRowModel().rows.map(r => r.original);
@@ -115,6 +118,7 @@ function checkOrderStatuses() {
       assert.deepEqual(data.map(fulfillment.accessorFn), [
         'Delivery scheduled', 'Customer pickup', 'Delivery payment pending', 'Delivery awaiting scheduling', 'Factory pickup',
         'Delivery with installation', 'Delivery completed', 'Delivery selected on estimate', 'Payment pending', '—',
+        'Delivery needs review',
       ]);
     }
   }

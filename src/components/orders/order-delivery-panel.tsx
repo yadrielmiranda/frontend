@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import { isApiError } from "@/app/api/_base";
 import type { CompanyLocale } from "@/components/company/company-content";
 import { deliveryError, deliveryStatusEs, deliveryText } from "@/lib/order-delivery-language";
+import { hasDeliveryInstallation, requiresInstallationDeliveryReview } from "@/lib/estimate-fulfillment-policy";
 import { checkoutErrorText } from "@/lib/estimate-payment-language";
 import type {
   DeliveryType,
@@ -87,7 +88,7 @@ export function OrderDeliveryPanel({
   locale?: CompanyLocale;
   paymentTarget: HTMLDivElement | null;
   order: OrderWithRelations;
-  installation: Pick<InstallationJob, "status"> | null;
+  installation: Pick<InstallationJob, "status" | "canceledAt"> | null;
   currentUserId: number;
   isOwner: boolean;
   isPrivileged: boolean;
@@ -102,9 +103,7 @@ export function OrderDeliveryPanel({
   const canSharePaymentLink = order.dealerModeSnapshot === "INTERNAL" &&
     (canPay || (isOwner && network?.payerType === "CUSTOMER"));
   const router = useRouter();
-  const installationActive = Boolean(
-    installation && installation.status !== "CANCELED",
-  );
+  const installationActive = hasDeliveryInstallation(installation);
   const dealerCustomer = order.user.role?.name === "dealer";
   const initialAddress = useMemo(
     () => ({
@@ -140,6 +139,8 @@ export function OrderDeliveryPanel({
   >({});
   const [busy, setBusy] = useState(false);
   const selection = order.estimateFulfillment;
+  const canceledInstallationChoice = selection?.choice === "INSTALLATION" && !installationActive &&
+    Boolean(installation || deliveries.some(delivery => delivery.type === "INSTALLATION_OVERRIDE"));
   useEffect(() => {
     setFulfillmentMethod(order.fulfillmentMethod);
     setDeliveries(order.deliveries ?? []);
@@ -309,6 +310,7 @@ export function OrderDeliveryPanel({
   };
 
   const payDelivery = async (delivery: OrderDelivery) => {
+    if (requiresInstallationDeliveryReview(delivery, installation)) return;
     setBusy(true);
     try {
       const { url } = await createCheckoutSession(
@@ -468,7 +470,7 @@ export function OrderDeliveryPanel({
         </div>
       )}
 
-      {selection && !installationActive && !activePrimaryDelivery && fulfillmentMethod === "UNDECIDED" && (
+      {selection && !canceledInstallationChoice && !installationActive && !activePrimaryDelivery && fulfillmentMethod === "UNDECIDED" && (
         <div className="mt-4 rounded-lg border p-4 text-sm">
           {acceptedQuote ? (
             <>
@@ -798,6 +800,8 @@ export function OrderDeliveryPanel({
         {deliveries.map((delivery) => {
           const status = delivery.status === "CANCELED" || delivery.canceledAt
             ? "CANCELED" : delivery.completedAt ? "COMPLETED" : delivery.status;
+          const installationReview = status !== "COMPLETED" && status !== "CANCELED" &&
+            requiresInstallationDeliveryReview(delivery, installation);
           const draft = scheduleDraft(delivery);
           const activeCheckout = Boolean(
             delivery.payment?.status === "PENDING" &&
@@ -833,7 +837,7 @@ export function OrderDeliveryPanel({
                     status === "COMPLETED" ? "default" : "secondary"
                   }
                 >
-                  {(locale === "es" && deliveryStatusEs[status]) || titleCase(status)}
+                  {installationReview ? t("Delivery needs review") : (locale === "es" && deliveryStatusEs[status]) || titleCase(status)}
                 </Badge>
               </div>
 
@@ -902,14 +906,20 @@ export function OrderDeliveryPanel({
                 </p>
               )}
 
-              {status !== "CANCELED" && delivery.scheduledFor && Number.isFinite(Date.parse(delivery.scheduledFor)) && (
+              {installationReview && (
+                <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+                  {t("This delivery requires an active installation. Contact our team to review the charge.")}
+                </p>
+              )}
+
+              {!installationReview && status !== "CANCELED" && delivery.scheduledFor && Number.isFinite(Date.parse(delivery.scheduledFor)) && (
                 <p className="mt-3 text-sm">
                   <CalendarDays className="mr-1 inline h-4 w-4" /> {t(status === "COMPLETED" ? "Previously scheduled for" : "Scheduled for")}{" "}
                   <strong><time dateTime={delivery.scheduledFor} suppressHydrationWarning>{displayDateTime(delivery.scheduledFor, locale)}</time></strong>
                 </p>
               )}
 
-              {delivery.status === "PAYMENT_DUE" && (canPay || canSharePaymentLink || canRecordManualPayment) && (
+              {!installationReview && status === "PAYMENT_DUE" && (canPay || canSharePaymentLink || canRecordManualPayment) && (
                 <OrderPaymentSection
                   locale={locale}
                   target={paymentTarget}
@@ -985,7 +995,7 @@ export function OrderDeliveryPanel({
                 </OrderPaymentSection>
               )}
 
-              {activeCheckout && delivery.status === "PAYMENT_DUE" && (
+              {activeCheckout && status === "PAYMENT_DUE" && (
                 <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
                   <strong className="block">{t("Payment checkout is active")}</strong>
                   <p className="mt-1">
@@ -1063,7 +1073,7 @@ export function OrderDeliveryPanel({
                   </div>
                 )}
 
-              {delivery.type === "INSTALLATION_OVERRIDE" &&
+              {installationActive && delivery.type === "INSTALLATION_OVERRIDE" &&
                 status === "READY_TO_SCHEDULE" && (
                   <p className="mt-4 rounded-md bg-blue-50 p-3 text-sm text-blue-800">
                     {t("Paid. This delivery uses the accepted installation appointment and completes automatically when installation starts.")}

@@ -816,6 +816,7 @@ for (const locale of ["en", "es"]) {
     const render = detailRenderer({ userId: 1, userRole: "admin", locale }, { cancelInstallation: assert.fail });
     for (const [block, detail] of [
       ["OPEN_CHECKOUT", es ? /pago en curso/i : /payment in progress/i],
+      ["INSTALLATION_DELIVERY_REVIEW", es ? /entrega asociada/i : /associated delivery/i],
       ["MATERIAL_REVISION", es ? /revisión de materiales/i : /material revision/i],
       ["DEPOSIT_REFUNDED", es ? /reembolsó el depósito/i : /deposit was refunded/i],
       ["INSTALLATION_PAID", es ? /pagó el saldo/i : /balance has been paid/i],
@@ -891,6 +892,45 @@ for (const locale of ["en", "es"]) {
       assert.deepEqual(calls, [[7, "Customer request"]]);
       assertNoCancellation(render());
     }
+  });
+
+  test(locale + " reconfirms the exact unpaid delivery after a conflict on a legacy installation", async () => {
+    const charge = { deliveryId: 15, amount: "120.00", updatedAt: "2027-01-01T10:00:00.000Z" };
+    const current = { ...charge, amount: "165.00", updatedAt: "2027-01-01T11:00:00.000Z" };
+    const initialJob = { ...paidInstallation({ allowed: true, order: true, plan: false }), installationDeliveryCancellation: charge };
+    const calls = [], errors = [];
+    let refreshes = 0;
+    const api = load(path.join(root, "app/api/installations.api.ts"), {
+      "./_base": { apiFetch: async (url, options) => {
+        calls.push([url, options]);
+        if (calls.length === 1) throw Object.assign(new Error("The delivery changed. Refresh the installation and review the cancellation again."), { status: 409 });
+        return { ...initialJob, status: "CANCELED", canCancelPaidInstallation: false };
+      } },
+    });
+    const render = detailRenderer({ initialJob, userId: 1, userRole: "operator", locale }, api,
+      { refresh: () => refreshes++, onError: message => errors.push(message) });
+    assert.match(text(render()), /\$120\.00/);
+    reason(render()).props.onChange({ target: { value: "  Customer request  " } });
+    button(render()).props.onClick();
+    const confirmation = dialog(render()).props;
+    assert.match(confirmation.description, /\$250\.00.*\$120\.00/);
+    assert.match(confirmation.description, es ? /recogida o entrega/ : /pickup or delivery/);
+    await confirmation.onConfirm();
+    assertNoCancellation(render());
+    assert.equal(refreshes, 1);
+    assert.match(errors[0], es ? /La entrega cambió/ : /The delivery changed/);
+    const updated = render({ initialJob: { ...initialJob, installationDeliveryCancellation: current } });
+    assert.equal(dialog(updated).props.isOpen, false);
+    assert.equal(calls.length, 1);
+    button(updated).props.onClick();
+    assert.match(dialog(render()).props.description, /\$165\.00/);
+    await dialog(render()).props.onConfirm();
+    assert.deepEqual(calls, [charge, current].map(installationDeliveryCancellation => [
+      "/api/installations/7/cancel", { method: "POST", body: { reason: "Customer request", installationDeliveryCancellation } },
+    ]));
+    assertNoCancellation(render());
+    await api.cancelInstallation(7, "Other");
+    assert.deepEqual(calls.at(-1)[1].body, { reason: "Other" });
   });
 
   test(locale + " refreshes the installation if an order was created during confirmation", async () => {

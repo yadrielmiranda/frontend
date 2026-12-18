@@ -99,6 +99,7 @@ export function paymentDepositTerms(locale: CompanyLocale, text: string) {
 }
 
 const checkoutErrors = new Map<string, string>([
+  ["This delivery with installation requires staff review before payment.", "Nuestro equipo debe revisar esta entrega con instalación antes del pago."],
   ["Before paying, add your address or confirm that you can pick up in Miami.", "Antes de pagar, agrega tu dirección o confirma que puedes recoger tu orden en Miami."],
   ["Review and accept the material details in your estimate before payment.", "Revisa y acepta los detalles de los materiales de la cotización antes de pagar."],
   ["Accept the non-refundable installation deposit terms before payment.", "Acepta las condiciones del depósito de instalación no reembolsable antes de pagar."],

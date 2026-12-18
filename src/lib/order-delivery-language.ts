@@ -9,6 +9,8 @@ const spanish = {
   "Delivery selected on the estimate": "Entrega seleccionada en el estimado",
   "Confirm warehouse pickup": "Confirmar recogida en almacén",
   "Installation selected on the estimate": "Instalación seleccionada en el estimado",
+  "Delivery needs review": "Entrega por revisar",
+  "This delivery requires an active installation. Contact our team to review the charge.": "Esta entrega requiere una instalación activa. Contacta a nuestro equipo para revisar el cargo.",
   "Delivery quote": "Cotización de entrega",
   "Accept delivery quote": "Aceptar cotización de entrega",
   "Contact our team to review changes to this delivery.": "Contacta a nuestro equipo para revisar cambios en esta entrega.",

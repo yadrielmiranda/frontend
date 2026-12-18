@@ -1,5 +1,19 @@
 import type { EstimateFulfillment } from "@/app/api/estimate-fulfillment.api";
-import type { Estimate, EstimateFulfillmentSummary, EstimatePayment, EstimateWithRelations } from "@/lib/types";
+import type { Estimate, EstimateFulfillmentSummary, EstimatePayment, EstimateWithRelations, InstallationJob, OrderDelivery } from "@/lib/types";
+
+type DeliveryInstallation = Pick<InstallationJob, "status" | "canceledAt"> | null | undefined;
+
+export function hasDeliveryInstallation(job: DeliveryInstallation) {
+  return Boolean(job && job.status !== "CANCELED" && !job.canceledAt);
+}
+
+export function requiresInstallationDeliveryReview(
+  delivery: Pick<OrderDelivery, "type" | "status" | "canceledAt">,
+  job: DeliveryInstallation,
+) {
+  return delivery.type === "INSTALLATION_OVERRIDE" &&
+    (!hasDeliveryInstallation(job) || delivery.status === "CANCELED" || !!delivery.canceledAt);
+}
 
 export type FulfillmentState = {
   data: EstimateFulfillment | null;

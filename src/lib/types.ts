@@ -508,6 +508,7 @@ export interface Estimate {
   installationJob?: {
     id: number;
     status: InstallationJobStatus;
+    canceledAt?: string | null;
     canDeleteWithEstimate?: boolean;
   } | null;
 }
@@ -889,6 +890,7 @@ export interface InstallationAppointment {
 export type PaidInstallationCancellationBlock =
   | "ORDER_WITH_PLAN"
   | "OPEN_CHECKOUT"
+  | "INSTALLATION_DELIVERY_REVIEW"
   | "MATERIAL_REVISION"
   | "INSTALLATION_PAID"
   | "IN_PROGRESS"
@@ -901,6 +903,7 @@ export interface InstallationJob {
   canCancelPaidInstallation?: boolean;
   canChangePermitResponsibility?: boolean;
   paidInstallationCancellationBlock?: PaidInstallationCancellationBlock | null;
+  installationDeliveryCancellation?: { deliveryId: number; amount: string; updatedAt: string } | null;
   installationProcessingSummary?: InstallationProcessingSummary | null;
   customerChargesSummary?: EstimateCustomerChargeSummary | null;
   installationAddress?: InstallationAddress | null;

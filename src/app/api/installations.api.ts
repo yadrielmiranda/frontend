@@ -299,12 +299,13 @@ export const updateInstallationRequest = (
 export async function cancelInstallation(
   jobId: number,
   reason?: string,
+  installationDeliveryCancellation?: InstallationJob["installationDeliveryCancellation"],
 ): Promise<InstallationJob | null> {
   const installation = await apiFetch<InstallationJob | null | string>(
     `/api/installations/${jobId}/cancel`,
     {
       method: "POST",
-      body: { reason },
+      body: { reason, ...(installationDeliveryCancellation && { installationDeliveryCancellation }) },
     },
   );
 

@@ -21,7 +21,7 @@ import { toast } from "sonner";
 import { createCheckoutSession } from "@/app/api/payments.api";
 import { isApiError } from "@/app/api/_base";
 import { ClientDeliveryReview } from "./client-delivery-review";
-import { fulfillmentBlocksPayment, type FulfillmentState } from "@/lib/estimate-fulfillment-policy";
+import { fulfillmentBlocksPayment, requiresInstallationDeliveryReview, type FulfillmentState } from "@/lib/estimate-fulfillment-policy";
 import { fulfillmentCopy } from "./estimate-fulfillment-copy";
 import type { DeliveryProfileAddress } from "@/app/api/client-delivery.api";
 import { Button } from "@/components/ui/button";
@@ -35,6 +35,7 @@ import type {
   EstimatePayment,
   InstallationJob,
   Order,
+  OrderWithRelations,
   PaymentType,
 } from "@/lib/types";
 import { ManualPaymentDialog } from "@/components/payments/manual-payment-dialog";
@@ -57,6 +58,8 @@ type PaymentAction = {
 const DEFAULT_DEPOSIT_NOTICE =
   "Once paid, this deposit is non-refundable. If installation proceeds, the full deposit is credited toward the installation balance.";
 
+type PaymentOrder = Order & Partial<Pick<OrderWithRelations, "estimate">>;
+
 export function resolveEstimatePaymentAction({
   locale = "en",
   estimateStatus,
@@ -72,7 +75,7 @@ export function resolveEstimatePaymentAction({
 }: {
   locale?: CompanyLocale;
   estimateStatus: string;
-  order: Order | null;
+  order: PaymentOrder | null;
   materialPayments: EstimatePayment[];
   installationJob: InstallationJob | null;
   materialAmount: number;
@@ -98,9 +101,13 @@ export function resolveEstimatePaymentAction({
   if (!activeJob) materialAmount = roundMoney(materialAmount + additions.custom);
 
   const payments = [...materialPayments, ...(installationJob?.payments ?? [])];
+  const deliveries = order?.deliveries ?? installationJob?.estimate?.order?.deliveries;
+  const deliveryInstallation = installationJob ?? order?.estimate?.installationJob ?? order?.estimate?.installationSummary;
   const recovery = payments.find(p => p.type !== 'INSTALLMENT' &&
     !(p.type === 'INSTALLATION_DEPOSIT' && installationJob?.status === 'CANCELED') &&
     !p.refundReviewPending && hasRefundHistory(p) && refundedBalance(p) > 0 &&
+    !(p.type === 'DELIVERY' && deliveries?.some(d => (d.id === p.deliveryId || d.sequence === p.sequence) &&
+      requiresInstallationDeliveryReview(d, deliveryInstallation))) &&
     (!paymentSchedule || ['DELIVERY', 'EXTRA'].includes(p.type) || (p.type === 'INSTALLATION_DEPOSIT' && activeJob?.status === 'DEPOSIT_PAYMENT_PENDING')));
   if (recovery) return {
     type: recovery.type, sequence: recovery.sequence, amount: refundedBalance(recovery),
@@ -238,7 +245,7 @@ function EstimatePaymentCardContent({
   hasSavedProfileAddress?: boolean;
   estimateStatus: string;
   firstPaymentExpiresAt?: string | null;
-  order: Order | null;
+  order: PaymentOrder | null;
   materialPayments: EstimatePayment[];
   installationJob: InstallationJob | null;
   currentUserId: number;
