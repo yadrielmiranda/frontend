@@ -146,7 +146,7 @@ const ownerDiscounted = {
   internalProjectTotal: 1900, profit: { material: 200, services: 450, total: 650 }, serviceEarnings: {},
 };
 const financialProps = { ownerRole: 'dealer', dealerMode: 'INTERNAL', ownerIsTaxExempt: false, amounts: installed,
-  materialSummary: { totalUnits: 1, pieceBreakdown: {} },
+  pieceSummary: { totalUnits: 1, groups: [{ name: 'Window', qty: 1 }] },
   installationJob: { id: 9, status: 'DEPOSIT_PAYMENT_PENDING', depositAmountSnapshot: 100, revisions: [], payments: [],
     estimate: { priceT: 1000, taxRate: 0, taxAmount: 0, totalPayable: 1000,
       customerPriceT: 1200, customerTaxRate: 0, customerTaxAmount: 0, customerTotalPayable: 1200 },

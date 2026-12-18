@@ -10,6 +10,7 @@ type PieceWithRelations = EstimateWithRelations["pieces"][number];
 
 type PiecesTableProps = {
   pieces: PieceWithRelations[];
+  pieceSummary: EstimateWithRelations["pieceSummary"];
   locale?: CompanyLocale;
   showDealerMarkup?: boolean;
   showDealerCustomerPricing?: boolean;
@@ -32,12 +33,6 @@ type PiecesTableProps = {
 export function PiecesTable(props: PiecesTableProps) {
   const { pieces, locale = "en" } = props;
   const t = pieceListText(locale);
-  const totalPieces = pieces.reduce((total, piece) => total + piece.qty, 0);
-  const pieceBreakdown = pieces.reduce<Record<string, number>>((breakdown, piece) => {
-    const productName = piece.prod?.name?.trim() || t("Product");
-    breakdown[productName] = (breakdown[productName] ?? 0) + piece.qty;
-    return breakdown;
-  }, Object.create(null));
 
   return (
     <section className="mt-8">
@@ -89,11 +84,7 @@ export function PiecesTable(props: PiecesTableProps) {
       </div>
 
       <div className="mt-6 break-inside-avoid">
-        <PiecesBreakdownBar
-          locale={locale}
-          totalUnits={totalPieces}
-          pieceBreakdown={pieceBreakdown}
-        />
+        <PiecesBreakdownBar locale={locale} summary={props.pieceSummary} />
       </div>
     </section>
   );

@@ -37,21 +37,32 @@ const store = (id, totalBaseQuantity, presentations, reservedBaseQuantity = 0) =
   reservedBaseQuantity, availableBaseQuantity: totalBaseQuantity - reservedBaseQuantity, presentations,
 });
 function product(overrides = {}) {
+  const stores = overrides.inventoryByStore ?? [
+    store(1, 2100, [row(1, 0, 2100), row(2, 2), row(3, 1)]),
+    store(2, 1100, [row(1, 0, 1100), row(2, 1), row(3, 1)]),
+  ];
+  const totals = !stores.length ? store(1, 0, []) : stores.length === 1 ? stores[0]
+    : store(1, 3200, [row(1, 0, 3200), row(2, 3), row(3, 2)]);
   return {
     id: 1, code: 'MAT-000001', name: 'Concrete screws', description: null,
     imageUrl: null, brand: null, categoryId: null, category: null,
     baseUnitId: piece.id, baseUnit: piece, isActive: true, isSaleEnabled: false,
-    version: 0, presentations: [base, box, bag],
-    inventoryByStore: [store(1, 2100, [row(1, 0, 2100), row(2, 2), row(3, 1)]),
-      store(2, 1100, [row(1, 0, 1100), row(2, 1), row(3, 1)])],
+    version: 0, inventoryByStore: stores,
     ...overrides,
+    totalBaseQuantity: totals.totalBaseQuantity, reservedBaseQuantity: totals.reservedBaseQuantity,
+    availableBaseQuantity: totals.availableBaseQuantity,
+    presentations: (overrides.presentations ?? [base, box, bag]).map(p => ({
+      ...p, ...(totals.presentations.find(item => item.id === p.id) ?? row(p.id, 0)),
+    })),
   };
 }
 const counts = summary => summary.presentations.map(({ id, quantity }) => [id, quantity]);
 const render = item => renderToStaticMarkup(React.createElement(MaterialStockSummary, { product: item }));
 
-test('Aggregates actual boxes and bags across stores without counting closed contents as loose stock', () => {
-  const summary = summarizeMaterialStock(product());
+test('Uses server totals for actual boxes and bags without counting closed contents as loose stock', () => {
+  const item = product();
+  Object.defineProperty(item, 'inventoryByStore', { get: () => assert.fail('Summary must not aggregate per-store inventory') });
+  const summary = summarizeMaterialStock(item);
   assert.deepEqual(counts(summary), [[2, 3], [3, 2]]);
   assert.equal(summary.totalBaseQuantity, 3200);
   assert.equal(summary.reservedBaseQuantity, 0);

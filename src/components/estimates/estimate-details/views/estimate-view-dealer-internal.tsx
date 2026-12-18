@@ -29,6 +29,7 @@ export function EstimateViewDealerInternal({
       <PiecesTable
         locale={locale}
         pieces={estimate.pieces}
+        pieceSummary={estimate.pieceSummary}
         showDealerMarkup
         showDealerCustomerPricing={showDealerCustomerPricing}
         getUnitPrice={(p: Piece) => Number(p.price) || 0}

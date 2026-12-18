@@ -73,7 +73,7 @@ const breakdown = {
 const earnings = { status: 'CALCULATED', amount: '135', basis: 'AVAILABLE_PROFIT', percent: '100', label: 'Profit' };
 const financialProps = {
   ownerRole: 'dealer', dealerMode: 'INTERNAL', ownerIsTaxExempt: false, dealerEarnings: earnings, subdealerEarnings: earnings,
-  materialSummary: { totalUnits: 1, pieceBreakdown: {} },
+  pieceSummary: { totalUnits: 1, groups: [{ name: 'Window', qty: 1 }] },
   amounts: {
     proposed: false, internalProjectTotal: 1000, customerProjectTotal: 1200,
     deliveryTotal: 0, installationTotal: 0, installationBase: 0, permitFee: 0, cityFee: null, extras: [],
@@ -354,18 +354,48 @@ function callback(name, scope) {
 }
 test('saving a discount and approving an installation quote replace the complete profit snapshot', async () => {
   for (const name of ['onDiscountSaved', 'refreshAfterQuoteApproval']) {
-    let state;
+    let state, pieces, pieceSummary;
     const updated = { ...estimate, networkProfitBreakdown: { ...breakdown, company: { ...breakdown.company, expectedTotal: amount(999) } },
-      dealerCompanyMaterialProfit: { material: amount(66.73) }, editorAmounts: financialProps.amounts, pieces: [] };
-    const scope = { estimate, getEstimate: async () => updated, replace() {}, mapEstimatePieceToForm: x => x,
+      dealerCompanyMaterialProfit: { material: amount(66.73) }, editorAmounts: financialProps.amounts,
+      pieces: [{ qty: 4 }], pieceSummary: { totalUnits: 4, groups: [{ name: 'Mullion', qty: 4 }] } };
+    const scope = { estimate, getEstimate: async () => updated, replace: rows => { pieces = rows; }, mapEstimatePieceToForm: x => x,
+      setPieceSummary: next => { pieceSummary = next; },
       setPromotionEstimate() {}, setCustomerChargesSummary() {}, setDiscountDirty() {}, router: { refresh() {} },
       setDiscountData: value => { state = value; } };
+    scope.replaceSavedPieces = callback('replaceSavedPieces', scope);
     await callback(name, scope)(updated);
+    assert.deepEqual(pieces, name === 'refreshAfterQuoteApproval' ? updated.pieces : undefined);
+    assert.equal(pieceSummary, name === 'refreshAfterQuoteApproval' ? updated.pieceSummary : undefined);
     assert.equal(state.networkProfitBreakdown.company.expectedTotal.amount, '999');
     assert.equal(state.dealerCompanyMaterialProfit, updated.dealerCompanyMaterialProfit);
     assert.equal(state.dealerEarnings, updated.dealerEarnings);
     assert.equal(state.editorAmounts, updated.editorAmounts);
   }
+});
+
+test('the editor replaces the saved quantities with the rows after add, edit and delete, and preserves both after rejection', async () => {
+  const added = { pieces: [{ id: 12, qty: 4 }], pieceSummary: { totalUnits: 4, groups: [{ name: 'Mullion', qty: 4 }] } };
+  const edited = { pieces: [{ id: 12, qty: 2 }], pieceSummary: { totalUnits: 2, groups: [{ name: 'Mullion', qty: 2 }] } };
+  const empty = { pieces: [], pieceSummary: { totalUnits: 0, groups: [] } };
+  let rows, summary, errors = 0;
+  const scope = {
+    estimate: { id: 14 }, activeLocale: { current: 'en' }, isDeletingPieceRef: { current: false },
+    getValues: () => rows[0], mapPieceForPersistence: x => x, mapEstimatePieceToForm: x => x,
+    replace: next => { rows = next; }, setPieceSummary: next => { summary = next; }, setPromotionEstimate() {},
+    editorNotice: (_, s) => s, toast: { success() {}, error() { errors++; } }, closePieceModal() {},
+    addEstimatePiece: async () => added, updateEstimatePiece: async () => edited, deleteEstimatePiece: async () => empty,
+  };
+  scope.replaceSavedPieces = callback('replaceSavedPieces', scope);
+  const assertDisplayed = saved => { assert.deepEqual(rows, saved.pieces); assert.equal(summary, saved.pieceSummary); };
+  await callback('handleSavePiece', { ...scope, editingPieceIndex: null })({ qty: 4 });
+  assertDisplayed(added);
+  await callback('handleSavePiece', { ...scope, editingPieceIndex: 0 })({ qty: 2 });
+  assertDisplayed(edited);
+  await callback('handleRemovePiece', { ...scope, deleteEstimatePiece: async () => { throw new Error('Rejected'); } })(0);
+  assertDisplayed(edited);
+  await callback('handleRemovePiece', scope)(0);
+  assertDisplayed(empty);
+  assert.equal(errors, 1);
 });
 
 test('discount refresh uses only the latest server reply and removes unavailable breakdown data', async () => {

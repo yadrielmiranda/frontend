@@ -16,15 +16,14 @@ const materialOnlyThresholdKey = "MATERIAL_ONLY_UPFRONT_THRESHOLD";
 function EditableValueCell({ parameter }: { parameter: GlobalParameter }) {
   const router = useRouter();
   const isMaterialOnlyThreshold = parameter.key === materialOnlyThresholdKey;
-
-  const initialDisplayValue =
-    parameter.unit === "%"
-      ? (parameter.value * 100).toFixed(2)
-      : String(parameter.value);
+  const isRate = parameter.key === "SALES_TAX" || parameter.key === "CARD_SURCHARGE_PERCENT";
+  const initialDisplayValue = isRate ? parameter.percent ?? "" : String(parameter.value);
 
   const [value, setValue] = useState(initialDisplayValue);
   const previousInitialDisplayValue = useRef(initialDisplayValue);
+  const edits = useRef(0);
   const [isLoading, setIsLoading] = useState(false);
+  const saveDisabled = isLoading || (isRate && parameter.percent == null);
 
   useEffect(() => {
     const previousInitial = previousInitialDisplayValue.current;
@@ -35,6 +34,7 @@ function EditableValueCell({ parameter }: { parameter: GlobalParameter }) {
   }, [initialDisplayValue]);
 
   const handleSave = async () => {
+    if (saveDisabled) return;
     if (isMaterialOnlyThreshold && (
       !/^\d+(?:\.\d{1,2})?$/.test(value.trim()) ||
       !Number.isFinite(Number(value)) || Number(value) > 999999.99
@@ -42,24 +42,21 @@ function EditableValueCell({ parameter }: { parameter: GlobalParameter }) {
       toast.error("Enter a USD amount from 0 to 999,999.99 with at most two decimal places. Set 0 to disable.");
       return;
     }
-    setIsLoading(true);
-
-    let numericValue = parseFloat(value);
-
-    if (Number.isNaN(numericValue)) {
+    if (isRate ? !/^[+-]?(?:\d*\.)?\d+$/.test(value.trim()) : Number.isNaN(parseFloat(value))) {
       toast.error("Invalid value. Please enter a number.");
-      setIsLoading(false);
       return;
     }
 
-    // Normaliza visualmente antes de guardar
-    if (parameter.unit === "%") {
-      setValue(numericValue.toFixed(2));
-      numericValue = numericValue / 100;
-    }
-
+    const submittedEdit = edits.current;
+    setIsLoading(true);
     try {
-      await updateGlobalParameter(parameter.key, { value: String(numericValue) });
+      const saved = await updateGlobalParameter(parameter.key,
+        isRate ? { percent: value.trim() } : { value: String(parseFloat(value)) });
+      if (isRate && saved.percent != null) {
+        // Use the confirmed rate without overwriting edits made during the request.
+        previousInitialDisplayValue.current = saved.percent;
+        if (submittedEdit === edits.current) setValue(saved.percent);
+      }
       toast.success(`Parameter '${parameter.key}' updated successfully.`);
       router.refresh();
     } catch (error) {
@@ -78,7 +75,10 @@ function EditableValueCell({ parameter }: { parameter: GlobalParameter }) {
         max={isMaterialOnlyThreshold ? "999999.99" : undefined}
         aria-label={parameter.key}
         value={value}
-        onChange={(e) => setValue(e.target.value)}
+        onChange={(e) => {
+          edits.current++;
+          setValue(e.target.value);
+        }}
         className="w-32"
         onKeyDown={(e) => {
           if (e.key === "Enter") {
@@ -94,7 +94,7 @@ function EditableValueCell({ parameter }: { parameter: GlobalParameter }) {
         size="icon"
         variant="ghost"
         onClick={handleSave}
-        disabled={isLoading}
+        disabled={saveDisabled}
         className="h-8 w-8"
         aria-label={`Save ${parameter.key}`}
       >
@@ -125,7 +125,7 @@ export const columns: ColumnDef<GlobalParameter>[] = [
   {
     accessorKey: "value",
     header: "Value",
-    cell: ({ row }) => <EditableValueCell parameter={row.original} />,
+    cell: ({ row }) => <EditableValueCell key={row.original.key} parameter={row.original} />,
   },
   {
     accessorKey: "updatedAt",

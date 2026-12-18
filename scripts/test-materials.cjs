@@ -1207,6 +1207,16 @@ test('single-unit purchase cannot retain an enabled full-packages-only checkbox'
   assert.match(markup, /disabled/); assert.match(markup, /more than one base unit/);
 });
 
+test('material detail uses server totals and still uses physical stock to enable sales', () => {
+  for (const total of [0, 100]) {
+    const initial = { ...product, isSaleEnabled: false, totalBaseQuantity: total, reservedBaseQuantity: total, availableBaseQuantity: 0 };
+    const h = controlled('app/warehouse/materials/material-detail-client.tsx', 'MaterialDetailClient', { initial, units: [unit, boxUnit], stores: [store], admin: true }, {});
+    const tree = h.render();
+    assert.ok(text(tree).includes(`On hand${total} tubeReserved${total} tubeAvailable0 tube`));
+    assert.equal(nodes(tree, n => n.props?.onClick && text(n) === 'Enable sales')[0].props.disabled, total === 0);
+  }
+});
+
 test('product settings persist the package restriction without changing base units or stock', async () => {
   for (const initialPolicy of [undefined, false]) {
     const initial = { ...product, allowBaseUnitOperations: initialPolicy }; let saved;

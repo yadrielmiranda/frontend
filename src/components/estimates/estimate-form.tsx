@@ -34,7 +34,6 @@ import type {
 } from "@/lib/types";
 
 import { Button } from "@/components/ui/button";
-import { roundMoney } from "@/lib/formatters";
 import { useAuth } from "@/contexts/AuthContext";
 import { usePortalLanguage } from "@/contexts/PortalLanguageContext";
 import { editorNotice, type EditorNotice } from "@/lib/estimate-editor-language";
@@ -337,7 +336,7 @@ export function EstimateForm({
     null,
   );
 
-  const lastSavedHeaderRef = useRef("");
+  const lastSavedHeaderRef = useRef<UpdateEstimateHeaderData | null>(null);
 
   const headerSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [headerSaveState, setHeaderSaveState] = useState<CustomerDetailsSaveState>("idle");
@@ -381,10 +380,7 @@ export function EstimateForm({
           customerState: estimate!.customerState ?? "",
           customerPostalCode: estimate!.customerPostalCode ?? "",
           generalDealerMarkup: 0,
-          customerTaxRate: roundMoney(
-            Number(estimate!.customerTaxRate || 0) * 100,
-            2,
-          ),
+          customerTaxRate: estimate!.customerTaxPercent ?? "0",
           pieces: estimate!.pieces.map(mapEstimatePieceToForm),
           defaultFrameColorId: 0,
           defaultTintId: 0,
@@ -402,7 +398,7 @@ export function EstimateForm({
           customerState: "",
           customerPostalCode: "",
           generalDealerMarkup: 0,
-          customerTaxRate: 0,
+          customerTaxRate: "0",
           pieces: [],
           defaultFrameColorId: 0,
           defaultTintId: 0,
@@ -457,6 +453,7 @@ export function EstimateForm({
 
       const customerHeader = canUseCustomerPricing
         ? {
+            customerTaxPercent: String(values.customerTaxRate || "0"),
             customerFirstName: values.customerFirstName?.trim() || null,
 
             customerLastName: values.customerLastName?.trim() || null,
@@ -480,10 +477,6 @@ export function EstimateForm({
       return {
         name: values.name.trim(),
 
-        customerTaxRate: canUseCustomerPricing
-          ? (Number(values.customerTaxRate) || 0) / 100
-          : 0,
-
         ...customerHeader,
       };
     }, [canUseCustomerPricing, getValues]);
@@ -506,21 +499,31 @@ export function EstimateForm({
         }
 
         const payload = buildEstimateHeaderPayload();
-        const serializedPayload = JSON.stringify(payload);
-
-        if (serializedPayload === lastSavedHeaderRef.current) {
+        if (JSON.stringify(payload) === JSON.stringify(lastSavedHeaderRef.current)) {
           setHeaderSaveState("saved");
           return true;
         }
 
         setHeaderSaveState("saving");
         try {
-          const updatedEstimate = await updateEstimateHeader(estimate.id, payload);
+          // An unrelated edit must not overwrite a rate changed in another session.
+          const request = { ...payload };
+          if (request.customerTaxPercent === lastSavedHeaderRef.current?.customerTaxPercent) {
+            delete request.customerTaxPercent;
+          }
+          const updatedEstimate = await updateEstimateHeader(estimate.id, request);
           setPromotionEstimate(updatedEstimate);
-
-          lastSavedHeaderRef.current = serializedPayload;
+          const confirmed = updatedEstimate.customerTaxPercent;
+          if (payload.customerTaxPercent !== undefined && confirmed != null &&
+              Number(confirmed) !== Number(payload.customerTaxPercent)) {
+            if (String(getValues("customerTaxRate") || "0") === payload.customerTaxPercent) {
+              setValue("customerTaxRate", confirmed);
+            }
+            payload.customerTaxPercent = confirmed;
+          }
+          lastSavedHeaderRef.current = payload;
           // A completed request must not mark newer edits as already saved.
-          setHeaderSaveState(JSON.stringify(buildEstimateHeaderPayload()) === serializedPayload ? "saved" : "pending");
+          setHeaderSaveState(JSON.stringify(buildEstimateHeaderPayload()) === JSON.stringify(payload) ? "saved" : "pending");
 
           return true;
         } catch (error) {
@@ -537,7 +540,7 @@ export function EstimateForm({
     );
 
     return saveTask;
-  }, [estimate?.id, trigger, buildEstimateHeaderPayload, needsRecalculation, readOnly]);
+  }, [estimate?.id, trigger, buildEstimateHeaderPayload, getValues, setValue, needsRecalculation, readOnly]);
 
   const flushEstimateHeaderAutosave = useCallback(() => {
     if (headerAutosaveTimeoutRef.current) {
@@ -555,7 +558,7 @@ export function EstimateForm({
     if (!headerAutosaveReadyRef.current) {
       headerAutosaveReadyRef.current = true;
 
-      lastSavedHeaderRef.current = JSON.stringify(buildEstimateHeaderPayload());
+      lastSavedHeaderRef.current = buildEstimateHeaderPayload();
 
       return;
     }
@@ -564,7 +567,7 @@ export function EstimateForm({
       clearTimeout(headerAutosaveTimeoutRef.current);
     }
 
-    if (!readOnly && !needsRecalculation && JSON.stringify(buildEstimateHeaderPayload()) !== lastSavedHeaderRef.current) {
+    if (!readOnly && !needsRecalculation && JSON.stringify(buildEstimateHeaderPayload()) !== JSON.stringify(lastSavedHeaderRef.current)) {
       setHeaderSaveState("pending");
     }
     headerAutosaveTimeoutRef.current = setTimeout(() => {
@@ -613,6 +616,14 @@ export function EstimateForm({
   });
 
   const watchedPieces = useWatch({ control, name: "pieces" });
+  // Keep the counts paired with the displayed rows. A late header save or tax preview
+  // does not replace those rows and must not roll their summary back either.
+  const [pieceSummary, setPieceSummary] = useState(estimate?.pieceSummary);
+  const replaceSavedPieces = (updated: EstimateWithRelations) => {
+    replace(updated.pieces.map(mapEstimatePieceToForm));
+    setPieceSummary(updated.pieceSummary);
+    setPromotionEstimate(updated);
+  };
   const customerTaxRatePercent = useWatch({ control, name: "customerTaxRate" });
 
   const refreshAfterQuoteApproval = async () => {
@@ -620,8 +631,7 @@ export function EstimateForm({
     const updated = await getEstimate(estimate.id);
     // Actualiza el formulario controlado; refrescar la ruta no sustituye
     // los valores iniciales de react-hook-form.
-    replace(updated.pieces.map(mapEstimatePieceToForm));
-    setPromotionEstimate(updated);
+    replaceSavedPieces(updated);
     setCustomerChargesSummary(updated.customerChargesSummary ?? null);
     setDiscountData({
       editorAmounts: updated.editorAmounts,
@@ -697,8 +707,7 @@ export function EstimateForm({
 
       // La respuesta recalculada vuelve a ser la fuente de verdad para los
       // precios, presiones y totales visibles sin abandonar la pantalla.
-      replace(updatedEstimate.pieces.map(mapEstimatePieceToForm));
-      setPromotionEstimate(updatedEstimate);
+      replaceSavedPieces(updatedEstimate);
 
       toast.success(editorNotice(activeLocale.current, "Estimate recalculated successfully."));
       router.refresh();
@@ -812,8 +821,7 @@ export function EstimateForm({
       );
 
       // La respuesta del backend vuelve a ser la fuente de verdad.
-      replace(updatedEstimate.pieces.map(mapEstimatePieceToForm));
-      setPromotionEstimate(updatedEstimate);
+      replaceSavedPieces(updatedEstimate);
 
       toast.success(editorNotice(activeLocale.current, successMessage));
 
@@ -968,8 +976,7 @@ export function EstimateForm({
       );
 
       // La respuesta del backend es la nueva fuente de verdad.
-      replace(updatedEstimate.pieces.map(mapEstimatePieceToForm));
-      setPromotionEstimate(updatedEstimate);
+      replaceSavedPieces(updatedEstimate);
 
       toast.success(editorNotice(activeLocale.current, "General Dealer Markup applied and saved successfully."));
     } catch (error) {
@@ -979,7 +986,7 @@ export function EstimateForm({
     }
   };
 
-  const refreshDiscountData = useCallback(async (previewTax?: number) => {
+  const refreshDiscountData = useCallback(async (previewTax?: string) => {
     if (!estimate?.id) return;
     const generation = ++discountRequestGeneration.current;
     setDiscountLoading(true);
@@ -998,11 +1005,11 @@ export function EstimateForm({
       if (generation === discountRequestGeneration.current) setDiscountLoading(false);
     }
   }, [estimate?.id]);
-  const taxInput = Number(customerTaxRatePercent) || 0;
+  const taxInput = customerTaxRatePercent || "0";
   const previewTax = canUseCustomerPricing && !readOnly && !needsRecalculation &&
-    taxInput >= 0 && Number.isFinite(taxInput) &&
-    taxInput !== roundMoney(Number(savedEstimate?.customerTaxRate ?? 0) * 100)
-    ? roundMoney(taxInput) : undefined;
+    Number(taxInput) >= 0 && Number.isFinite(Number(taxInput)) &&
+    Number(taxInput) !== Number(savedEstimate?.customerTaxPercent ?? 0)
+    ? taxInput : undefined;
   const discountRefreshKey = JSON.stringify([watchedPieces, financialInstallation?.id, financialInstallation?.status,
     financialInstallation?.updatedAt, financialInstallation?.quotes?.[0]?.status, financialInstallation?.quotes?.[0]?.total,
     financialInstallation?.permit?.cityFee, fulfillmentSummary, taxRate, promotionEstimate]);
@@ -1048,19 +1055,6 @@ export function EstimateForm({
     setDiscountDirty(false);
     router.refresh();
   };
-
-  const summary = useMemo(() => {
-    const pieceBreakdown: Record<string, number> = {};
-    let totalUnits = 0;
-    for (const piece of watchedPieces ?? []) {
-      if (!piece || !piece.idProd || Number(piece.idProd) <= 0) continue;
-      const qty = Number(piece.qty) || 0;
-      totalUnits += qty;
-      const product = productsWithBrands.find(item => item.id === Number(piece.idProd));
-      if (product) pieceBreakdown[product.name] = (pieceBreakdown[product.name] ?? 0) + qty;
-    }
-    return { totalUnits, pieceBreakdown };
-  }, [watchedPieces, productsWithBrands]);
 
   const mapPieceForPersistence = (piece: PieceFormValues): CreatePieceData => {
     const product = productsWithBrands.find(
@@ -1257,8 +1251,7 @@ export function EstimateForm({
 
       // reemplazamos las piezas locales con la fuente de verdad
       // devuelta por el backend.
-      replace(updatedEstimate.pieces.map(mapEstimatePieceToForm));
-      setPromotionEstimate(updatedEstimate);
+      replaceSavedPieces(updatedEstimate);
 
       closePieceModal();
     } catch (error) {
@@ -1346,8 +1339,7 @@ export function EstimateForm({
         Number(currentPiece.id),
       );
 
-      replace(updatedEstimate.pieces.map(mapEstimatePieceToForm));
-      setPromotionEstimate(updatedEstimate);
+      replaceSavedPieces(updatedEstimate);
 
       toast.success(editorNotice(activeLocale.current, "Piece deleted successfully."));
     } catch (error) {
@@ -1634,13 +1626,9 @@ export function EstimateForm({
                 min: 0,
               })}
               onGeneralDealerMarkupBlur={handleGeneralDealerMarkupBlur}
-              customerTaxRateRegister={register("customerTaxRate", {
-                valueAsNumber: true,
-                min: 0,
-              })}
+              customerTaxRateRegister={register("customerTaxRate", { min: 0 })}
               onCustomerTaxBlur={(value) => {
-                const v = roundMoney(Number(value) || 0, 2);
-                setValue("customerTaxRate", v, { shouldDirty: true });
+                if (!value) setValue("customerTaxRate", "0", { shouldDirty: true });
               }}
             />
             </fieldset>
@@ -1677,7 +1665,7 @@ export function EstimateForm({
             {canUseCustomerPricing ? (
               <PiecesDealerTable
                 locale={locale}
-                fields={fields as any}
+                fields={fields}
                 watchedPieces={watchedPieces}
                 productsWithBrands={productsWithBrands}
                 systemsWithConfigs={systemsWithConfigs}
@@ -1697,7 +1685,7 @@ export function EstimateForm({
             ) : (
               <PiecesClientList
                 locale={locale}
-                fields={fields as any}
+                fields={fields}
                 watchedPieces={watchedPieces}
                 productsWithBrands={productsWithBrands}
                 systemsWithConfigs={systemsWithConfigs}
@@ -1830,7 +1818,7 @@ export function EstimateForm({
           serviceEarningsPending={customerChargesBusy || discountError || needsRecalculation || isInstallationRequestEditing}
           amounts={discountData.editorAmounts}
           ownerIsTaxExempt={!estimate?.dealerNetwork && taxRate === 0 && Boolean(estimate?.user.isTaxExempt)}
-          materialSummary={summary}
+          pieceSummary={pieceSummary}
           installationJob={isEditMode ? financialInstallation : null}
           restrictedInstallation={restrictedInstallation}
           customerChargesSummary={customerChargesSummary}

@@ -46,7 +46,7 @@ const flush = async () => { for (let i = 0; i < 3; i++) await new Promise(setImm
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
 const saved = { name: 'Test estimate', customerStreet: '100 Example Street', customerAddressLine2: '', customerCity: 'El Portal',
-  customerState: 'FL', customerPostalCode: '33138', customerTaxRate: 0 };
+  customerState: 'FL', customerPostalCode: '33138', customerTaxRate: '0' };
 const selected = { street: '200 Example Avenue', city: 'El Portal', state: 'FL', postalCode: '33138' };
 function fixture(values = {}, disabled = false) {
   const form = createFormControl({ defaultValues: { ...saved, ...values } });
@@ -55,7 +55,7 @@ function fixture(values = {}, disabled = false) {
   const writes = [], saves = [], toasts = [], timers = new Map();
   let cleanup, timerId = 0;
   const refs = { headerAutosaveReadyRef: { current: false }, headerAutosaveTimeoutRef: { current: null },
-    lastSavedHeaderRef: { current: '' }, headerSaveQueueRef: { current: Promise.resolve() } };
+    lastSavedHeaderRef: { current: null }, headerSaveQueueRef: { current: Promise.resolve() } };
   const scope = { getValues: form.getValues,
     setValue(name, value, options) { writes.push({ name, value, options }); form.setValue(name, value, options); } };
   const applyAddress = evaluate(selection, { ...scope, disabled });

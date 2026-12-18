@@ -65,6 +65,7 @@ const pieces = [piece, {
 const estimate = {
   id: 10, user: { role: { name: 'dealer' }, dealerMode: 'EXTERNAL' },
   status: { name: 'Active' }, pieces,
+  pieceSummary: { totalUnits: 7, groups: [{ name: 'Single Hung', qty: 3 }, { name: 'Mullion', qty: 4 }] },
 };
 const render = (Component, props) => renderToStaticMarkup(React.createElement(Component, props));
 const text = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -99,7 +100,7 @@ assert.ok(internal.indexOf('Pieces Breakdown') < internal.indexOf('data-financia
 assert.equal(JSON.stringify(estimate), original, 'Displaying quantities and markups preserves saved pricing');
 console.log('PASS internal report: sums quantities including linear items, per-piece markup percentages, unchanged prices');
 
-const quantityOptions = { ...estimate, pieces: [
+const quantityOptions = { ...estimate, pieceSummary: { totalUnits: 3, groups: [{ name: 'Single Hung', qty: 3 }] }, pieces: [
   { ...piece, qty: 1, price: '2269.98', subtotal: '2269.98', dealerMarkup: '.5', customerPrice: '3399.49', customerSubtotal: '3399.50' },
   { ...piece, id: 2, qty: 2, price: '2269.98', subtotal: '4539.96', dealerMarkup: '.5', customerPrice: '3399.50', customerSubtotal: '6798.99' },
 ] };
@@ -139,17 +140,27 @@ for (const level of ['DEALER', 'SUBDEALER', 'DISTRIBUTOR']) {
 }
 console.log('PASS dealer cards: quantity one/two, saved prices, missing amounts, Spanish, and downstream-only pricing');
 
-const grouped = render(PiecesTable, {
+const groupedProps = {
   pieces: [...pieces,
     { ...piece, id: 3, qty: 2, prod: { ...piece.prod, name: ' Single Hung ' } },
     { ...piece, id: 4, qty: 1, prod: null },
   ],
+  pieceSummary: { totalUnits: 10, groups: [{ name: 'Single Hung', qty: 5 }, { name: 'Mullion', qty: 4 }, { name: null, qty: 1 }] },
   showPrices: false,
-});
+};
+const grouped = render(PiecesTable, groupedProps);
 assertTotal(grouped, 10);
 assert.match(text(grouped), /Single Hung: 5 \| Mullion: 4 \| Product: 1/);
 assert.equal(count(grouped, 'Single Hung: 5'), 1, 'Repeated product lines share one grouped quantity');
-console.log('PASS pieces breakdown: repeated product names combine quantities and unnamed products have a fallback');
+const groupedEs = render(PiecesTable, { ...groupedProps, locale: 'es' });
+assert.match(text(groupedEs), /Desglose de piezas Cantidad Single Hung: 5 \| Mullion: 4 \| Producto: 1/);
+const serverOnly = render(PiecesTable, { ...groupedProps,
+  pieceSummary: { totalUnits: 11, groups: [{ name: 'Historical <name>', qty: 11 }] } });
+assertTotal(serverOnly, 11);
+assert.match(serverOnly, /Historical &lt;name&gt;: 11/);
+assert.doesNotMatch(serverOnly, /Single Hung: 5/);
+assert.doesNotMatch(render(PiecesTable, { ...groupedProps, pieceSummary: undefined }), /Pieces Breakdown|Total pieces/);
+console.log('PASS pieces breakdown: server quantities, escaped names, EN/ES fallback and unavailable summary');
 
 for (const isAdmin of [true, false]) {
   const admin = render(EstimateViewAdmin, { estimate, isAdmin });
@@ -218,7 +229,7 @@ for (const dealerMarkup of [null, undefined, 'NaN', Infinity]) {
 }
 console.log('PASS unavailable markup: missing and invalid values are not presented as zero');
 
-const empty = render(PiecesTable, { pieces: [], showPrices: false });
+const empty = render(PiecesTable, { pieces: [], pieceSummary: { totalUnits: 0, groups: [] }, showPrices: false });
 assertTotal(empty, 0);
 assert.match(empty, /No products included/);
 assert.match(empty, /No calculated pieces yet/);

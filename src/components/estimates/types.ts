@@ -73,7 +73,7 @@ export interface EstimateFormValues {
   defaultFrameColorId: number;
   defaultTintId: number;
   defaultCoatingId: number;
-  customerTaxRate: number;
+  customerTaxRate: string;
   pieces: PieceFormValues[];
 }
 

@@ -19,6 +19,7 @@ export function EstimateViewClient({
       <PiecesTable
         locale={locale}
         pieces={estimate.pieces}
+        pieceSummary={estimate.pieceSummary}
         getUnitPrice={(p: Piece) => Number(p.price) || 0}
         getOriginalUnitPrice={(p: Piece) =>
           p.promotionSnapshot && p.regularPrice != null

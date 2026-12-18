@@ -23,7 +23,10 @@ const inventory = { store: { id: 1, name: 'Test store', isActive: true }, produc
 function harness(options = {}) {
   const states = [], refs = []; let si = 0, ri = 0;
   const calls = [], auth = { user: options.user || staff, revalidate: async () => auth.user };
-  const api = { countMaterialStore: async (...args) => { calls.push(args); throw { status: 503, message: 'Uncertain' }; }, materialStoreCountInventory: async () => inventory, ...options.api };
+  const api = {
+    previewMaterialStoreCount: async storeId => ({ storeId, reviewerId: auth.user.id, countedProducts: 1, countedPresentations: 1, changes: [] }),
+    countMaterialStore: async (...args) => { calls.push(args); throw { status: 503, message: 'Uncertain' }; }, materialStoreCountInventory: async () => inventory, ...options.api,
+  };
   const hooks = { useState(initial) { const i = si++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], v => { states[i] = typeof v === 'function' ? v(states[i]) : v; }]; }, useRef(initial) { const i = ri++; if (!(i in refs)) refs[i] = { current: initial }; return refs[i]; } };
   const module = { exports: {} };
   function resolve(id) {
@@ -86,7 +89,7 @@ test('operator can find materials but remains unable to change physical counts',
   assert.equal(button(h.render(), 'Review count'), undefined); assert.equal(h.calls.length, 0);
 });
 test('review and pending count retry block scanning', async () => {
-  const h = harness(); countOne(h); button(h.render(), 'Review count').props.onClick();
+  const h = harness(); countOne(h); button(h.render(), 'Review count').props.onClick(); await tick();
   assert.equal(scan(h.render()).props.disabled, true);
   await assert.rejects(scan(h.render()).props.onScan('BOX-2'), /Finish the current action/);
   button(h.render(), 'Confirm inventory count').props.onClick(); await tick();

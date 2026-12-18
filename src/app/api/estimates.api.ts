@@ -438,7 +438,7 @@ export function deleteEstimateCustomerCharge(
   );
 }
 
-export function getEstimateDiscount(id: number, customerTaxPercent?: number) {
+export function getEstimateDiscount(id: number, customerTaxPercent?: string) {
   return apiFetch<Pick<EstimateWithRelations, "installationJob" | "installationSummary" | "installationAllowsMaterialEdit"> & {
     editorAmounts?: EstimateWithRelations['editorAmounts'];
     materialPricing?: import('@/lib/material-pricing').MaterialPricingColumn[];

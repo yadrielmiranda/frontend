@@ -28,6 +28,7 @@ export function EstimateViewDealerPublic({
         <PiecesTable
           locale={locale}
           pieces={estimate.pieces}
+          pieceSummary={estimate.pieceSummary}
           customerPrices
           getUnitPrice={(p: Piece) => Number(p.customerPrice) || 0}
           getOriginalUnitPrice={(p: Piece) =>
@@ -38,7 +39,7 @@ export function EstimateViewDealerPublic({
           getSubtotal={(p: Piece) => Number(p.customerSubtotal)}
         />
       ) : (
-        <PiecesTable pieces={estimate.pieces} locale={locale} showPrices={false} />
+        <PiecesTable pieces={estimate.pieces} pieceSummary={estimate.pieceSummary} locale={locale} showPrices={false} />
       )}
 
       <ReportFinancialSummary

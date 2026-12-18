@@ -14,6 +14,7 @@ import type {
   EstimateCustomerChargeSummary,
   EstimateFulfillmentSummary as FulfillmentSelection,
   EstimateInstallationReportSummary,
+  EstimatePieceSummary,
   InstallationJob,
   InstallationJobStatus,
 } from "@/lib/types";
@@ -36,11 +37,6 @@ import {
 } from "@/components/ui/card";
 import { PiecesBreakdownBar } from "./pieces-breakdown-bar";
 import { EstimateFulfillmentSummary } from "./estimate-fulfillment-summary";
-
-export type EstimateFinancialMaterialSummary = {
-  totalUnits: number;
-  pieceBreakdown: Record<string, number>;
-};
 
 type MaterialTotals = {
   subtotal: number;
@@ -190,7 +186,7 @@ export function EstimateFinancialSummary({
   serviceEarningsPending = false,
   ownerIsTaxExempt,
   amounts,
-  materialSummary,
+  pieceSummary,
   installationJob,
   restrictedInstallation,
   customerChargesSummary: savedCustomerChargesSummary,
@@ -216,7 +212,7 @@ export function EstimateFinancialSummary({
   serviceEarningsPending?: boolean;
   ownerIsTaxExempt: boolean;
   amounts?: EditorAmounts;
-  materialSummary: EstimateFinancialMaterialSummary;
+  pieceSummary?: EstimatePieceSummary;
   installationJob: InstallationJob | null;
   restrictedInstallation?: {
     status: InstallationJobStatus;
@@ -303,11 +299,7 @@ export function EstimateFinancialSummary({
 
       <CardContent className="min-w-0 space-y-5 px-4 sm:px-6">
         {discountEditor}
-        <PiecesBreakdownBar
-          locale={locale}
-          totalUnits={materialSummary.totalUnits}
-          pieceBreakdown={materialSummary.pieceBreakdown}
-        />
+        <PiecesBreakdownBar locale={locale} summary={pieceSummary} />
 
         <div
           className="grid min-w-0 grid-cols-1 items-start gap-5 xl:grid-cols-2"

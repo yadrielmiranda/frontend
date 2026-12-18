@@ -1550,13 +1550,20 @@ export type EstimateFulfillmentSummary = {
   deliveryTotal: string | null;
 };
 
+export type EstimatePieceSummary = {
+  totalUnits: number;
+  groups: { name: string | null; qty: number }[];
+};
+
 export type EstimateWithRelations = Estimate & {
+  customerTaxPercent?: string;
   editorAmounts?: import('./estimate-editor-amounts').EditorAmounts;
   installationAllowsMaterialEdit?: boolean;
   fulfillmentSummary?: EstimateFulfillmentSummary | null;
   paymentLinkFulfillmentReady?: boolean;
   paymentShortcut?: "REVIEW" | "CHECKOUT" | "COPY_LINK" | null;
   pieces: PieceWithRelations[];
+  pieceSummary?: EstimatePieceSummary;
   user: User;
   branding?: Branding | null;
   companyBranding?: Branding | null;
@@ -1756,6 +1763,7 @@ export type CreateEstimateHeaderData = Pick<
 > & {
   // Fracción decimal, por ejemplo 0.07 representa 7%.
   customerTaxRate?: number;
+  customerTaxPercent?: string;
 };
 
 export type UpdateEstimateHeaderData = Partial<CreateEstimateHeaderData>;
@@ -1815,16 +1823,16 @@ export interface GlobalParameter {
   id: number;
   key: string;
   value: number;
+  percent?: string;
   description: string | null;
   unit: string | null;
   updatedAt: string;
 }
 
 export type UpdateGlobalParameterData = {
-  value: string;
   description?: string;
   unit?: string;
-};
+} & ({ value: string; percent?: never } | { percent: string; value?: never });
 
 export type BrandingType = "COMPANY" | "DEALER";
 

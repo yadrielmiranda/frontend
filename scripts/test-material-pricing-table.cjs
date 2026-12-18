@@ -175,7 +175,7 @@ assert.match(text(fullView), /\$6,236\.47/);
 const { EstimateFinancialSummary } = load(path.join(src, 'components/estimates/estimate-financial-summary.tsx'));
 const editor = props => renderToStaticMarkup(React.createElement(EstimateFinancialSummary, {
   ownerRole: 'dealer', dealerMode: 'EXTERNAL', ownerIsTaxExempt: false, dealerNetwork: estimate.dealerNetwork, materialPricing: full,
-  materialSummary: { totalUnits: 1, pieceBreakdown: {} },
+  pieceSummary: { totalUnits: 1, groups: [{ name: 'Window', qty: 1 }] },
   amounts: {
     proposed: false, internalProjectTotal: 1391, customerProjectTotal: 1605,
     deliveryTotal: 0, installationTotal: 0, installationBase: 0, permitFee: 0, cityFee: null, extras: [],

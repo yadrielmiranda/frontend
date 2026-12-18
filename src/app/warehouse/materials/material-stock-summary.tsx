@@ -3,27 +3,8 @@ import { quantity } from "./materials-shared";
 
 /** Physical packages stay distinct from base units available inside those packages. */
 export function summarizeMaterialStock(product: MaterialProduct) {
-  const counts = new Map<number, { quantity: number; reservedQuantity: number }>();
-  let totalBaseQuantity = 0, reservedBaseQuantity = 0, availableBaseQuantity = 0;
-  for (const store of product.inventoryByStore) {
-    totalBaseQuantity += store.totalBaseQuantity;
-    reservedBaseQuantity += store.reservedBaseQuantity;
-    availableBaseQuantity += store.availableBaseQuantity;
-    for (const presentation of store.presentations) {
-      const current = counts.get(presentation.id) ?? { quantity: 0, reservedQuantity: 0 };
-      current.quantity += presentation.quantity;
-      current.reservedQuantity += presentation.reservedQuantity;
-      counts.set(presentation.id, current);
-    }
-  }
-  const presentations = product.presentations.map(presentation => ({
-    id: presentation.id,
-    name: presentation.name,
-    multiplier: presentation.multiplier,
-    isBase: presentation.isBase,
-    isActive: presentation.isActive,
-    ...(counts.get(presentation.id) ?? { quantity: 0, reservedQuantity: 0 }),
-  })).filter(presentation => presentation.quantity > 0)
+  const { totalBaseQuantity, reservedBaseQuantity, availableBaseQuantity } = product;
+  const presentations = product.presentations.filter(presentation => presentation.quantity > 0)
     .sort((a, b) => Number(a.isBase) - Number(b.isBase));
   return { presentations, totalBaseQuantity, reservedBaseQuantity, availableBaseQuantity };
 }

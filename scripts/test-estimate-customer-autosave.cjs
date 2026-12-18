@@ -28,24 +28,46 @@ const autosaveEffect = component.body.statements.find(node => ts.isExpressionSta
 const customerFieldset = findNode(component, node => ts.isJsxElement(node)
   && node.openingElement.tagName.getText(source) === 'fieldset' && node.getText(source).includes('<CustomerDetailsCard'));
 assert.ok(autosaveEffect && customerFieldset);
+const details = findNode(component, node => ts.isJsxSelfClosingElement(node) && node.tagName.getText(source) === 'EstimateDetailsLeft');
+const taxProps = details.attributes.properties.filter(prop => ['customerTaxRateRegister','onCustomerTaxBlur'].includes(prop.name?.text));
+assert.equal(taxProps.length, 2);
+const left = ts.createSourceFile('estimate-details-left.tsx',
+  fs.readFileSync(path.join(root, 'src/components/estimates/estimate-details-left.tsx'), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const taxField = findNode(left, node => ts.isJsxSelfClosingElement(node) && node.getText(left).includes('id="customerTaxRate"'));
+assert.ok(taxField);
 
 const entry = `import React, {useState,useCallback,useMemo,useRef,useEffect} from 'react';
 import {createRoot} from 'react-dom/client';
 import {useForm,useWatch} from 'react-hook-form';
 import {CustomerDetailsCard} from '@/components/estimates/customer-details-card';
 import {editorNotice} from '@/lib/estimate-editor-language';
+import {Input} from '@/components/ui/input';
+function TaxField({customerTaxRateRegister,onCustomerTaxBlur}) {
+ const estimateFieldClassName='';
+ return ${taxField.getText(left)};
+}
 ${declaration('ESTIMATE_HEADER_FIELDS', source.statements)}
 window.saves=[];window.errors=[];window.requests=[];window.pending=[];window.mockMode='ok';
 window.fetch=()=>{throw new Error('Network access is forbidden in this test')};
 function Editor(){
  const [locale,setLocale]=useState('en');window.setEditorLocale=setLocale;
  const activeLocale=useRef(locale);activeLocale.current=locale;
- const {register,control,setValue,getValues,trigger,formState:{errors}}=useForm({defaultValues:{name:'Test',customerFirstName:'Before',customerLastName:'User',customerEmail:'',customerPhone:'',customerStreet:'',customerAddressLine2:'',customerCity:'',customerState:'',customerPostalCode:'',customerTaxRate:0}});
+ const {register,control,setValue,getValues,trigger,formState:{errors}}=useForm({defaultValues:{name:'Test',customerFirstName:'Before',customerLastName:'User',customerEmail:'',customerPhone:'',customerStreet:'',customerAddressLine2:'',customerCity:'',customerState:'',customerPostalCode:'',customerTaxRate:'0'}});
  const estimate={id:95};const readOnly=false,needsRecalculation=false,canUseCustomerPricing=true;
- const headerAutosaveReadyRef=useRef(false),headerAutosaveTimeoutRef=useRef(null),lastSavedHeaderRef=useRef(''),headerSaveQueueRef=useRef(Promise.resolve());
+ const headerAutosaveReadyRef=useRef(false),headerAutosaveTimeoutRef=useRef(null),lastSavedHeaderRef=useRef(null),headerSaveQueueRef=useRef(Promise.resolve());
  ${declaration('headerSaveState')}
- const setPromotionEstimate=()=>{};const toast={error:message=>window.errors.push(message)};
- const updateEstimateHeader=async(id,payload)=>{window.requests.push(payload);if(window.mockMode==='fail')throw new Error('Simulated network failure');if(window.mockMode==='hold')await new Promise(resolve=>window.pending.push(resolve));window.saves.push(payload);return {id,...payload}};
+ const [savedEstimate,setPromotionEstimate]=useState({customerTaxPercent:'0'});const toast={error:message=>window.errors.push(message)};
+ const updateEstimateHeader=async(id,payload)=>{
+   window.requests.push(payload);
+   if(window.mockMode==='fail')throw new Error('Simulated network failure');
+   if(window.mockMode==='hold')await new Promise(resolve=>window.pending.push(resolve));
+   window.saves.push(payload);
+   return {id,...payload,customerTaxPercent:payload.customerTaxPercent==='2.675'?'2.68':payload.customerTaxPercent??window.otherTax??'0'};
+ };
+ ${declaration('customerTaxRatePercent')}
+ ${declaration('taxInput')}
+ ${declaration('previewTax')}
+ window.previewTax=previewTax;
  ${declaration('watchedHeaderValues')}
  ${declaration('headerSnapshot')}
  ${declaration('buildEstimateHeaderPayload')}
@@ -53,7 +75,7 @@ function Editor(){
  ${declaration('flushEstimateHeaderAutosave')}
  ${autosaveEffect.getText(source)}
  window.saveState=headerSaveState;
- return <><input id="estimateName" {...register('name',{required:'Name required'})}/>${customerFieldset.getText(source)}<button id="outside" type="button">Outside</button></>;
+ return <><input id="estimateName" {...register('name',{required:'Name required'})}/><TaxField ${taxProps.map(p=>p.getText(source)).join(' ')} />${customerFieldset.getText(source)}<button id="outside" type="button">Outside</button></>;
 }
 function App(){const [visible,setVisible]=useState(true);window.unmountEditor=()=>setVisible(false);return visible?<Editor/>:<p>Left editor</p>}
 createRoot(document.getElementById('app')).render(<App/>);`;
@@ -156,6 +178,46 @@ async function main() {
     await page.waitForFunction(() => window.saveState === 'saved');
     assert.equal(await page.evaluate(() => window.saves.at(-1).customerPhone), '+13055551234');
     console.log('PASS an older response cannot mark newer edits as saved');
+
+    await fresh();
+    const tax = '#customerTaxRate';
+    const selectTax = () => page.$eval(tax, field => field.select());
+    await selectTax();
+    await page.keyboard.type('7.14');
+    assert.equal(await page.evaluate(() => window.previewTax), '7.14');
+    await page.waitForFunction(() => window.saveState === 'saved');
+    assert.equal(await page.evaluate(() => window.saves[0].customerTaxPercent), '7.14');
+    assert.equal(await page.evaluate(() => 'customerTaxRate' in window.saves[0]), false);
+    await page.evaluate(() => { window.otherTax='6.25'; });
+    await page.type('#customerFirstName','X');
+    await page.waitForFunction(() => window.saves.length === 2 && window.saveState === 'saved');
+    assert.equal(await page.evaluate(() => 'customerTaxPercent' in window.saves[1]), false);
+    assert.equal(await page.$eval(tax, field => field.value), '6.25');
+    assert.equal(await page.evaluate(() => window.previewTax), undefined);
+    await selectTax();
+    await page.keyboard.type('2.675');
+    await page.waitForFunction(() => window.saves.length === 3 && window.saveState === 'saved');
+    assert.equal(await page.evaluate(() => window.saves[2].customerTaxPercent), '2.675');
+    assert.equal(await page.$eval(tax, field => field.value), '2.68');
+    await selectTax();
+    await page.keyboard.press('Backspace');
+    await page.click('#outside');
+    await page.waitForFunction(() => window.saves.length === 4 && window.saveState === 'saved');
+    assert.equal(await page.evaluate(() => window.saves[3].customerTaxPercent), '0');
+    console.log('PASS preview and autosave send the exact tax, respect server rounding, other edits and explicit zero');
+
+    await fresh();
+    await page.evaluate(() => { window.mockMode = 'hold'; });
+    await selectTax();
+    await page.keyboard.type('2.675');
+    await page.waitForFunction(() => window.pending.length === 1);
+    await selectTax();
+    await page.keyboard.type('7.14');
+    await page.evaluate(() => { window.mockMode = 'ok'; window.pending.shift()(); });
+    await page.waitForFunction(() => window.saves.length === 2 && window.saveState === 'saved');
+    assert.equal(await page.$eval(tax, field => field.value), '7.14');
+    assert.equal(await page.evaluate(() => window.saves[1].customerTaxPercent), '7.14');
+    console.log('PASS a late tax response cannot overwrite a new percentage');
     assert.deepEqual(browserErrors, []);
   } finally { await browser.close(); }
 }

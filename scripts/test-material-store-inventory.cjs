@@ -40,13 +40,17 @@ function loader(hooks, api = {}, auth = { user: staff, revalidate: async () => s
   }
   return load;
 }
+const preview = (storeId, products) => ({
+  storeId, reviewerId: staff.id, countedProducts: products.length,
+  countedPresentations: products.flatMap(p => p.counts).length, changes: [],
+});
 function controlled(props, api = {}, auth = { user: staff, revalidate: async () => staff }) {
   const states = [], refs = []; let si = 0, ri = 0;
   const hooks = {
     useState(initial) { const i = si++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },
     useRef(initial) { const i = ri++; if (!(i in refs)) refs[i] = { current: initial }; return refs[i]; },
   };
-  const component = loader(hooks, api, auth)(file).MaterialStoreInventoryClient;
+  const component = loader(hooks, { previewMaterialStoreCount: async (...args) => preview(...args), ...api }, auth)(file).MaterialStoreInventoryClient;
   return { auth, render() { si = 0; ri = 0; return component(props); } };
 }
 function nodes(element, predicate, results = []) {
@@ -75,14 +79,11 @@ test('blank fields are never submitted, but explicit zero is a physical count', 
   const count = build(inventory, { '1:1': '', '1:2': '0', '2:3': '  ' });
   assert.equal(count.countedPresentations, 1);
   assert.deepEqual(count.products, [{ productId: 1, version: 3, counts: [{ presentationId: 2, quantity: 0 }] }]);
-  assert.equal(count.changes[0].deltaBaseUnits, -120);
+  assert.equal('changes' in count, false);
 });
 test('closed boxes and loose units keep physical quantities separate, even without total difference', () => {
   const count = build(inventory, { '1:1': '12', '1:2': '9' });
-  assert.equal(count.changes.length, 2);
-  assert.equal(count.changes[0].before, 0); // Never use 108 available units as loose stock.
-  assert.equal(count.changes[1].before, 10);
-  assert.equal(count.changes.reduce((sum, change) => sum + change.deltaBaseUnits, 0), 0);
+  assert.deepEqual(count.products[0].counts, [{ presentationId: 1, quantity: 12 }, { presentationId: 2, quantity: 9 }]);
 });
 test('negative, fractional, exponential and over-limit quantities are rejected', () => {
   for (const value of ['-1', '2.5', '1e2', '1000001', 'NaN']) assert.throws(() => build(inventory, { '1:1': value }), /whole number/);
@@ -94,16 +95,66 @@ test('inactive products and presentations remain read-only and cannot enter payl
   assert.equal(byLabel(h.render(), 'Counted Caulking 1 · Tube').props.disabled, true);
   assert.equal(byLabel(h.render(), 'Counted Caulking 2 · Box (12 Tube)').props.disabled, true);
 });
-test('one atomic request contains entries from hidden pages and filters with product versions', async () => {
-  const calls = []; const h = controlled(defaults(), { countMaterialStore: async (...args) => { calls.push(args); return result; }, materialStoreCountInventory: async () => inventory });
+test('one batch review and one atomic request contain entries from hidden pages and filters with versions', async () => {
+  const calls = [], reviews = [];
+  const h = controlled(defaults(), {
+    previewMaterialStoreCount: async (...args) => { reviews.push(args); return preview(...args); },
+    countMaterialStore: async (...args) => { calls.push(args); return result; }, materialStoreCountInventory: async () => inventory,
+  });
   enter(h, 1, 'Tube', '8'); enter(h, 1, 'Box (12 Tube)', '9'); click(h, 'Next'); enter(h, 25, 'Tube', '4');
   byLabel(h.render(), 'Search store materials').props.onChange({ target: { value: 'Caulking 3' } });
-  reason(h); click(h, 'Review count');
+  reason(h); assert.equal(reviews.length, 0);
+  click(h, 'Review count'); await tick();
+  assert.equal(calls.length, 0);
+  assert.equal(reviews.length, 1);
   assert.match(text(h.render()), /3 counted presentations/);
   click(h, 'Confirm inventory count'); await tick();
   assert.equal(calls.length, 1); assert.equal(calls[0][0], 1);
   assert.deepEqual(calls[0][1].products, [{ productId: 1, version: 3, counts: [{ presentationId: 1, quantity: 8 }, { presentationId: 2, quantity: 9 }] }, { productId: 25, version: 3, counts: [{ presentationId: 49, quantity: 4 }] }]);
   assert.equal(calls[0][1].note, 'Monthly count');
+  assert.deepEqual(reviews, [[1, calls[0][1].products]]);
+});
+test('only a current server review can be confirmed, even if a stale button is used', async () => {
+  let finish, writes = 0, reads = 0;
+  const h = controlled(defaults(), {
+    previewMaterialStoreCount: (storeId, products) => {
+      reads++;
+      return new Promise(resolve => { finish = () => resolve({
+        ...preview(storeId, products),
+        changes: [{ productId: 1, presentationId: 2, productName: 'Reviewed product', presentationName: 'Box',
+          isBase: false, baseUnit: 'Tube', before: 10, after: 9, delta: -1, deltaBaseUnits: -12 }],
+      }); });
+    },
+    countMaterialStore: async () => { writes++; return result; },
+  });
+  enter(h, 1, 'Box (12 Tube)', '9'); reason(h);
+  const request = button(h.render(), 'Review count').props.onClick;
+  request(); request();
+  assert.equal(reads, 1);
+  assert.equal(nodes(h.render(), n => n.type === 'Dialog' && n.props.open).length, 0);
+  enter(h, 1, 'Box (12 Tube)', '5');
+  finish(); await tick();
+  assert.match(text(h.render()), /Reviewed product · Box \(closed\)10 on hand → 9 counted \(-1\)-12 Tube/);
+  const stale = button(h.render(), 'Confirm inventory count').props.onClick;
+  click(h, 'Back to count'); enter(h, 1, 'Box (12 Tube)', '8');
+  stale(); await tick(); assert.equal(writes, 0);
+});
+test('rejected, wrong-account or incomplete reviews keep entries without allowing writes', async () => {
+  for (const read of [
+    async () => { throw Object.assign(Error('These packages are reserved for another sale.'), { status: 409 }); },
+    async (...args) => ({ ...preview(...args), reviewerId: 77 }),
+    async (...args) => ({ ...preview(...args), storeId: 77 }),
+    async (...args) => ({ ...preview(...args), countedPresentations: 0 }),
+  ]) {
+    let writes = 0;
+    const h = controlled(defaults(), { previewMaterialStoreCount: read, countMaterialStore: async () => { writes++; } });
+    enter(h, 1, 'Box (12 Tube)', '9'); reason(h); click(h, 'Review count'); await tick();
+    assert.equal(byLabel(h.render(), 'Counted Caulking 1 · Box (12 Tube)').props.value, '9');
+    assert.ok(nodes(h.render(), n => !!n.props?.error).length);
+    assert.equal(button(h.render(), 'Confirm inventory count').props.disabled, true);
+    button(h.render(), 'Confirm inventory count').props.onClick(); await tick();
+    assert.equal(writes, 0); assert.equal(button(h.render(), 'Review count').props.disabled, false);
+  }
 });
 test('inventory opens blank, includes zero-stock products and explains reserved physical materials', () => {
   const copy = structuredClone(inventory); copy.products[0].totalBaseQuantity = 0;
@@ -120,7 +171,7 @@ test('reason and review are required before confirmation', async () => {
 });
 test('unknown save freezes exact count and request key for retry', async () => {
   const calls = []; const h = controlled(defaults(), { countMaterialStore: async (...args) => { calls.push(structuredClone(args)); if (calls.length === 1) throw Error('Network unavailable'); return { ...result, replayed: true }; }, materialStoreCountInventory: async () => inventory });
-  enter(h, 1, 'Tube', '4'); reason(h); click(h, 'Review count'); click(h, 'Confirm inventory count'); await tick();
+  enter(h, 1, 'Tube', '4'); reason(h); click(h, 'Review count'); await tick(); click(h, 'Confirm inventory count'); await tick();
   assert.equal(byLabel(h.render(), 'Counted Caulking 1 · Tube').props.disabled, true);
   assert.equal(button(h.render(), 'Refresh stock').props.disabled, true);
   enter(h, 1, 'Tube', '100'); // Guard even if stale DOM dispatches a disabled input handler.
@@ -130,7 +181,7 @@ test('unknown save freezes exact count and request key for retry', async () => {
 test('known save followed by refresh failure cannot resend the count', async () => {
   let writes = 0, reads = 0;
   const h = controlled(defaults(), { countMaterialStore: async () => { writes++; return result; }, materialStoreCountInventory: async () => { reads++; if (reads === 1) throw Error('Read unavailable'); return inventory; } });
-  enter(h, 1, 'Tube', '4'); reason(h); click(h, 'Review count'); click(h, 'Confirm inventory count'); await tick();
+  enter(h, 1, 'Tube', '4'); reason(h); click(h, 'Review count'); await tick(); click(h, 'Confirm inventory count'); await tick();
   assert.equal(writes, 1); assert.ok(nodes(h.render(), n => n.props?.error === 'Your inventory count was saved. Refresh stock before starting another count.').length);
   assert.equal(byLabel(h.render(), 'Counted Caulking 1 · Tube').props.disabled, true);
   assert.equal(button(h.render(), 'Retry same count'), undefined);
@@ -140,13 +191,13 @@ test('known save followed by refresh failure cannot resend the count', async () 
 test('a changed account blocks writes and hides the prior inventory', async () => {
   let writes = 0; const auth = { user: staff, revalidate: async () => ({ ...staff, id: 11 }) };
   const h = controlled(defaults(), { countMaterialStore: async () => { writes++; return result; } }, auth);
-  enter(h, 1, 'Tube', '4'); reason(h); click(h, 'Review count'); click(h, 'Confirm inventory count'); await tick(); assert.equal(writes, 0);
+  enter(h, 1, 'Tube', '4'); reason(h); click(h, 'Review count'); await tick(); click(h, 'Confirm inventory count'); await tick(); assert.equal(writes, 0);
   auth.user = { ...staff, id: 11 }; assert.doesNotMatch(text(h.render()), /Caulking/); assert.match(text(h.render()), /Verify your account/);
 });
 test('role changes block writes, including during an uncertain retry', async () => {
   let writes = 0, account = staff; const auth = { user: staff, revalidate: async () => account };
   const h = controlled(defaults(), { countMaterialStore: async () => { writes++; throw Error('Network unavailable'); } }, auth);
-  enter(h, 1, 'Tube', '4'); reason(h); click(h, 'Review count'); click(h, 'Confirm inventory count'); await tick();
+  enter(h, 1, 'Tube', '4'); reason(h); click(h, 'Review count'); await tick(); click(h, 'Confirm inventory count'); await tick();
   account = { ...staff, role: { name: 'operator' } }; click(h, 'Retry same count'); await tick(); assert.equal(writes, 1);
 });
 test('operators and inactive stores have read-only inventory', () => {
@@ -167,25 +218,27 @@ test('refresh requires explicit discard and does not erase entries if the read f
 });
 test('version conflict keeps the count available for review without uncertain retries', async () => {
   const h = controlled(defaults(), { countMaterialStore: async () => { throw Object.assign(Error('Stock changed. Refresh inventory.'), { status: 409 }); } });
-  enter(h, 1, 'Tube', '4'); reason(h); click(h, 'Review count'); click(h, 'Confirm inventory count'); await tick();
+  enter(h, 1, 'Tube', '4'); reason(h); click(h, 'Review count'); await tick(); click(h, 'Confirm inventory count'); await tick();
   assert.equal(byLabel(h.render(), 'Counted Caulking 1 · Tube').props.value, '4'); assert.equal(button(h.render(), 'Retry same count'), undefined);
 });
 test('definitive conflict on an uncertain retry unlocks refresh instead of trapping the count', async () => {
   let writes = 0; const h = controlled(defaults(), { countMaterialStore: async () => { writes++; if (writes === 1) throw Error('Network unavailable'); throw Object.assign(Error('Stock changed. Refresh inventory.'), { status: 409 }); } });
-  enter(h, 1, 'Tube', '4'); reason(h); click(h, 'Review count'); click(h, 'Confirm inventory count'); await tick();
+  enter(h, 1, 'Tube', '4'); reason(h); click(h, 'Review count'); await tick(); click(h, 'Confirm inventory count'); await tick();
   click(h, 'Retry same count'); await tick(); assert.equal(button(h.render(), 'Retry same count'), undefined);
   assert.equal(button(h.render(), 'Refresh stock').props.disabled, false); assert.equal(byLabel(h.render(), 'Counted Caulking 1 · Tube').props.value, '4');
 });
 test('a matching count is still submitted and recorded', async () => {
   let writes = 0; const h = controlled(defaults(), { countMaterialStore: async () => { writes++; return { ...result, adjustedProducts: 0 }; }, materialStoreCountInventory: async () => inventory });
-  enter(h, 1, 'Tube', '0'); enter(h, 1, 'Box (12 Tube)', '10'); reason(h); click(h, 'Review count');
+  enter(h, 1, 'Tube', '0'); enter(h, 1, 'Box (12 Tube)', '10'); reason(h); click(h, 'Review count'); await tick();
   assert.match(text(h.render()), /completed count will still be recorded/); click(h, 'Confirm inventory count'); await tick(); assert.equal(writes, 1);
 });
 test('typed client APIs use store-scoped endpoints and one count payload', async () => {
   const calls = [], api = loader(undefined, { apiFetch: async (...args) => { calls.push(args); return {}; } })('app/api/materials.api.ts');
   await api.materialStoreCountInventory(3); await api.countMaterialStore(3, { requestKey: 'abc', note: 'Count', products: [] });
+  await api.previewMaterialStoreCount(3, [{ productId: 1, version: 9, counts: [{ presentationId: 2, quantity: 0 }] }]);
   assert.equal(calls[0][0], '/api/materials/stores/3/inventory'); assert.equal(calls[0][1].cache, 'no-store');
   assert.equal(calls[1][0], '/api/materials/stores/3/count'); assert.equal(calls[1][1].method, 'POST');
+  assert.deepEqual(calls[2], ['/api/materials/stores/3/count/preview', { method: 'POST', body: { products: [{ productId: 1, version: 9, counts: [{ presentationId: 2, quantity: 0 }] }] } }]);
 });
 test('inventory history shows box and loose before/after values even when total quantity is unchanged', () => {
   const { MaterialCountChanges } = loader()('app/warehouse/materials/material-count-changes.tsx');

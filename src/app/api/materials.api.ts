@@ -18,7 +18,9 @@ export type MaterialProduct = {
   imageUrl: string | null; brand: string | null; categoryId: number | null; category: MaterialCategory | null;
   baseUnitId: number; baseUnit: MaterialUnit; isActive: boolean; isSaleEnabled: boolean;
   allowBaseUnitOperations?: boolean;
-  version: number; presentations: MaterialPresentation[]; inventoryByStore: MaterialStoreInventory[];
+  totalBaseQuantity: number; reservedBaseQuantity: number; availableBaseQuantity: number;
+  version: number; presentations: Array<MaterialPresentation & MaterialStoreInventory["presentations"][number]>;
+  inventoryByStore: MaterialStoreInventory[];
 };
 export type MaterialPage<T> = { items: T[]; total: number; page: number; pageSize: number };
 export type MaterialMovement = {
@@ -70,8 +72,17 @@ export type MaterialStoreCountProduct = {
 };
 export type MaterialStoreCountInventory = { store: { id: number; name: string; isActive: boolean }; products: MaterialStoreCountProduct[] };
 export type MaterialStoreCountInput = { requestKey: string; note: string; products: Array<{ productId: number; version: number; counts: Array<{ presentationId: number; quantity: number }> }> };
+export type MaterialStoreCountPreview = {
+  storeId: number; reviewerId: number; countedProducts: number; countedPresentations: number;
+  changes: Array<{
+    productId: number; presentationId: number; productName: string; presentationName: string; isBase: boolean;
+    baseUnit: string; before: number; after: number; delta: number; deltaBaseUnits: number;
+  }>;
+};
 export type MaterialStoreCountResult = { storeId: number; storeName: string; countedProducts: number; countedPresentations: number; adjustedProducts: number; movementIds: number[]; countedAt: string; replayed: boolean };
 export const materialStoreCountInventory = (storeId: number) => get<MaterialStoreCountInventory>(`stores/${storeId}/inventory`);
+export const previewMaterialStoreCount = (storeId: number, products: MaterialStoreCountInput["products"]) =>
+  post<MaterialStoreCountPreview>(`stores/${storeId}/count/preview`, { products });
 export const countMaterialStore = (storeId: number, body: MaterialStoreCountInput) => post<MaterialStoreCountResult>(`stores/${storeId}/count`, body);
 export type MaterialStoreInternalUseInput = { requestKey: string; recipient: string; note: string; lines: Array<{ productId: number; presentationId: number; quantity: number }> };
 export type MaterialWithdrawalPreview = {

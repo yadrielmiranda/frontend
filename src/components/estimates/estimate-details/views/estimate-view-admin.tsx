@@ -22,6 +22,7 @@ export function EstimateViewAdmin({
       <PiecesTable
         locale={locale}
         pieces={estimate.pieces}
+        pieceSummary={estimate.pieceSummary}
         showDealerMarkup={isDealerRole(estimate.user?.role?.name)}
         getUnitPrice={(piece: Piece) => Number(piece.price) || 0}
         getOriginalUnitPrice={(piece: Piece) =>

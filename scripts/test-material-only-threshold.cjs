@@ -6,17 +6,26 @@ const ts = require('typescript');
 const jsx = (type, props) => ({ type, props });
 const ui = new Proxy({}, { get: (_, name) => name });
 let states = [], cursor = 0, calls = [], errors = [], refreshes = 0;
+let updateResult;
 const mocks = {
   'react/jsx-runtime': { jsx, jsxs: jsx },
   react: {
     useState(initial) { const index = cursor++; if (!(index in states)) states[index] = initial;
       return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value; }]; },
-    useEffect() {}, useRef(initial) { return { current: initial }; },
+    useEffect(effect, deps) {
+      const index = cursor++;
+      if (!states[index] || deps.some((value, i) => value !== states[index][i])) effect();
+      states[index] = deps;
+    },
+    useRef(initial) { return states[cursor++] ??= { current: initial }; },
   },
   'next/navigation': { useRouter: () => ({ refresh() { refreshes++; } }) },
   'lucide-react': ui,
   sonner: { toast: { success() {}, error(value) { errors.push(value); } } },
-  '@/app/api/global-parameters.api': { async updateGlobalParameter(key, data) { calls.push({ key, data }); } },
+  '@/app/api/global-parameters.api': { async updateGlobalParameter(key, data) {
+    calls.push({ key, data });
+    return updateResult ? updateResult() : { key, ...data };
+  } },
 };
 function load(relative) {
   const filename = path.resolve(__dirname, '../src', relative);
@@ -42,7 +51,7 @@ const text = node => node == null || node === false ? '' : typeof node !== 'obje
 const key = 'MATERIAL_ONLY_UPFRONT_THRESHOLD';
 let parameter;
 const reset = (overrides = {}) => {
-  states = []; calls = []; errors = []; refreshes = 0;
+  states = []; calls = []; errors = []; refreshes = 0; updateResult = null;
   parameter = { key, value: 0, unit: 'USD', description: 'An explanation from the API', ...overrides };
 };
 const cell = (name) => {
@@ -51,6 +60,7 @@ const cell = (name) => {
   return expand(column.cell ? column.cell({ row: { original: parameter } }) : parameter[column.accessorKey]);
 };
 const change = value => all(cell('value'), node => node.type === 'Input')[0].props.onChange({ target: { value } });
+const displayed = () => all(cell('value'), node => node.type === 'Input')[0].props.value;
 const save = () => all(cell('value'), node => node.type === 'Button')[0].props.onClick();
 let checks = 0;
 async function test(name, run) { await run(); checks++; console.log(`PASS ${name}`); }
@@ -79,11 +89,50 @@ async function test(name, run) { await run(); checks++; console.log(`PASS ${name
       assert.equal(calls.length, 0); assert.equal(errors.length, 1); assert.equal(refreshes, 0);
     });
   }
-  await test('preserves unrelated parameter descriptions and percentage conversion', async () => {
-    reset({ key: 'SALES_TAX', value: 0.07, unit: '%', description: 'Existing tax description' });
+  await test('preserves percentage descriptions and sends the exact percentage', async () => {
+    reset({ key: 'SALES_TAX', value: 0.07, percent: '7.00', unit: '%', description: 'Existing tax description' });
     assert.equal(text(cell('description')), 'Existing tax description');
-    change('7.25'); await save();
-    assert.deepEqual(calls, [{ key: 'SALES_TAX', data: { value: '0.0725' } }]);
+    assert.equal(displayed(), '7.00');
+    change('7.14'); await save();
+    assert.deepEqual(calls, [{ key: 'SALES_TAX', data: { percent: '7.14' } }]);
+  });
+  await test('displays zero and waits for the saved card rate before rounding', async () => {
+    reset({ key: 'CARD_SURCHARGE_PERCENT', percent: '0.00', unit: '%' });
+    assert.equal(displayed(), '0.00');
+    updateResult = () => ({ ...parameter, value: '0.0268', percent: '2.68' });
+    change('2.675');
+    const request = save();
+    assert.equal(displayed(), '2.675');
+    await save();
+    await request;
+    assert.deepEqual(calls, [{ key: 'CARD_SURCHARGE_PERCENT', data: { percent: '2.675' } }]);
+    assert.equal(displayed(), '2.68');
+    assert.equal(refreshes, 1);
+  });
+  await test('retains newer edits across a successful save and refresh', async () => {
+    reset({ key: 'SALES_TAX', value: '0.07', percent: '7.00', unit: '%' });
+    updateResult = () => ({ ...parameter, value: '0.0268', percent: '2.68' });
+    change('2.675');
+    const request = save();
+    change('7.00');
+    await request;
+    parameter = updateResult();
+    cell('value');
+    assert.equal(displayed(), '7.00');
+  });
+  await test('keeps the input unchanged when the percentage save fails', async () => {
+    reset({ key: 'CARD_SURCHARGE_PERCENT', percent: '0.00', unit: '%' });
+    updateResult = () => { throw new Error('Save failed'); };
+    change('2.675'); await save();
+    assert.equal(displayed(), '2.675');
+    assert.deepEqual(errors, ['Save failed']);
+    assert.equal(refreshes, 0);
+  });
+  await test('never treats a missing display percentage as a fraction to overwrite', async () => {
+    reset({ key: 'SALES_TAX', value: 0.07, unit: '%' });
+    assert.equal(displayed(), '');
+    await save();
+    assert.equal(calls.length, 0);
   });
   await test('schedule displays supplied installments without exposing the internal rule', () => {
     const schedule = { name: 'Plan', provisional: false, total: '400', paid: '0', balance: '400',
