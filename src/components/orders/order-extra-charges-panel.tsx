@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CreditCard, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import type { OrderExtraCharge, OrderWithRelations } from "@/lib/types";
+import { isApiError } from "@/app/api/_base";
 import {
   createOrderExtraCharge,
   respondOrderExtraCharge,
@@ -50,7 +51,6 @@ const chargeErrorsEs = new Map([
   ["Sales tax must be stored as a decimal fraction between 0 and 1.", "El impuesto sobre las ventas debe configurarse como una fracción decimal entre 0 y 1."],
   ["Every extra-charge line requires a description.", "Escribe una descripción para cada concepto del cargo adicional."],
   ["Extra charge not found.", "No se encontró el cargo adicional."],
-  ["This extra charge is not awaiting customer approval.", "Este cargo adicional ya no está pendiente de aprobación del cliente."],
 ]);
 
 function chargeError(locale: CompanyLocale, error: unknown, fallback: string) {
@@ -98,6 +98,9 @@ export function OrderExtraChargesPanel({
   const [notes, setNotes] = useState("");
   const [comments, setComments] = useState<Record<number, string>>({});
   const [busy, setBusy] = useState(false);
+  const responding = useRef(false);
+  // A late refresh can still contain pending rows for charges already answered.
+  const [closedIds, setClosedIds] = useState<Set<number>>(() => new Set());
 
   const replaceCharge = (updated: OrderExtraCharge) => {
     setCharges((current) =>
@@ -149,6 +152,9 @@ export function OrderExtraChargesPanel({
     charge: OrderExtraCharge,
     decision: "APPROVE" | "REJECT",
   ) => {
+    if (!isOwner || busy || responding.current || closedIds.has(charge.id) ||
+        charge.status !== "PENDING_CUSTOMER_APPROVAL") return;
+    responding.current = true;
     setBusy(true);
     try {
       replaceCharge(
@@ -158,14 +164,25 @@ export function OrderExtraChargesPanel({
           comments[charge.id]?.trim() || undefined,
         ),
       );
+      setClosedIds((ids) => new Set(ids).add(charge.id));
       toast.success(
         decision === "APPROVE"
           ? (spanish ? "Cargo adicional aprobado." : "Extra charge approved.")
           : (spanish ? "Cargo adicional rechazado." : "Extra charge rejected."),
       );
     } catch (error) {
+      if (isApiError(error) && (error.status === 409 ||
+          (error.status === 400 && error.message === "This extra charge is not awaiting customer approval."))) {
+        setClosedIds((ids) => new Set(ids).add(charge.id));
+        toast.error(error.status === 409
+          ? (spanish ? "Este cargo adicional ya tiene una respuesta." : "This extra charge has already been answered.")
+          : (spanish ? "Este cargo adicional ya no está pendiente de aprobación." : "This extra charge is no longer awaiting approval."));
+        router.refresh();
+        return;
+      }
       toast.error(chargeError(locale, error, spanish ? "No se pudo guardar la respuesta al cargo adicional." : "Could not save the response to the extra charge."));
     } finally {
+      responding.current = false;
       setBusy(false);
     }
   };
@@ -220,6 +237,7 @@ export function OrderExtraChargesPanel({
 
       <div className="mt-4 space-y-4">
         {charges.map((charge) => {
+          const stale = charge.status === "PENDING_CUSTOMER_APPROVAL" && closedIds.has(charge.id);
           const cardBreakdown = getCardPaymentBreakdown({
             baseAmount: Number(charge.total),
             surchargeFraction: cardSurchargeFraction,
@@ -233,7 +251,8 @@ export function OrderExtraChargesPanel({
                 <Badge
                   variant={charge.status === "PAID" ? "default" : "secondary"}
                 >
-                  {(spanish && chargeStatusesEs[charge.status]) || titleCase(charge.status)}
+                  {stale ? (spanish ? "Actualización pendiente" : "Refresh required")
+                    : (spanish && chargeStatusesEs[charge.status]) || titleCase(charge.status)}
                 </Badge>
               </div>
               <div className="mt-3 space-y-2 text-sm">
@@ -262,7 +281,12 @@ export function OrderExtraChargesPanel({
                 )}
               </div>
 
-              {isOwner && charge.status === "PENDING_CUSTOMER_APPROVAL" && (
+              {isOwner && stale && (
+                <Button className="mt-4" variant="outline" size="sm" onClick={() => router.refresh()}>
+                  {spanish ? "Actualizar orden" : "Refresh order"}
+                </Button>
+              )}
+              {isOwner && !stale && charge.status === "PENDING_CUSTOMER_APPROVAL" && (
                 <div className="mt-4 space-y-2 border-t pt-4">
                   <Textarea
                     value={comments[charge.id] ?? ""}

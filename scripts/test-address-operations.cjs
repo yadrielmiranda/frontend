@@ -44,7 +44,7 @@ function load(relative, mocks = {}) {
   return module.exports;
 }
 function harness(file, name, props, apiMocks = {}) {
-  const states = [], refs = [], memos = [], effects = [], errors = [];
+  const states = [], refs = [], memos = [], effects = [], errors = [], successes = [];
   let si = 0, ri = 0, mi = 0, ei = 0, pending = [], dirty = false;
   const hooks = {
     useState(initial) { const slot = si++; if (!(slot in states)) states[slot] = typeof initial === 'function' ? initial() : initial;
@@ -60,7 +60,7 @@ function harness(file, name, props, apiMocks = {}) {
         previous?.cleanup?.(); effects[slot] = { deps }; pending.push(() => { effects[slot].cleanup = fn(); });
       } },
   };
-  const Component = load(file, { ...apiMocks, react: hooks, sonner: { toast: { error: value => errors.push(value), success() {} } } })[name];
+  const Component = load(file, { ...apiMocks, react: hooks, sonner: { toast: { error: value => errors.push(value), success: value => successes.push(value) } } })[name];
   const render = () => {
     let tree, iterations = 0;
     do { assert.ok(iterations++ < 12, 'Effects settle'); si = ri = mi = ei = 0; pending = []; dirty = false;
@@ -71,7 +71,7 @@ function harness(file, name, props, apiMocks = {}) {
   const find = predicate => { const result = all(render(), predicate)[0]; assert.ok(result, 'Expected form control'); return result; };
   const control = id => find(node => node.props?.id === id);
   const button = label => find(node => node.type === 'Button' && text(node).trim() === label);
-  return { render, find, control, button, errors,
+  return { render, find, control, button, errors, successes,
     update(next) { Object.assign(props, next); render(); },
     unmount() { effects.forEach(effect => effect?.cleanup?.()); },
     input(id, value) { control(id).props.onChange({ target: { value } }); },
@@ -608,6 +608,84 @@ test('schedule and complete refresh once on conflict, keep other dates, and neve
       assert.equal(requests.length, 1);
     }
   }
+});
+
+function extraChargePanel(locale, reply) {
+  const charge = { id: 31, sequence: 1, status: 'PENDING_CUSTOMER_APPROVAL', total: '80.00', lines: [] };
+  const order = { id: 4, estimate: {}, status: { name: 'Delivered' }, dealerModeSnapshot: 'EXTERNAL',
+    extraCharges: [charge, { ...charge, id: 32, sequence: 2 }] };
+  const base = load('app/api/_base.ts');
+  const requests = [], refreshes = [];
+  const api = load('app/api/orders.api.ts', { './_base': { apiFetch: async (url, options) => {
+    requests.push([url, options]);
+    return reply(base, charge, options.body);
+  } } });
+  const h = harness('components/orders/order-extra-charges-panel.tsx', 'OrderExtraChargesPanel',
+    { locale, order, isOwner: true, cardSurchargeFraction: 0 }, {
+      '@/app/api/_base': base, '@/app/api/orders.api': api,
+      'next/navigation': { useRouter: () => ({ refresh: () => refreshes.push(order.id) }) },
+    });
+  const update = status => h.update({ order: { ...order, extraCharges: [{ ...charge, status }, order.extraCharges[1]] } });
+  return { ...h, requests, refreshes, updateFirst: update, inputs: () => all(h.render(), node => node.type === 'Textarea') };
+}
+
+test('conflicts hide only the outdated response and refresh without replaying its decision or charging', async () => {
+  for (const locale of ['en', 'es']) {
+    const es = locale === 'es';
+    for (const [decision, status, code] of [
+      ['APPROVE', 'REJECTED', 409], ['REJECT', 'PAYMENT_DUE', 409], ['APPROVE', 'PAID', 409], ['REJECT', 'CANCELED', 400],
+    ]) {
+      const h = extraChargePanel(locale, base => {
+        throw new base.ApiError(code === 400 ? 'This extra charge is not awaiting customer approval.' : 'Conflict', code);
+      });
+      h.inputs()[0].props.onChange({ target: { value: '  First comment  ' } });
+      h.inputs()[1].props.onChange({ target: { value: 'Keep this draft' } });
+      await h.click(decision === 'APPROVE' ? (es ? 'Aprobar' : 'Approve') : (es ? 'Rechazar' : 'Reject'));
+      assert.deepEqual(h.errors, [code === 409
+        ? (es ? 'Este cargo adicional ya tiene una respuesta.' : 'This extra charge has already been answered.')
+        : (es ? 'Este cargo adicional ya no está pendiente de aprobación.' : 'This extra charge is no longer awaiting approval.')]);
+      assert.deepEqual(h.successes, []);
+      assert.deepEqual(h.refreshes, [4]);
+      h.updateFirst('PENDING_CUSTOMER_APPROVAL');
+      assert.deepEqual(h.inputs().map(input => input.props.value), ['Keep this draft']);
+      assert.equal(all(h.render(), n => n.type === 'OrderPaymentSection').length, 0);
+      h.click(es ? 'Actualizar orden' : 'Refresh order');
+      assert.deepEqual(h.refreshes, [4, 4]);
+      h.updateFirst(status);
+      assert.deepEqual(h.inputs().map(input => input.props.value), ['Keep this draft']);
+      assert.equal(all(h.render(), n => n.type === 'OrderPaymentSection').length, Number(status === 'PAYMENT_DUE'));
+      assert.doesNotMatch(text(h.render()), /Refresh required|Actualización pendiente/);
+      assert.deepEqual(h.requests, [['/api/orders/extra-charges/31/respond', {
+        method: 'POST', body: { decision, comment: 'First comment' },
+      }]]);
+    }
+  }
+});
+
+test('extra charges keep permissions, block rapid duplicate responses and allow retry on ordinary errors', async () => {
+  const pending = deferred();
+  let retry = false;
+  const h = extraChargePanel('en', async (base, charge) => {
+    if (!retry) throw new base.ApiError('Invalid comment', 400);
+    await pending.promise;
+    return { ...charge, status: 'PAYMENT_DUE' };
+  });
+  h.update({ isOwner: false, isPrivileged: true });
+  assert.equal(h.inputs().length, 0);
+  h.update({ isOwner: true, isPrivileged: false });
+  await h.click('Reject');
+  assert.deepEqual(h.errors, ['Invalid comment']);
+  retry = true;
+  const reject = h.button('Reject').props.onClick;
+  const saving = h.click('Approve');
+  assert.equal(h.button('Reject').props.disabled, true);
+  await reject();
+  pending.resolve();
+  await saving;
+  assert.deepEqual(h.requests.map(([, init]) => init.body.decision), ['REJECT', 'APPROVE']);
+  assert.deepEqual(h.refreshes, []);
+  assert.deepEqual(h.successes, ['Extra charge approved.']);
+  assert.equal(all(h.render(), n => n.type === 'OrderPaymentSection').length, 1);
 });
 
 test('a legacy order refresh replaces pickup instructions with its live delivery and back', () => {
