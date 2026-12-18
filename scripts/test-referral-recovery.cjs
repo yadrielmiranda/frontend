@@ -53,12 +53,17 @@ const expand = () => all(render(), node => node.type === 'Button' && text(node) 
   await submit();
   assert.equal(calls.length, 0, 'Bank receipt proof is required for recovery');
   change('recovery-proof', 'RECEIPT-TEST');
+  change('recovery-fee', '1.234');
+  await submit();
+  assert.equal(calls.length, 0);
+  change('recovery-fee', ' 70368744177664.01 ');
   await submit();
   assert.equal(calls.length, 1);
   assert.equal(calls[0].data.status, 'PAID');
   assert.equal(calls[0].data.expectedProcessingById, 99);
   assert.equal(calls[0].data.bankOutcomeConfirmed, true);
   assert.equal(calls[0].data.proofReference, 'RECEIPT-TEST');
+  assert.equal(calls[0].data.bankFee, '70368744177664.01');
   assert.ok(!('accountNumber' in calls[0].data));
   assert.equal(done, 1);
 

@@ -22,10 +22,10 @@ export function PublicMaterialSaleClient({ initial, token, paymentReturn }: {
   const { user, isAuthenticated, isLoading, error: authError, revalidate } = useAuth();
   const updateRevision = useRef(0);
   const mutating = useRef(false);
-  const awaitingPayment = sale.status === "CONFIRMED" && Number(sale.balance) > 0;
-  const fullyPaid = sale.status === "CONFIRMED" && sale.paymentStatus === "PAID" && Number(sale.balance) <= 0;
+  const awaitingPayment = sale.status === "CONFIRMED" && sale.paymentStatus !== "PAID";
+  const fullyPaid = sale.status === "CONFIRMED" && sale.paymentStatus === "PAID";
   const pending = sale.payments.some(payment => payment.status === "PENDING");
-  const cancellableOnlineOrder = awaitingPayment && Boolean(sale.expiresAt) && Number(sale.paidAmount) === 0 &&
+  const cancellableOnlineOrder = awaitingPayment && Boolean(sale.expiresAt) && sale.paymentStatus === "UNPAID" &&
     !sale.payments.some(payment => payment.status === "PAID" || payment.paidAt);
   const accountId = isAuthenticated && !isLoading && !authError ? user?.id : undefined;
   const canCancel = cancellableOnlineOrder && permission?.canCancel === true &&
@@ -91,6 +91,7 @@ export function PublicMaterialSaleClient({ initial, token, paymentReturn }: {
   }, "Order canceled. Your materials are no longer reserved.");
 
   const checkout = () => task.run("checkout", async () => {
+    if (!sale.canPayByCard || !awaitingPayment || confirmCancel) return;
     mutating.current = true;
     ++updateRevision.current;
     try {
@@ -102,15 +103,15 @@ export function PublicMaterialSaleClient({ initial, token, paymentReturn }: {
   return <main className="min-h-dvh bg-slate-50 px-4 py-10"><div className="mx-auto max-w-3xl space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-semibold">Your material order</h1><div className="flex flex-wrap gap-2">{accountId && <Button asChild variant="outline"><Link href="/materials/orders">My material orders</Link></Button>}<Button asChild variant="outline"><Link href="/materials">Materials catalog</Link></Button></div></div>
     <MaterialSaleSummary sale={sale} publicView loadSale={() => publicMaterialSale(token)} />
-    <MaterialNotice error={task.error} success={task.success} />
+    <MaterialNotice error={task.error || sale.checkoutError || ""} success={task.success} />
     <section className={materialPanelClass}>
       {awaitingPayment ? <>
         <h2 className="font-semibold">Complete your payment</h2>
-        {paymentReturn === "canceled" && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">You returned from payment. Your order is still awaiting payment.{canCancel ? " You can resume payment or cancel this order below." : " You can resume payment below."}</p>}
+        {paymentReturn === "canceled" && sale.canPayByCard && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">You returned from payment. Your order is still awaiting payment.{canCancel ? " You can resume payment or cancel this order below." : " You can resume payment below."}</p>}
         {paymentReturn === "returned" && <p role="status" className="rounded-lg bg-blue-50 p-3 text-sm text-blue-900">We are checking your payment status. Payment is confirmed only when this page shows it as received.</p>}
         <p className="text-sm text-muted-foreground">Your materials are reserved. Complete payment before collecting your order.</p>
         {sale.expiresAt && <p className="text-sm text-muted-foreground">Unpaid online reservations expire at {new Date(sale.expiresAt).toLocaleString()}.</p>}
-        <Button disabled={task.busy || confirmCancel} onClick={checkout}>Pay {money(sale.balance)} securely with Stripe</Button>
+        {sale.canPayByCard && <Button disabled={task.busy || confirmCancel} onClick={checkout}>Pay {money(sale.balance)} securely with Stripe</Button>}
         {pending && <p className="text-sm text-muted-foreground">If you just paid, confirmation can take a moment. This page will update automatically; you can also refresh the status below.</p>}
       </> : sale.status === "CANCELED" ? <p className="text-sm">This order has been canceled. You can start a new order from the catalog.</p>
         : sale.status === "DELIVERED" ? <><h2 className="font-semibold">Order delivered</h2><p className="text-sm text-muted-foreground">Your materials have been handed over.</p></>

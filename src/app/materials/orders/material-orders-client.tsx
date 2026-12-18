@@ -69,7 +69,7 @@ export function MaterialOrdersClient({ initial, accountId, accountRole }: {
       <MaterialNotice error={error} />
       <div aria-busy={busy} className="space-y-3">{orders.items.map(order => {
         const status = materialPublicSaleStatus(order);
-        const paid = order.paymentStatus === "PAID" && Number(order.balance) <= 0;
+        const paid = order.paymentStatus === "PAID";
         const href = orderPath(order);
         return <article key={order.id} className="flex flex-wrap items-center justify-between gap-5 rounded-xl border bg-white p-5">
           <div className="min-w-0 flex-1 space-y-2"><div className="flex flex-wrap items-center gap-3"><h2 className="font-semibold">{order.code}</h2><span className={`rounded-full px-2.5 py-1 text-xs font-medium ${status === "Ready for pickup" ? "bg-emerald-50 text-emerald-800" : status === "Pending payment" ? "bg-amber-50 text-amber-800" : "bg-slate-100 text-slate-700"}`}>{status}</span></div><p className="text-sm text-muted-foreground"><time dateTime={order.createdAt}>{new Date(order.createdAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}</time></p><p className="break-words text-sm text-muted-foreground">{order.lines.slice(0, 2).map(line => `${line.quantity} × ${line.productName} (${line.presentationName})`).join(" · ")}{order.lines.length > 2 ? ` · +${order.lines.length - 2} more` : ""}</p></div>

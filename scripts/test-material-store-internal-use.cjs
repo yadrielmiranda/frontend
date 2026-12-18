@@ -22,6 +22,8 @@ function loader(hooks, api = {}, auth = { user: staff, revalidate: async () => s
     const compiled = ts.transpileModule(fs.readFileSync(filename, 'utf8'), { fileName: filename, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
     const module = { exports: {} };
     function resolve(id) {
+      if (id === '../materials/use-withdrawal-preview') return require('./material-withdrawal-fixture.cjs')
+        .mockPreview(load('app/warehouse/materials/use-withdrawal-preview.ts'), inventory);
       if (id === 'react') return { ...React, ...hooks };
       if (id === 'react/jsx-runtime') return require(id);
       if (id === 'next/link') return { default: 'a', __esModule: true };
@@ -77,7 +79,11 @@ const defaults = () => ({ initial: structuredClone(inventory), initialIdentity: 
 function enter(h, productId, presentation, value) { const field = byLabel(h.render(), `Withdraw Caulking ${productId} · ${presentation}`); assert.ok(field); field.props.onChange({ target: { value } }); }
 async function scan(h, barcode) { const scanner = nodes(h.render(), node => node.type?.name === 'MaterialScan')[0]; assert.ok(scanner && !scanner.props.disabled, 'Scanner is unavailable'); await scanner.props.onScan(barcode); }
 function details(h) { for (const [label, value] of [['Received by', 'Alex'], ['Reason / job', 'Smith installation']]) nodes(h.render(), n => n.props?.label === label)[0].props.children.props.onChange({ target: { value } }); }
-const build = loader()(file).buildMaterialStoreWithdrawal;
+const buildSelection = loader()(file).buildMaterialStoreWithdrawal;
+function build(inventory, entries) {
+  const selection = buildSelection(inventory, entries);
+  return buildSelection(inventory, entries, require('./material-withdrawal-fixture.cjs').projection(inventory, selection.lines));
+}
 
 test('units can be withdrawn from unopened boxes; quantities are deductions, not remaining counts', () => {
   const selection = build(inventory, { '1:1': '4', '1:2': '2', '2:3': '' });

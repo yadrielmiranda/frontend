@@ -102,6 +102,7 @@ function load(relative, testClosed = false) {
     if (id in mocks) return mocks[id];
     if (id.startsWith('@/components/ui/')) return ui;
     if (id.startsWith('@/lib/')) return load(`${id.slice(2)}.ts`);
+    if (id === './atlas-routes' || id === './company-public-routes') return load(`lib/${id.slice(2)}.ts`);
     if (id === 'zod' || id.startsWith('libphonenumber-js')) return require(id);
     throw new Error(`Unexpected registration dependency: ${id}`);
   }, exports);

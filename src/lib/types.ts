@@ -456,6 +456,7 @@ export interface Estimate {
   referralCosts?: import("./dealer-earnings").ReferralCostsSummary | null;
   networkPaymentBlocked?: boolean;
   materialPaymentLocked?: boolean;
+  lifecycleAction?: "cancel" | "reactivate" | null;
   dealerNetwork?: EstimateDealerNetwork | null;
   networkBillingPriceT?: string | number | null;
   subdealerEarnings?: import("./dealer-earnings").DealerEarningsSummary | null;
@@ -920,6 +921,7 @@ export interface InstallationJob {
     installationCredited?: string;
   };
   canChangePermitResponsibility?: boolean;
+  installationPaymentReadiness?: { schedule: boolean; start: boolean };
   paidInstallationCancellationBlock?: PaidInstallationCancellationBlock | null;
   installationDeliveryCancellation?: { deliveryId: number; amount: string; updatedAt: string } | null;
   installationProcessingSummary?: InstallationProcessingSummary | null;
@@ -1586,6 +1588,7 @@ export type OrderWithRelations = Order & {
   serviceEarnings?: import('./estimate-editor-amounts').ServiceEarnings;
   paymentSchedule?: import("./payment-plan").PaymentSchedule | null;
   paymentAnchor?: "estimate-payment" | "order-additional-payments" | null;
+  materialReleasePaymentStatus?: "DUE" | "REVIEW" | null;
   estimate: Estimate & {
     installationSummary?: EstimateInstallationReportSummary | null;
     customerChargesSummary?: EstimateCustomerChargeSummary | null;

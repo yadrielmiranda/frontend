@@ -43,6 +43,7 @@ export type PersonalStatement = Statement & { entries: PersonalEntry[]; expenses
 export type ProfitRules = {
   materialImpactBps: number; authenticYadrielBps: number; installationImpactBps: number;
 };
+export type ProfitDisplayRules = ProfitRules & { materialAuthenticBps: number; authenticAnthonyBps: number };
 export type PublishedProfitPlan = ProfitRules & {
   id: number; version: number; effectiveAt: string; retiredAt?: string | null; validatedAt: string | null;
   enabled: boolean; yadrielUserId: number | null; anthonyUserId: number | null;
@@ -50,13 +51,14 @@ export type PublishedProfitPlan = ProfitRules & {
 export type ProfitPlanAccount = { id: number; username: string; firstName: string; lastName: string; role: string };
 export type ProfitPlanEditorData = {
   accounts: ProfitPlanAccount[]; firstConfirmedPlanId?: number | null; schemaPending?: boolean;
+  initialRules?: ProfitDisplayRules;
 };
 export type PendingProfitCapture = {
   stripeChargeId: string; estimateId: number; effectiveAt: string; estimate: { number: string; order: { number: string } | null };
 };
 export type AdminStatement = Statement & {
   expenses?: AdminExpense[];
-  plans: PublishedProfitPlan[];
+  plans: (PublishedProfitPlan & { displayRules: ProfitDisplayRules })[];
   cutoffAt: string | null; recoveryIncomplete?: boolean; pendingCount: number; pendingCaptures: PendingProfitCapture[];
   receiptReviewCount: number; receiptReviews: { receiptId: number; stripeChargeId: string | null; reason: string }[];
   unverifiedPayments: { paymentId: number; estimateId: number; stripeReference: string }[];
@@ -70,8 +72,8 @@ export const getProfitPayoutHistory = (beneficiary: Beneficiary, userId: string 
   apiGet<PayoutHistory>("/api/company-profits/admin/payouts", { beneficiary, ...(userId ? { userId } : {}), page });
 const planBase = "/api/company-profits/plans";
 export async function getProfitPlanEditor(): Promise<ProfitPlanEditorData> {
-  const { accounts, firstConfirmedPlanId, schemaPending } = await apiGet<ProfitPlanEditorData>(planBase + "/editor");
-  return { accounts, firstConfirmedPlanId, schemaPending };
+  const { accounts, firstConfirmedPlanId, schemaPending, initialRules } = await apiGet<ProfitPlanEditorData>(planBase + "/editor");
+  return { accounts, firstConfirmedPlanId, schemaPending, initialRules };
 }
 export const saveProfitAccounts = (data: { yadrielUserId: number; anthonyUserId: number; requestKey: string }) =>
   apiPost<PublishedProfitPlan>(planBase + "/accounts", data);

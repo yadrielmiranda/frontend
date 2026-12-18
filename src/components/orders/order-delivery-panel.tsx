@@ -49,6 +49,7 @@ import { titleCase } from "@/lib/installation-flow";
 import { EstimatePaymentLinkActions } from "@/components/estimates/estimate-payment-link-actions";
 import { isEstimateBillingAccount } from "@/lib/rbac";
 import { OrderPaymentSection } from "./order-payment-section";
+import { fulfillmentLabel } from "./order-fulfillment-status";
 import { WarehousePickupAddress } from "./warehouse-pickup-address";
 
 const deliveryName = (type: DeliveryType) => {
@@ -430,9 +431,13 @@ export function OrderDeliveryPanel({
         </div>
       </div>
 
-      {releasePaymentRelevant && releaseBlocked && (
+      {releasePaymentRelevant && order.materialReleasePaymentStatus && (
         <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
-          {t("Pay the installments required for material release before pickup or delivery.")}
+          {order.materialReleasePaymentStatus === "REVIEW"
+            ? fulfillmentLabel("Payment under review", locale)
+            : canPay && order.dealerModeSnapshot !== "INTERNAL" && order.paymentSchedule
+              ? t("Pay the installments required for material release before pickup or delivery.")
+              : fulfillmentLabel("Payment pending", locale)}
         </p>
       )}
       {installationActive && (

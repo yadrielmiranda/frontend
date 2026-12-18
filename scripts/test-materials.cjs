@@ -42,7 +42,7 @@ function loader({ hooks, api = {}, auth = authenticated() } = {}) {
       if (!resolved) throw new Error(`Unresolved: ${id}`);
       return load(path.relative(root, resolved));
     };
-    if (filename.endsWith('use-material-quote.ts')) {
+    if (filename.endsWith('use-material-quote.ts') || filename.endsWith('use-withdrawal-preview.ts')) {
       new Function('require', 'module', 'exports', 'setTimeout', 'clearTimeout', compiled)(customRequire, module, module.exports, fn => setImmediate(fn), clearImmediate);
     } else new Function('require', 'module', 'exports', compiled)(customRequire, module, module.exports);
     cache.set(filename, module.exports); return module.exports;
@@ -88,7 +88,7 @@ const base = { id: 1, productId: 1, unitId: 1, unit, name: 'Tube', multiplier: 1
 const box = { ...base, id: 2, unitId: 2, unit: boxUnit, name: 'Box of 20', multiplier: 20, barcode: 'MAT-BOX20', isBase: false, isPurchase: true, salePrice: 100 };
 const store = { id: 1, name: 'Main store', isActive: true, version: 0, onHand: 0, units: 0 };
 const product = { id: 1, code: 'MAT-000001', name: 'White caulking', description: '10 oz', baseUnitId: 1, baseUnit: unit, isActive: true, isSaleEnabled: true, version: 2, presentations: [base, box], inventoryByStore: [{ store, totalBaseQuantity: 60, reservedBaseQuantity: 0, availableBaseQuantity: 60, presentations: [{ id: 1, quantity: 0, reservedQuantity: 0, availableQuantity: 60 }, { id: 2, quantity: 3, reservedQuantity: 0, availableQuantity: 3 }] }] };
-const sale = { id: 1, code: 'MS-000001', customerName: 'Test Customer', status: 'CONFIRMED', storeId: 1, store, subtotal: '24.00', taxRate: '7', taxAmount: '1.68', discountAmount: '0.00', total: '25.68', balance: '25.68', paidAmount: '0.00', paymentStatus: 'UNPAID', createdAt: '2026-01-01T12:00:00Z', publicUrl: '/public/material-sales/test-token', lines: [{ id: 1, productId: 1, presentationId: 1, productName: 'White caulking', productCode: 'MAT-000001', presentationName: 'Tube', multiplier: 1, quantity: 4, unitPrice: '6.00', lineTotal: '24.00', storeId: 1 }], payments: [], expiresAt: null, note: 'PRIVATE STAFF NOTE' };
+const sale = { canPayByCard: true, canCancel: true, canRecordPayment: true, canCancelSale: true, canDeliver: false, id: 1, code: 'MS-000001', customerName: 'Test Customer', status: 'CONFIRMED', storeId: 1, store, subtotal: '24.00', taxRate: '7', taxAmount: '1.68', discountAmount: '0.00', total: '25.68', balance: '25.68', paidAmount: '0.00', paymentStatus: 'UNPAID', createdAt: '2026-01-01T12:00:00Z', publicUrl: '/public/material-sales/test-token', lines: [{ id: 1, productId: 1, presentationId: 1, productName: 'White caulking', productCode: 'MAT-000001', presentationName: 'Tube', multiplier: 1, quantity: 4, unitPrice: '6.00', lineTotal: '24.00', storeId: 1 }], payments: [], expiresAt: null, note: 'PRIVATE STAFF NOTE' };
 
 test('material lookup accepts camera, manual input and keyboard readers without submitting an enclosing form', async () => {
   const codes = []; let release;
@@ -244,24 +244,53 @@ test('receipts send package quantity and cost, never redefine package contents',
   submit(tree); await tick(); assert.equal(saved.quantity, 3); assert.equal(saved.costPerPackage, 80); assert.equal('multiplier' in saved, false); assert.equal('purchaseMultiplier' in saved, false);
 });
 
+const openingResponse = (quantity, valid = true) => ({
+  storeId: 1, valid,
+  limits: [{ productId: 1, presentationId: 1, quantity, maximum: 20, baseUnits: quantity, onHand: 0, availableQuantity: 20, availableBaseQuantity: 20 }],
+  opened: valid ? [{ productId: 1, presentationId: 2, quantity: 1 }] : [],
+});
 test('internal use offers automatic opening when loose stock is zero', async () => {
   let saved;
-  const h = controlled('app/warehouse/materials/material-stock-actions.tsx', 'MaterialStockActions', { product, stores: [store], action: 'internal', onSaved: async () => {} }, { useMaterialInternally: async body => { saved = body; } });
+  const h = controlled('app/warehouse/materials/material-stock-actions.tsx', 'MaterialStockActions', { product, stores: [store], action: 'internal', onSaved: async () => {} }, {
+    previewMaterialWithdrawal: async (storeId, lines) => {
+      assert.equal(storeId, 1);
+      assert.deepEqual(lines, [{ productId: 1, presentationId: 1, quantity: 4 }]);
+      return openingResponse(4);
+    },
+    useMaterialInternally: async body => { saved = body; },
+  }, authenticated(), { effects: true });
   let tree = h.render();
   for (const [label, value] of [['Store', '1'], ['Presentation', '1'], ['Quantity in this presentation', '4'], ['Received by', 'Worker'], ['Reason / job', 'Installation']]) { field(tree, label).props.onChange({ target: { value } }); tree = h.render(); }
+  assert.doesNotMatch(text(tree), /Expected opening/);
+  await tick(); tree = h.render();
   assert.match(text(tree), /will open unreserved packages as needed/);
   assert.match(text(tree), /Expected opening: 1 × Box of 20/);
   submit(tree); await tick(); assert.equal(saved.quantity, 4); assert.equal(saved.presentationId, 1); assert.equal(saved.note, 'Installation');
 });
 
-test('opening preview preserves packages reserved as complete boxes', () => {
-  const { materialOpeningPreview } = loader()('app/warehouse/materials/material-opening-preview.ts');
+test('transfer shows only a feasible server opening and ignores stale or reserved packages', async () => {
   const reservedProduct = structuredClone(product);
   reservedProduct.inventoryByStore[0].availableBaseQuantity = 20;
   reservedProduct.inventoryByStore[0].presentations[1].reservedQuantity = 2;
-  assert.deepEqual(materialOpeningPreview(reservedProduct, 1, 1, 4), [{ name: 'Box of 20', quantity: 1 }]);
-  assert.deepEqual(materialOpeningPreview(reservedProduct, 1, 1, 21), []);
-  assert.deepEqual(materialOpeningPreview(reservedProduct, 1, 2, 1), []);
+  const pending = [];
+  const h = controlled('app/warehouse/materials/material-stock-actions.tsx', 'MaterialStockActions',
+    { product: reservedProduct, stores: [store], action: 'transfer', onSaved: async () => {} },
+    { previewMaterialWithdrawal: (storeId, lines) => new Promise(resolve => pending.push({ storeId, lines, resolve })) },
+    authenticated(), { effects: true });
+  const edit = (label, value) => { field(h.render(), label).props.onChange({ target: { value } }); h.render(); };
+  edit('From store', '1'); edit('Presentation', '1'); edit('Quantity in this presentation', '4'); await tick();
+  edit('Quantity in this presentation', '21'); await tick();
+  assert.equal(pending.length, 2);
+  pending[1].resolve(openingResponse(21, false)); await tick();
+  pending[0].resolve(openingResponse(4)); await tick();
+  assert.doesNotMatch(text(h.render()), /Expected opening|will open unreserved/);
+  edit('Quantity in this presentation', '3'); await tick();
+  pending[2].resolve(openingResponse(3)); await tick();
+  assert.match(text(h.render()), /Expected opening: 1 × Box of 20/);
+  edit('Presentation', '2'); await tick();
+  assert.doesNotMatch(text(h.render()), /Expected opening|will open unreserved/);
+  assert.equal(pending.length, 3);
+  h.dispose();
 });
 
 test('request lock prevents duplicate clicks and retains idempotency key after an unknown outcome', async () => {
@@ -345,6 +374,38 @@ test('account checkout shows existing contact details and sends cart prices with
   assert.equal(saved.expectedTotalCents, 642);
   assert.deepEqual(checkoutTokens, ['account-order']);
   assert.deepEqual(redirects, ['https://checkout.stripe.test/account-order']);
+});
+
+test('catalog honors a card restriction from the quote before attempting the combined reservation and checkout', async () => {
+  let creates = 0;
+  const h = controlled('app/materials/materials-catalog-client.tsx', 'MaterialsCatalogClient', { initial: catalogFixture() }, {
+    materialQuote: async () => ({ taxRate: '7', subtotalCents: 600, taxAmountCents: 42, totalCents: 642,
+      checkoutError: 'Card checkout unavailable',
+      lines: [{ presentationId: 1, quantity: 1, unitPriceCents: 600, lineTotalCents: 600 }] }),
+    createCustomerMaterialOrder: async () => { creates++; },
+  }, authenticated(), { effects: true });
+  fillCustomerOrder(h); await tick();
+  const tree = h.render();
+  assert.ok(nodes(tree, e => e.props?.error === 'Card checkout unavailable').length);
+  submit(tree); await tick();
+  assert.equal(creates, 0);
+});
+
+test('a replay refreshes customer actions before another checkout or cancellation', async () => {
+  let reads = 0, checkouts = 0;
+  const h = controlled('app/materials/materials-catalog-client.tsx', 'MaterialsCatalogClient', { initial: catalogFixture() }, {
+    createCustomerMaterialOrder: async () => ({ ...sale, replayed: true }),
+    customerMaterialOrder: async () => {
+      reads++;
+      return { ...sale, canCancel: false, canPayByCard: false, paymentStatus: 'PAID', balance: '0.00' };
+    },
+    publicMaterialCheckout: async () => { checkouts++; },
+  });
+  submit(fillCustomerOrder(h)); await tick();
+  const tree = h.render();
+  assert.equal(reads, 1); assert.equal(checkouts, 0);
+  assert.match(text(tree), /Payment received/);
+  assert.equal(nodes(tree, e => ['Retry payment', 'Cancel order'].includes(text(e)) && e.props?.onClick).length, 0);
 });
 
 test('saved order retries Stripe on the same order after a lost checkout response', async () => {
@@ -474,7 +535,7 @@ test('payment recovery notices an already-paid order and never opens another che
   const h = controlled('app/materials/materials-catalog-client.tsx', 'MaterialsCatalogClient', { initial: catalogFixture() }, {
     createCustomerMaterialOrder: async () => sale,
     publicMaterialCheckout: async () => { checkouts++; throw new Error('Payment response lost'); },
-    customerMaterialOrder: async () => ({ ...sale, paymentStatus: 'PAID', balance: '0.00', canCancel: false }),
+    customerMaterialOrder: async () => ({ ...sale, paymentStatus: 'PAID', balance: '0.00', canCancel: false, canPayByCard: false }),
   });
   submit(fillCustomerOrder(h)); await tick(); let tree = h.render();
   nodes(tree, e => text(e) === 'Retry payment' && e.props?.onClick)[0].props.onClick(); await tick(); tree = h.render();
@@ -686,6 +747,13 @@ test('product details share presentation choice with the card and add without re
   const addButtons = nodes(tree, e => text(e) === 'Add to cart' && e.props?.onClick); addButtons[addButtons.length - 1].props.onClick(); tree = h.render();
   assert.equal(nodes(tree, e => e.props?.['aria-label'] === 'Quantity for White caulking Box of 20')[0].props.value, 1);
   assert.equal(creates, 0);
+});
+
+test('a small card-ineligible balance still allows the admin to record a manual payment', () => {
+  const initial = { ...sale, balance: '0.30', canPayByCard: false, canRecordPayment: true, canDeliver: false, canCancelSale: false };
+  const tree = controlled('app/warehouse/materials/material-sale-client.tsx', 'MaterialSaleClient', { initial, admin: true }, {}).render();
+  assert.doesNotMatch(text(tree), /with Stripe|Cancel unpaid sale|Record delivery/);
+  assert.equal(nodes(tree, e => text(e) === 'Record received payment' && e.props?.onClick)[0].props.disabled, false);
 });
 
 test('manual payment retry remains identical after refreshing a partially paid sale', async () => {

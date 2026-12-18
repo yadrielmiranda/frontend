@@ -100,7 +100,7 @@ export function renderMaterialInvoice(doc: Document, sale: MaterialSale, company
   const status = element("section", "status"); details.appendChild(status);
   paragraph(status, "Order status", "label");
   paragraph(status, materialPublicSaleStatus(sale), "status-value");
-  const paymentStatus = sale.paymentStatus === "PAID" && Number(sale.balance) <= 0 ? "Paid" : Number(sale.paidAmount) > 0 ? "Partially paid" : "Unpaid";
+  const paymentStatus = sale.paymentStatus === "PAID" ? "Paid" : sale.paymentStatus === "PARTIAL" ? "Partially paid" : "Unpaid";
   paragraph(status, `Payment: ${paymentStatus}`);
   if (sale.deliveredAt) paragraph(status, `Delivered: ${date(sale.deliveredAt)}`, "muted");
 
@@ -134,7 +134,7 @@ export function renderMaterialInvoice(doc: Document, sale: MaterialSale, company
   else if (sale.status !== "CONFIRMED") paragraph(pickup, "This order is awaiting confirmation and is not ready for pickup.");
   else {
     paragraph(pickup, `Show order number ${sale.code} on your phone or bring this document when collecting your materials.`);
-    if (Number(sale.balance) > 0) paragraph(pickup, "Full payment is required before pickup.");
+    if (sale.paymentStatus !== "PAID") paragraph(pickup, "Full payment is required before pickup.");
   }
   paragraph(pickup, "Warehouse staff will verify the current payment and delivery status in the system before handing over materials.", "muted");
   const footer = element("footer", "footer"); document.appendChild(footer);

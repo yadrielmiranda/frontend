@@ -1,7 +1,7 @@
 import { apiFetch } from "./_base";
 import { technicianState } from "./technician.api";
 import type { Paged, WarehouseMovement, WarehousePoInventory, WarehouseReleaseRequest, WarehouseReleaseResult, WarehouseUnit } from "./warehouse.api";
-import type { MaterialStoreCountInventory, MaterialStoreInternalUseInput, MaterialStoreInternalUseResult } from "./materials.api";
+import type { MaterialStoreCountInventory, MaterialStoreInternalUseInput, MaterialStoreInternalUseResult, MaterialWithdrawalPreview } from "./materials.api";
 
 type Query = Record<string, string | number | boolean | undefined>;
 type TechnicianWarehouseUnit = Omit<WarehouseUnit, "pieceId">;
@@ -29,6 +29,8 @@ export const technicianWarehouseHistory = (query?: Query) =>
   apiFetch<Paged<WarehouseMovement>>("/api/technician/warehouse/history", { query, cache: "no-store" });
 export const technicianMaterialInventory = (storeId: number) =>
   apiFetch<MaterialStoreCountInventory>(`/api/technician/materials/stores/${storeId}/inventory`, { cache: "no-store" });
+export const previewTechnicianWithdrawal = (storeId: number, lines: MaterialStoreInternalUseInput["lines"]) =>
+  apiFetch<MaterialWithdrawalPreview>(`/api/technician/materials/stores/${storeId}/internal-use/preview`, { method: "POST", body: { lines } });
 export const technicianWithdrawMaterials = (storeId: number, body: Pick<MaterialStoreInternalUseInput, "requestKey" | "lines">) =>
   apiFetch<MaterialStoreInternalUseResult>(`/api/technician/materials/stores/${storeId}/internal-use`, {
     method: "POST", body: { requestKey: body.requestKey, lines: body.lines }, timeoutMs: 90000,

@@ -99,7 +99,7 @@ export function useMaterialPricing<T extends PricedLine>(lines: T[], setLines: D
     lineTotals: new Map(quote?.lines.map(line => [line.presentationId, line.lineTotalCents / 100])),
     review: review && quote?.previousTotal ? { ...review, previousTotal: quote.previousTotal, total: quote.totalCents / 100 } : null,
     updatePrices, reviewConflict, orderInput, removeLine, clearReview: () => setPrevious(null),
-    prices: current.prices, ready: !!quote, error, refresh,
+    prices: current.prices, ready: !!quote, checkoutError: quote?.checkoutError, error, refresh,
   };
 }
 

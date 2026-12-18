@@ -94,6 +94,7 @@ function fixture() {
     number: "190001",
     idUser: 7,
     status: { name: "Active" },
+    lifecycleAction: "cancel",
     order: null,
     payments: [],
   };
@@ -125,24 +126,19 @@ test("exposes cancellation only to the dealer owner and company staff", () => {
   for (const denied of [null, actor(8), actor(7, "client")])
     assert.equal(f.estimateLifecycleAction(f.estimate, denied), null);
 });
-test("shows reactivation for canceled estimates and hides actions for orders or paid/refunded estimates", () => {
+test("uses server actions even when payment details are hidden, and fails closed on missing data", () => {
   const f = fixture();
   f.estimate.status.name = "Canceled";
+  f.estimate.lifecycleAction = "reactivate";
   assert.equal(f.estimateLifecycleAction(f.estimate, actor()), "reactivate");
-  f.estimate.order = { id: 5 };
+  f.estimate.lifecycleAction = null;
   assert.equal(f.estimateLifecycleAction(f.estimate, actor()), null);
-  f.estimate.order = null;
-  for (const payment of [
-    { status: "PAID" },
-    { status: "REFUNDED" },
-    { paidAt: "2026-09-01" },
-    { netPaidBaseAmount: "1" },
-    { refundedAmount: "10" },
-    { refundReviewPending: true },
-  ]) {
-    f.estimate.payments = [payment];
-    assert.equal(f.estimateLifecycleAction(f.estimate, actor()), null);
-  }
+  delete f.estimate.lifecycleAction;
+  assert.equal(f.estimateLifecycleAction(f.estimate, actor()), null);
+  const stale = nodes(f.dialog("cancel")).find(n => n.type === "Button" && text(n) === "Cancel estimate");
+  assert.equal(stale.props.disabled, true);
+  stale.props.onClick();
+  assert.deepEqual(f.calls, []);
 });
 test("allows cancellation with an open checkout so the backend can safely close it", () => {
   const f = fixture();
@@ -169,8 +165,9 @@ test("cancels only after confirmation and refreshes the list", async () => {
   assert.deepEqual(f.navigation, ["refresh"]);
 });
 test("reactivates with explicit recalculation and opens the updated estimate", async () => {
-  const f = fixture(),
-    tree = f.dialog("reactivate");
+  const f = fixture();
+  f.estimate.lifecycleAction = "reactivate";
+  const tree = f.dialog("reactivate");
   assert.ok(text(tree).includes("current prices"));
   assert.ok(text(tree).includes("new signature"));
   nodes(tree)
@@ -205,6 +202,7 @@ test("Spanish cancellation explains the conflict and reactivation uses the same 
   assert.match(f.errors[0], /pago completado o en proceso/);
   assert.equal(f.closed(), 0);
   f.fail(null);
+  f.estimate.lifecycleAction = "reactivate";
   tree = f.dialog("reactivate", "es");
   assert.match(text(tree), /precios actuales/);
   nodes(tree).find(n => n.type === "Button" && text(n) === "Reactivar y recalcular").props.onClick();

@@ -2,10 +2,10 @@
 
 import { useRef, useState, type FormEvent } from "react";
 import { isApiError } from "@/app/api/_base";
-import { saveProfitAccounts, type ProfitPlanAccount } from "@/app/api/company-profits.api";
+import { saveProfitAccounts, type ProfitDisplayRules, type ProfitPlanAccount } from "@/app/api/company-profits.api";
 import { Button } from "@/components/ui/button";
 import { newFactoryPaymentRequestId } from "@/lib/factory-payments";
-import { initialProfitRules, MaterialRule, rulePercent } from "./plan-rules";
+import { MaterialRule, rulePercent } from "./plan-rules";
 import type { Locale } from "./statement";
 
 const errors: Record<string, [string, string]> = {
@@ -74,7 +74,8 @@ function AccountSelectors({ accounts, locale, yadriel, anthony, setYadriel, setA
   </>;
 }
 
-export function InitialAccountsForm({ accounts, locale, onSaved, onConflict, refreshAccounts }: {
+export function InitialAccountsForm({ accounts, initialRules, locale, onSaved, onConflict, refreshAccounts }: {
+  initialRules: ProfitDisplayRules;
   accounts: ProfitPlanAccount[]; locale: Locale; onSaved: () => void;
   onConflict: () => void; refreshAccounts: () => void;
 }) {
@@ -105,9 +106,9 @@ export function InitialAccountsForm({ accounts, locale, onSaved, onConflict, ref
   return <form onSubmit={save} aria-label={es ? "Cuentas beneficiarias" : "Beneficiary accounts"} className="space-y-4">
     <div className="grid gap-4 rounded-lg border p-4 text-sm sm:grid-cols-2">
       <div><h3 className="font-semibold">{es ? "Ganancia de material" : "Material profit"}</h3>
-        <MaterialRule rules={initialProfitRules} locale={locale} /></div>
+        <MaterialRule rules={initialRules} locale={locale} /></div>
       <div><h3 className="font-semibold">{es ? "Ganancia neta de instalación" : "Net installation profit"}</h3>
-        <p>Impact Plus {rulePercent(initialProfitRules.installationImpactBps, locale)}</p></div>
+        <p>Impact Plus {rulePercent(initialRules.installationImpactBps, locale)}</p></div>
     </div>
     <fieldset disabled={busy} className="space-y-3">
       <AccountSelectors accounts={accounts} locale={locale} yadriel={yadriel} anthony={anthony}

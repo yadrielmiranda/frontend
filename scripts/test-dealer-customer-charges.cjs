@@ -154,14 +154,10 @@ const financialProps = { ownerRole: 'dealer', dealerMode: 'INTERNAL', ownerIsTax
 const discount = { payer: 'CUSTOMER', scope: 'INSTALLATION', discount: '100',
   material: { total: '1200', tax: '0', netDiscount: '0' },
   installation: { total: '900', discount: '100' }, permit: { total: '0', discount: '0' }, city: { total: '0', discount: '0' } };
-baseMocks['@/lib/customer-charge-additions'] = load('lib/customer-charge-additions.ts', {
-  './formatters': { roundMoney: rounding },
-});
 baseMocks['@/lib/estimate-financial-language'] = load('lib/estimate-financial-language.ts');
 baseMocks['@/components/estimates/material-pricing-table'] = load('components/estimates/material-pricing-table.tsx');
-baseMocks['@/lib/payment-accounting'] = load('lib/payment-accounting.ts', { './formatters': baseMocks['@/lib/formatters'] });
 baseMocks['@/lib/installation-flow'] = load('lib/installation-flow.ts', {
-  './payment-accounting': baseMocks['@/lib/payment-accounting'], './estimate-status': load('lib/estimate-status.ts'),
+  './estimate-status': load('lib/estimate-status.ts'),
 });
 baseMocks['@/lib/estimate-fulfillment-policy'] = load('lib/estimate-fulfillment-policy.ts');
 baseMocks['./estimate-fulfillment-copy'] = load('components/estimates/estimate-fulfillment-copy.ts');

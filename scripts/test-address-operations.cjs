@@ -25,6 +25,7 @@ function load(relative, mocks = {}) {
     if (id === '@/lib/estimate-action-language') return load('lib/estimate-action-language.ts');
     if (id === '@/lib/estimate-fulfillment-policy') return load('lib/estimate-fulfillment-policy.ts');
     if (id === '@/lib/order-delivery-language') return load('lib/order-delivery-language.ts');
+    if (id === './order-fulfillment-status') return load('components/orders/order-fulfillment-status.tsx');
     if (id === '@/lib/rbac') return load('lib/rbac.ts');
     if (id === '@/lib/estimate-payment-language') return load('lib/estimate-payment-language.ts');
     if (id === '@/app/api/address-confirmations.api') return { reviewAddress: async (_, address) => ({ status: 'VALIDATED', address }) };
@@ -36,7 +37,6 @@ function load(relative, mocks = {}) {
     if (id === '@/lib/formatters') return load('lib/formatters.ts');
     if (id === '@/lib/installation-flow') return { hasStartedInstallationPayment: () => false, paidBaseFor: () => 0, canEditInstallationBeforePayment: () => true, titleCase: value => value };
     if (id === '@/lib/installation-additional-service') return {};
-    if (id === '@/lib/payment-accounting') return load('lib/payment-accounting.ts', { './formatters': load('lib/formatters.ts') });
     if (id.startsWith('@/app/api/')) return {};
     throw new Error(`Unmocked dependency ${id}`);
   }, module, module.exports);
@@ -621,6 +621,37 @@ test('existing orders keep their fulfillment actions and new paid or scheduled d
   assert.match(text(managed.render()), /Contact our team/); assert.ok(!managed.labels().includes('Change to free pickup'));
   assert.ok(fulfillmentPanel({ method: 'COMPANY_DELIVERY', deliveries: [{ ...partial, pickupAction: 'AVAILABLE' }] }).labels().includes('Change to free pickup'));
   assert.ok(!fulfillmentPanel({ method: 'COMPANY_DELIVERY', deliveries: [partial] }).labels().includes('Change to free pickup'));
+});
+
+test('only requests release payment from the payer and separates review from operational holds', () => {
+  for (const locale of ['en', 'es']) {
+    const pay = locale === 'es' ? 'Paga las cuotas necesarias' : 'Pay the installments required';
+    const pending = locale === 'es' ? 'Pago pendiente' : 'Payment pending';
+    const review = locale === 'es' ? 'Pago en revisión' : 'Payment under review';
+    const order = { id: 41, idEst: 19, user: { role: { name: 'dealer' } }, estimate: { idUser: 7 },
+      fulfillmentMethod: 'UNDECIDED', status: { name: 'Awaiting release' },
+      paymentSchedule: { canRelease: false }, materialReleasePaymentStatus: 'DUE' };
+    const h = harness('components/orders/order-delivery-panel.tsx', 'OrderDeliveryPanel', {
+      order, locale, currentUserId: 7, isOwner: true, installation: null,
+    });
+    assert.ok(text(h.render()).includes(pay));
+    for (const changes of [
+      { dealerModeSnapshot: 'INTERNAL' }, { paymentSchedule: null },
+      { estimate: { idUser: 7, dealerNetwork: { canPay: false } } },
+    ]) {
+      h.update({ order: { ...order, ...changes } });
+      assert.ok(!text(h.render()).includes(pay));
+      assert.ok(text(h.render()).includes(pending));
+    }
+    h.update({ order, isOwner: false, isPrivileged: true, currentUserId: 1 });
+    assert.ok(text(h.render()).includes(pending));
+    assert.ok(!text(h.render()).includes(pay));
+    h.update({ order: { ...order, materialReleasePaymentStatus: 'REVIEW' }, isOwner: true, isPrivileged: false, currentUserId: 7 });
+    assert.ok(text(h.render()).includes(review));
+    assert.ok(!text(h.render()).includes(pay));
+    h.update({ order: { ...order, materialReleasePaymentStatus: null, paymentAnchor: 'estimate-payment' } });
+    for (const message of [pay, review, pending]) assert.ok(!text(h.render()).includes(message));
+  }
 });
 
 test('only staff can switch factory pickup to warehouse pickup during preparation and when ready', async () => {

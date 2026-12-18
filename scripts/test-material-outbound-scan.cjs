@@ -43,6 +43,8 @@ function harness(kind, options = {}) {
     const exports = {};
     new Function('require', 'exports', compiled)(id => {
       if (id === 'react') return hooks;
+      if (id === '../materials/use-withdrawal-preview') return require('./material-withdrawal-fixture.cjs')
+        .mockPreview(load('app/warehouse/materials/use-withdrawal-preview.ts'), props.initial);
       if (id === 'react/jsx-runtime') return { jsx, jsxs: jsx };
       if (id === 'next/link') return { default: 'a' };
       if (id === 'lucide-react' || id.startsWith('@/components/ui/')) return ui;

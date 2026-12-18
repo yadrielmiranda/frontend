@@ -319,6 +319,7 @@ function materialsPageFixture(account, failure) {
     "react/jsx-runtime": jsxRuntime,
     "@/lib/session": { getCurrentUser: async () => { if (failure) throw failure; return account; } },
     "@/app/api/materials.api": { materialCatalog: async () => { catalogCalls++; return initial; } },
+    "@/app/api/warehouse.api": { warehouseStores: async () => assert.fail("No warehouse access for a shopping account") },
     "./materials-catalog-client": { MaterialsCatalogClient: "MaterialsCatalogClient" },
     "next/navigation": {
       redirect(target) { redirects.push(target); throw loginRedirect; },

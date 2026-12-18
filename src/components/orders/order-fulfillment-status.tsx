@@ -40,14 +40,8 @@ export function visibleOrderStatus(order: OrderWithRelations, staff: boolean) {
 export function fulfillmentStatus(order: OrderWithRelations): FulfillmentStatus {
   const stage = order.status?.name;
   if (stage === "Awaiting release") {
-    const schedule = order.paymentSchedule;
-    if (schedule?.canRelease || schedule?.materialRevisionPending || schedule?.estimateCanceled) return { label: "—" };
-    if (schedule?.refundReviewPending || order.estimate?.payments?.some(p =>
-      (p.type === "INSTALLMENT" || p.type === "MATERIAL") && p.refundReviewPending)) {
-      return { label: "Payment under review" };
-    }
-    // El listado solo trae el enlace de cobro. El detalle puede incluir el plan.
-    return { label: schedule?.canRelease === false || order.paymentAnchor === "estimate-payment" ? "Payment pending" : "—" };
+    if (order.materialReleasePaymentStatus === "REVIEW") return { label: "Payment under review" };
+    return { label: order.materialReleasePaymentStatus === "DUE" ? "Payment pending" : "—" };
   }
   if (stage === "Pending" || stage === "In production" || stage === "Canceled" || stage === "Cancelled") {
     return { label: "—" };

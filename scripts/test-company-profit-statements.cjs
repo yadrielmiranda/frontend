@@ -19,8 +19,11 @@ const charge = { ...shares, stripeChargeId: 'ch_example', estimateId: 9, effecti
   reason: 'REAL_COST_PENDING', order: { planVersion: 1 }, authenticSubtotal: '50.00',
   evidence: { receiptIds: [120], factoryCost: '83.00' } };
 const cutoff = '2026-12-07T05:00:00.000Z';
+const initialRules = { materialImpactBps: 5000, materialAuthenticBps: 5000, authenticYadrielBps: 5000,
+  authenticAnthonyBps: 5000, installationImpactBps: 10000 };
 const currentPlan = { id: 1, version: 1, effectiveAt: cutoff, validatedAt: at, enabled: true,
-  yadrielUserId: 92, anthonyUserId: 93, materialImpactBps: 5000, authenticYadrielBps: 5000, installationImpactBps: 10000 };
+  yadrielUserId: 92, anthonyUserId: 93, displayRules: initialRules,
+  materialImpactBps: 5000, authenticYadrielBps: 5000, installationImpactBps: 10000 };
 const expense = { id: 23, scope: 'SHARED', date: '2026-12-07', concept: 'Fixture mileage', amount: '20.01', recordedById: 77,
   allocations: [{ beneficiary: 'IMPACT_PLUS', userId: null, amount: '5.00' }, { beneficiary: 'YADRIEL', userId: 92, amount: '7.51' },
     { beneficiary: 'ANTHONY', userId: 93, amount: '7.50' }] };
@@ -33,7 +36,7 @@ const admin = { expensesAvailable: true, expenses: [expense], cutoffAt: cutoff, 
     createdAt: at, capture: { estimateId: 9, effectiveAt: at }, evidence: charge.evidence }], hasMore: true };
 const draft = { id: 5, revision: 2, yadrielUserId: 93, anthonyUserId: 92, materialImpactBps: 6000,
   authenticYadrielBps: 2500, installationImpactBps: 10000 };
-const editor = { drafts: [draft], latestPublishedPlanId: 1, firstConfirmedPlanId: 1, accounts: [
+const editor = { drafts: [draft], initialRules, latestPublishedPlanId: 1, firstConfirmedPlanId: 1, accounts: [
   { id: 92, username: 'first-example', firstName: 'Example', lastName: 'One', role: 'admin' },
   { id: 93, username: 'second-example', firstName: 'Example', lastName: 'Two', role: 'admin' },
 ] };
@@ -259,6 +262,14 @@ function fixture(locale) {
 
     const a = fixture(locale);
     const setupEditor = { ...editor, firstConfirmedPlanId: null, latestPublishedPlanId: null };
+    const incomplete = fixture(locale);
+    const missingRules = incomplete.render(React.createElement(incomplete.PlanPanel, { locale, asOf: Date.parse(at),
+      editor: { ...setupEditor, initialRules: undefined }, data: { ...admin, plans: [] } }));
+    assert.doesNotMatch(missingRules, /<form|50%/);
+    const serverTerms = incomplete.render(React.createElement(incomplete.PlanPanel, { locale, asOf: Date.parse(at),
+      editor: { ...setupEditor, initialRules: { ...initialRules, materialImpactBps: 7000, materialAuthenticBps: 3000 } },
+      data: { ...admin, plans: [] } }));
+    assert.match(serverTerms, /Impact Plus 70%.*Authentic 30%/);
     const setup = React.createElement(a.PlanPanel, { data: { ...admin, plans: [] }, editor: setupEditor, asOf: Date.parse(at), locale });
     const initial = a.render(setup);
     const saveAccounts = es ? 'Guardar cuentas' : 'Save accounts';
@@ -307,11 +318,14 @@ function fixture(locale) {
       assert(history.includes(required), required);
     const oldAndNew = v.render(React.createElement(v.PlanPanel, { locale, asOf: Date.parse(at),
       editor: { ...editor, latestPublishedPlanId: 2 }, data: { ...admin, plans: [
-        { ...currentPlan, id: 2, version: 2, effectiveAt: at, materialImpactBps: 6200 }, { ...currentPlan, retiredAt: at },
+        { ...currentPlan, id: 2, version: 2, effectiveAt: at, materialImpactBps: 6200,
+          displayRules: { ...initialRules, materialImpactBps: 6200, materialAuthenticBps: 3800,
+            authenticYadrielBps: 0, authenticAnthonyBps: 10000 } }, { ...currentPlan, retiredAt: at },
       ] } }));
     assertNoDraftWorkflow(oldAndNew);
     assert.doesNotMatch(oldAndNew, /<(?:form|button|select|input|textarea)\b/);
-    for (const required of ['v1', 'v2', es ? 'Histórico' : 'Historical', es ? 'En vigor' : 'In effect', 'Impact Plus 62%'])
+    for (const required of ['v1', 'v2', es ? 'Histórico' : 'Historical', es ? 'En vigor' : 'In effect',
+      'Impact Plus 62%', 'Authentic 38%', 'Yadriel 0%', 'Anthony 100%', 'Authentic 50%'])
       assert(oldAndNew.includes(required), required);
     assert.deepEqual(v.submitted, []);
     console.log('PASS ' + locale + ' confirmed v1, account IDs and rules are read-only despite an existing draft');

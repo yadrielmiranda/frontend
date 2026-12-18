@@ -56,6 +56,8 @@ function loader(hooks, api, auth) {
     }).outputText;
     const module = { exports: {} };
     function resolve(id) {
+      if (id === '../materials/use-withdrawal-preview' && !api.previewTechnicianWithdrawal) return require('./material-withdrawal-fixture.cjs')
+        .mockPreview(load('app/warehouse/materials/use-withdrawal-preview.ts'), inventory);
       if (id === 'react') return { ...React, ...hooks };
       if (id === 'react/jsx-runtime') return require(id);
       if (id === 'next/link') return { __esModule: true, default: 'a' };
@@ -65,7 +67,7 @@ function loader(hooks, api, auth) {
       if (id === '@/app/api/materials.api' || id === '@/app/api/technician-warehouse.api') return api;
       if (id === '@/app/api/warehouse.api') return { warehouseRequestKey: () => `scan-withdrawal-${++requestNumber}` };
       if (id === '@/app/api/_base') return { isApiError: error => Number.isInteger(error?.status) };
-      if (id === '../materials/materials-shared') return {
+      if (id === '../materials/materials-shared' || id === './materials-shared') return {
         MaterialScan: 'MaterialScan', MaterialField: 'MaterialField', MaterialNotice: 'MaterialNotice',
         errorText: error => error instanceof Error ? error.message : 'Unable to complete action', quantity: String,
       };
@@ -75,7 +77,9 @@ function loader(hooks, api, auth) {
       if (!found) throw new Error(`Unresolved ${id}`);
       return load(path.relative(root, found));
     }
-    new Function('require', 'module', 'exports', compiled)(resolve, module, module.exports);
+    if (filename.endsWith('use-withdrawal-preview.ts')) {
+      new Function('require', 'module', 'exports', 'setTimeout', 'clearTimeout', compiled)(resolve, module, module.exports, fn => setImmediate(fn), clearImmediate);
+    } else new Function('require', 'module', 'exports', compiled)(resolve, module, module.exports);
     cache.set(filename, module.exports); return module.exports;
   }
   return load;
@@ -147,6 +151,75 @@ const selectedRows = h => nodes(h.render(), node => String(node.props?.['aria-la
 async function scan(h, code) { const node = scanNode(h.render()); assert.ok(node, 'Missing scanner'); assert.ok(!node.props.disabled, 'Scanner is disabled'); await node.props.onScan(code); h.render(); }
 function setQuantity(h, productName, presentationName, value) { const input = field(h, productName, presentationName); assert.ok(input, 'Missing selected quantity input'); assert.ok(!input.props.disabled, 'Quantity is disabled'); input.props.onChange({ target: { value } }); h.render(); }
 const tick = () => new Promise(resolve => setImmediate(resolve));
+const { projection } = require('./material-withdrawal-fixture.cjs');
+
+test('only the latest withdrawal preview authorizes review, including after a review removal', async () => {
+  const requests = [];
+  const h = harness({ api: { previewTechnicianWithdrawal: (storeId, lines) => new Promise(resolve => {
+    requests.push({ storeId, lines, resolve: () => resolve(projection(inventory, lines)) });
+  }) } });
+  await scan(h, 'BOX-12'); await tick();
+  assert.equal(requests[0].storeId, 1);
+  assert.equal(namedButton(h.render(), 'Review withdrawal').props.disabled, true);
+  setQuantity(h, 'White caulking', 'Box of 12', '');
+  setQuantity(h, 'White caulking', 'Box of 12', '2');
+  await tick(); assert.equal(requests.length, 2);
+  requests[0].resolve(); await tick();
+  assert.equal(namedButton(h.render(), 'Review withdrawal').props.disabled, true);
+  requests[1].resolve(); await tick();
+  await scan(h, 'PAPER'); await tick();
+  requests[2].resolve(); await tick();
+  click(h, 'Review withdrawal');
+  const stale = namedButton(h.render(), 'Confirm withdrawal').props.onClick;
+  clickLabel({ render: () => nodes(h.render(), el => el.type === 'Dialog' && el.props.open)[0] }, 'Remove Builder paper · Roll');
+  assert.equal(namedButton(h.render(), 'Confirm withdrawal').props.disabled, true);
+  stale(); await tick(); assert.equal(h.calls.length, 0);
+  requests[3].resolve(); await tick();
+  click(h, 'Confirm withdrawal'); await tick();
+  assert.equal(h.calls.length, 1);
+  assert.deepEqual(h.calls[0][1].lines, [{ productId: 1, presentationId: 2, quantity: 2 }]);
+  h.dispose();
+});
+
+test('rapid mixed scans use the server limit and clearing a loose quantity keeps its editor usable', async () => {
+  const requests = [];
+  const h = harness({ api: { previewTechnicianWithdrawal: async (storeId, lines) => {
+    requests.push(lines);
+    const snapshot = projection(inventory, lines);
+    snapshot.limits.find(row => row.presentationId === 1).maximum = 7;
+    return snapshot;
+  } } });
+  await scan(h, 'BOX-12'); await scan(h, '001234567890');
+  assert.equal(requests.length, 1);
+  assert.equal(field(h, 'White caulking', 'Tube').props.max, 7);
+  assert.equal(namedButton(h.render(), 'Review withdrawal').props.disabled, true);
+  await tick();
+  assert.equal(field(h, 'White caulking', 'Tube').props.max, 7);
+  setQuantity(h, 'White caulking', 'Tube', '9');
+  assert.equal(field(h, 'White caulking', 'Tube').props.value, '7');
+  setQuantity(h, 'White caulking', 'Tube', ''); await tick();
+  assert.equal(namedButton(h.render(), 'Review withdrawal').props.disabled, true);
+  setQuantity(h, 'White caulking', 'Tube', '6'); await tick();
+  click(h, 'Review withdrawal'); click(h, 'Confirm withdrawal'); await tick();
+  assert.deepEqual(h.calls[0][1].lines, [
+    { productId: 1, presentationId: 1, quantity: 6 }, { productId: 1, presentationId: 2, quantity: 1 },
+  ]);
+  h.dispose();
+});
+
+test('a mismatched stock response cannot authorize a write and refreshing keeps the selection', async () => {
+  let reads = 0;
+  const h = harness({ api: { previewTechnicianWithdrawal: async (storeId, lines) => ({
+    ...projection(inventory, lines), storeId: ++reads === 1 ? 999 : storeId,
+  }) } });
+  await scan(h, 'PAPER'); await tick();
+  assert.equal(namedButton(h.render(), 'Review withdrawal').props.disabled, true);
+  click(h, 'Refresh stock'); h.render(); await tick();
+  assert.equal(field(h, 'Builder paper', 'Roll').props.value, '1');
+  click(h, 'Review withdrawal');
+  assert.equal(reads, 2); assert.equal(h.calls.length, 0);
+  h.dispose();
+});
 
 test('a box scan selects one exact box presentation without showing or selecting loose tubes', async () => {
   const h = harness(); assert.equal(field(h, 'White caulking', 'Tube'), undefined);

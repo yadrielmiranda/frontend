@@ -298,7 +298,7 @@ test('account changes after successful save suppress navigation without losing t
 for (const role of ['client', 'dealer']) test(`${role} retains account checkout and immediate Stripe payment`, async () => {
   const created = [], checkouts = [], redirects = [];
   const h = harness({ role, api: {
-    createCustomerMaterialOrder: async body => { created.push(body); return { ...sale, status: 'CONFIRMED' }; },
+    createCustomerMaterialOrder: async body => { created.push(body); return { ...sale, status: 'CONFIRMED', canPayByCard: true, canCancel: true }; },
     publicMaterialCheckout: async token => { checkouts.push(token); return { url: 'https://checkout.stripe.test/session' }; },
   } });
   let tree = h.render();
@@ -330,7 +330,7 @@ for (const role of ['client', 'dealer']) {
       createCustomerMaterialOrder: async body => {
         attempts.push(body);
         if (attempts.length === 1) throw priceConflict({ unitPriceCents, taxRate, taxAmountCents });
-        return { ...sale, status: 'CONFIRMED', total, balance: total };
+        return { ...sale, status: 'CONFIRMED', total, balance: total, canPayByCard: true, canCancel: true };
       },
       publicMaterialCheckout: async token => { checkouts.push(token); return { url: '/mock-payment' }; },
     } });

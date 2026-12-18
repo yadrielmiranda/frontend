@@ -1150,13 +1150,6 @@ export function InstallationDetailClient({
     (appointment) => appointment.status === "RESCHEDULE_REQUESTED",
   );
   const installationOrder = job.estimate.order;
-  const deliveryOverride = installationOrder?.deliveries?.find(
-    (delivery) =>
-      delivery.type === "INSTALLATION_OVERRIDE" &&
-      delivery.status !== "CANCELED",
-  );
-  const deliveryOverridePaid =
-    !deliveryOverride || deliveryOverride.payment?.status === "PAID";
   const orderReadyToStartInstallation = Boolean(
     installationOrder &&
       (installationOrder.status?.name === "Delivered" ||
@@ -1164,7 +1157,7 @@ export function InstallationDetailClient({
           installationOrder.status?.name ?? "",
         ) &&
           installationOrder.fulfillmentMethod === "INSTALLATION_DELIVERY")) &&
-      deliveryOverridePaid,
+      job.installationPaymentReadiness?.start,
   );
 
   const run = async (
@@ -2226,7 +2219,7 @@ export function InstallationDetailClient({
               {privileged &&
                 appointmentType && !blockingAppointment &&
                 (appointmentType !== "INSTALLATION" ||
-                  deliveryOverridePaid) && (
+                  job.installationPaymentReadiness?.schedule) && (
                 <>
                   <Label htmlFor="installation-appointment-start">
                     {t(

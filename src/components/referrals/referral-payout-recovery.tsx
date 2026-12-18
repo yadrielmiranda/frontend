@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { recoverReferralPayout } from "@/app/api/referrals.api";
-import { moneyInCents, referralMoney, type ReferralPayout, type ReferralPayoutRecovery } from "@/lib/referrals";
+import { normalizeReferralMoney, referralMoney, type ReferralPayout, type ReferralPayoutRecovery } from "@/lib/referrals";
 
 export function ReferralPayoutRecoveryForm({ payout, onDone, onCancel }: {
   payout: ReferralPayout; onDone: () => Promise<void>; onCancel: () => void;
@@ -27,11 +27,12 @@ export function ReferralPayoutRecoveryForm({ payout, onDone, onCancel }: {
     event.preventDefault(); setError(null);
     if (!expanded || payout.status !== "PROCESSING" || !payout.processingById) return setError("Refresh the withdrawal before recording its outcome.");
     if (!note.trim() || !bankOutcomeConfirmed) return setError("Explain the outcome and confirm that it has been verified with the bank.");
-    if (status === "PAID" && (!reference.trim() || !proofReference.trim() || !paidAt || Number.isNaN(new Date(paidAt).getTime()) || moneyInCents(bankFee) == null)) return setError("Enter the bank reference, receipt reference, transfer date, and bank fee.");
+    const fee = normalizeReferralMoney(bankFee);
+    if (status === "PAID" && (!reference.trim() || !proofReference.trim() || !paidAt || Number.isNaN(new Date(paidAt).getTime()) || fee == null)) return setError("Enter the bank reference, receipt reference, transfer date, and bank fee.");
     if (status === "FAILED" && !confirmedNotSent) return setError("Confirm that no funds were sent and no bank transfer is pending.");
     const data: ReferralPayoutRecovery = {
       status, expectedProcessingById: payout.processingById, bankOutcomeConfirmed: true, note: note.trim(),
-      ...(status === "PAID" ? { reference: reference.trim(), proofReference: proofReference.trim(), paidAt: new Date(paidAt).toISOString(), bankFee } : { confirmedNotSent: true }),
+      ...(status === "PAID" && fee != null ? { reference: reference.trim(), proofReference: proofReference.trim(), paidAt: new Date(paidAt).toISOString(), bankFee: fee } : { confirmedNotSent: true }),
     };
     setBusy(true);
     try { await recoverReferralPayout(payout.id, data); toast.success("Verified bank outcome recorded."); await onDone(); }

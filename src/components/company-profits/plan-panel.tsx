@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import type { AdminStatement, ProfitPlanEditorData, PublishedProfitPlan } from "@/app/api/company-profits.api";
 import { Button } from "@/components/ui/button";
 import { accountLabel, exactCutoff, InitialAccountsForm } from "./plan-forms";
-import { initialProfitRules, MaterialRule, rulePercent } from "./plan-rules";
+import { MaterialRule, rulePercent } from "./plan-rules";
 import { DataTable, Section, type Locale } from "./statement";
 
 function publishedState(p: PublishedProfitPlan, asOf: number, es: boolean) {
@@ -33,10 +33,11 @@ export function PlanPanel({ data, editor, asOf, locale }: {
     {data.schemaPending && <p className="text-sm">{es ? "La migración del reparto está pendiente en esta base de datos." : "The profit-sharing migration is pending in this database."}</p>}
     {!data.schemaPending && editor?.schemaPending && <p className="text-sm">
       {es ? "La migración para registrar los cobros automáticamente está pendiente en esta base de datos." : "This database is awaiting the automatic charge registration migration."}</p>}
-    {!data.schemaPending && editor == null && <div className="flex items-center gap-2 text-sm">
+    {!data.schemaPending && (editor == null || (canSetAccounts && editor.firstConfirmedPlanId === null && !editor.initialRules)) && <div className="flex items-center gap-2 text-sm">
       <p>{es ? "No se pudieron cargar las cuentas beneficiarias." : "Beneficiary accounts could not be loaded."}</p>
       <Button type="button" variant="outline" onClick={() => router.refresh()}>{es ? "Reintentar" : "Retry"}</Button></div>}
-    {canSetAccounts && editor.firstConfirmedPlanId === null && !accountsNotice && <InitialAccountsForm accounts={accounts} locale={locale}
+    {canSetAccounts && editor.firstConfirmedPlanId === null && editor.initialRules && !accountsNotice &&
+      <InitialAccountsForm accounts={accounts} initialRules={editor.initialRules} locale={locale}
       onSaved={() => { setAccountsNotice("saved"); router.refresh(); }}
       onConflict={() => { setAccountsNotice("conflict"); router.refresh(); }} refreshAccounts={() => router.refresh()} />}
     {accountsNotice === "saved" && <p role="status" className="text-sm font-medium text-emerald-800">
@@ -49,12 +50,12 @@ export function PlanPanel({ data, editor, asOf, locale }: {
       es ? "Regla de material" : "Material rule", es ? "Instalación neta" : "Net installation"]}
       empty={es ? "Aún no hay versiones de plan registradas." : "No plan versions have been registered."}
       rows={data.plans.map(p => {
-        // A backend awaiting the editor migration can still expose the original v1 ledger and terms.
-        const rules = p.materialImpactBps == null ? initialProfitRules : p;
+        const rules = p.displayRules;
         return { key: p.id, cells: ["v" + p.version, publishedState(p, asOf, es), exactCutoff(p.effectiveAt, locale),
           p.validatedAt ? exactCutoff(p.validatedAt, locale) : "—", p.retiredAt ? exactCutoff(p.retiredAt, locale) : "—",
           accountLabel(accounts, p.yadrielUserId), accountLabel(accounts, p.anthonyUserId),
-          <MaterialRule key="material" rules={rules} locale={locale} />, "Impact Plus " + rulePercent(rules.installationImpactBps, locale)] };
+          rules ? <MaterialRule key="material" rules={rules} locale={locale} /> : "—",
+          rules ? "Impact Plus " + rulePercent(rules.installationImpactBps, locale) : "—"] };
       })} /></>}
   </Section>;
 }

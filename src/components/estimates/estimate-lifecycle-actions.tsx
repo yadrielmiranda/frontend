@@ -33,23 +33,7 @@ export function estimateLifecycleAction(
     )
   )
     return null;
-  if (
-    estimate.order ||
-    estimate.payments?.some(
-      (payment) =>
-        ["PAID", "REFUNDED"].includes(payment.status) ||
-        payment.paidAt ||
-        Number(payment.netPaidBaseAmount) > 0 ||
-        Number(payment.refundedAmount) > 0 ||
-        Number(payment.refundCreditAmount) > 0 ||
-        payment.refundReviewPending,
-    )
-  )
-    return null;
-  if (estimate.status?.name === "Canceled") return "reactivate";
-  return ["Active", "Expired"].includes(estimate.status?.name ?? "")
-    ? "cancel"
-    : null;
+  return estimate.lifecycleAction ?? null;
 }
 
 export function EstimateLifecycleDialog({
@@ -69,7 +53,7 @@ export function EstimateLifecycleDialog({
   const t = estimateActionText.bind(null, locale);
   const actionLabel = t(reactivating ? "Reactivate estimate" : "Cancel estimate");
   async function confirm() {
-    if (!action || busy || reactivating && estimate.user?.networkSalesBlocked) return;
+    if (!action || action !== estimate.lifecycleAction || busy || reactivating && estimate.user?.networkSalesBlocked) return;
     setBusy(true);
     try {
       if (reactivating) await reactivateEstimate(estimate.id);
@@ -112,7 +96,7 @@ export function EstimateLifecycleDialog({
           </Button>
           <Button
             variant={reactivating ? "default" : "destructive"}
-            disabled={busy || Boolean(reactivating && estimate.user?.networkSalesBlocked)}
+            disabled={busy || action !== estimate.lifecycleAction || Boolean(reactivating && estimate.user?.networkSalesBlocked)}
             onClick={() => void confirm()}
           >
             {t(busy

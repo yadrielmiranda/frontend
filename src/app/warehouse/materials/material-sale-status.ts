@@ -5,7 +5,7 @@ export function materialPublicSaleStatus(sale: MaterialSale) {
   if (sale.status === "DELIVERED") return "Delivered";
   if (sale.status === "DRAFT") return "Draft";
   if (sale.status === "CONFIRMED") {
-    return sale.paymentStatus === "PAID" && Number(sale.balance) <= 0
+    return sale.paymentStatus === "PAID"
       ? "Ready for pickup" : "Pending payment";
   }
   return "Awaiting confirmation";

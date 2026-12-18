@@ -150,6 +150,7 @@ function paidInstallation({ order = false, plan = true, allowed, block = null, s
       order: order ? { id: 18, status: { name: "Delivered" }, deliveries: [] } : null,
       paymentPlanSnapshot: plan ? { version: 1 } : null,
     },
+    installationPaymentReadiness: order ? { schedule: true, start: true } : undefined,
     canCancelPaidInstallation: allowed,
     paidInstallationCancellationBlock: block,
   };
@@ -667,7 +668,8 @@ for (const locale of ["en", "es"]) {
     }
     for (const status of ["MEASUREMENT_SCHEDULING", "MEASUREMENT_SCHEDULED", "INSTALLATION_PAID", "SCHEDULING", "SCHEDULED"]) {
       const type = status.startsWith("MEASUREMENT") ? "REMEASUREMENT" : "INSTALLATION";
-      const initialJob = { ...activeJob, status, appointments: [{ ...proposed, type }] };
+      const initialJob = { ...activeJob, status, appointments: [{ ...proposed, type }],
+        installationPaymentReadiness: type === "INSTALLATION" ? { schedule: true, start: false } : undefined };
       assert.ok(response(render({ initialJob, userRole: "client", userId: 4 })));
       assert.ok(!response(render({ userId: 2 })));
       assert.ok(!start(render({ userRole: "operator" })));
@@ -796,6 +798,28 @@ for (const locale of ["en", "es"]) {
     assert.equal(savePermit(render()), undefined);
     assert.ok(render().includes(permit.notes));
     assert.ok(!render().includes("Unsaved"));
+  });
+
+  test(locale + " respects independent server payment checks for scheduling and starting", () => {
+    const job = paidInstallation({ order: true });
+    const begin = nodes => action(nodes, es ? "Iniciar instalación" : "Start installation");
+    for (const userRole of ["admin", "operator", "dealer", "client"]) {
+      const staff = ["admin", "operator"].includes(userRole);
+      for (const [schedule, beginWork, status] of [
+        [false, false, "PAID"], [true, true, "REFUNDED"], [true, false, "PENDING"], [false, true, "PAID"],
+      ]) {
+        const initialJob = { ...job, installationPaymentReadiness: { schedule, start: beginWork },
+          estimate: { ...job.estimate, order: { ...job.estimate.order,
+            deliveries: [{ type: "INSTALLATION_OVERRIDE", status: "COMPLETED", payment: { status } }] } } };
+        const nodes = detailRenderer({ initialJob, userId: 4, userRole, locale }, {})();
+        assert.equal(Boolean(start(nodes)), staff && schedule);
+        assert.equal(Boolean(begin(nodes)), staff && beginWork);
+      }
+    }
+    const initialJob = { ...job, installationPaymentReadiness: undefined };
+    const nodes = detailRenderer({ initialJob, userId: 1, userRole: "admin", locale }, {})();
+    assert.equal(start(nodes), undefined);
+    assert.equal(begin(nodes), undefined);
   });
 
   test(locale + " preserves active permit edits, scheduling and start requirements", async () => {

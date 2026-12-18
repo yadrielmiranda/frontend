@@ -8,13 +8,22 @@ const source = fs.readFileSync(path.join(__dirname, '../src/lib/referrals.ts'), 
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2021 } }).outputText;
 const context = { exports: {}, Intl };
 vm.runInNewContext(compiled, context);
-const { moneyInCents, validAchRoutingNumber } = context.exports;
+const { normalizeReferralMoney, validReferralWithdrawal, referralMoney, validAchRoutingNumber } = context.exports;
 
-assert.equal(moneyInCents('8000'), 800000);
-assert.equal(moneyInCents('5320.64'), 532064);
-assert.equal(moneyInCents('0.01'), 1);
-assert.equal(moneyInCents(' 24.1 '), 2410);
-for (const value of ['-1', '0.001', '1e3', 'Infinity', '1,000.00', '', '9007199254740991']) assert.equal(moneyInCents(value), null);
+for (const [value, normalized] of [
+  ['8000', '8000.00'], ['5320.64', '5320.64'], ['0.01', '0.01'], [' 0024.1 ', '24.10'], ['0', '0.00'],
+  ['9007199254740991', '9007199254740991.00'], ['70368744177664.01', '70368744177664.01'],
+  ['9999999999999999.99', '9999999999999999.99'],
+]) assert.equal(normalizeReferralMoney(value), normalized);
+for (const value of ['-1', '0.001', '1e3', 'Infinity', '1,000.00', '', '10000000000000000']) assert.equal(normalizeReferralMoney(value), null);
+assert.equal(referralMoney('9999999999999999.99'), '$9,999,999,999,999,999.99');
+assert.equal(referralMoney('70368744177664.01'), '$70,368,744,177,664.01');
+const range = { minimum: '70368744177664.01', maximum: '70368744177664.02' };
+for (const value of ['70368744177664.01', '70368744177664.02']) assert.ok(validReferralWithdrawal(value, range));
+for (const value of ['70368744177664.00', '70368744177664.03', '0.00', '-1']) assert.ok(!validReferralWithdrawal(value, range));
+for (const unavailable of [null, undefined, {}, { minimum: '0.01', maximum: 'NaN' }])
+  assert.ok(!validReferralWithdrawal('1', unavailable));
+assert.ok(validReferralWithdrawal('0.01', { minimum: '0.01', maximum: '0.01' }));
 assert.equal(validAchRoutingNumber('021000021'), true);
 assert.equal(validAchRoutingNumber('021000022'), false);
 assert.equal(validAchRoutingNumber('000000000'), false);

@@ -392,7 +392,8 @@ test("An owner filter with no matching estimates never offers a first-estimate l
 test("Financial columns, actions and estimate destinations respect each viewer in both languages", async () => {
   for (const role of ["admin", "operator", "dealer", "client"]) {
     const owner = role === "dealer" || role === "client";
-    const estimate = { ...sample[0], number: "E-41", idUser: owner ? 7 : 12, totalPayable: "125.50", paymentShortcut: owner ? "REVIEW" : null };
+    const estimate = { ...sample[0], number: "E-41", idUser: owner ? 7 : 12, totalPayable: "125.50", paymentShortcut: owner ? "REVIEW" : null,
+      lifecycleAction: role === "client" ? null : "cancel" };
     const page = pageFixture(httpFixture({ replies: [{ body: [estimate] }] }), { ...user, role: { name: role } });
     const english = await page.render({});
     const spanish = page.changeLanguage("es");

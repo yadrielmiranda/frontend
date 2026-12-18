@@ -33,6 +33,7 @@ const mocks = {
   sonner: { toast: { success(message) { successMessages.push(message); }, error(message) { errorMessages.push(message); } } },
   '@/app/api/referrals.api': {
     getReferralAdmin: (...args) => queue('overview', ...args),
+    saveReferralSettings: (...args) => queue('minimum', ...args),
     getReferralRoleDefaults: (...args) => queue('roles', ...args),
     getReferralUsers: (...args) => queue('users', ...args),
   },
@@ -90,6 +91,18 @@ const search = async value => {
   assert.match(text(output), /Withdrawal settings/); assert.match(text(output), /Withdrawal requests/);
   assert.equal(all(output, node => node.type === 'table').length, 1, 'Overview loads only its withdrawal table');
   assert.equal(all(output, node => node.props?.['aria-label'] === 'Search referral users').length, 0);
+  const saveMinimum = value => {
+    all(render(), node => node.type === 'Input' && node.props.inputMode === 'decimal')[0].props.onChange({ target: { value } });
+    return all(render(), node => node.type === 'form')[0].props.onSubmit({ preventDefault() {} });
+  };
+  await saveMinimum('1.0001');
+  assert.equal(requests.length, 1);
+  const saving = saveMinimum(' 000.0 ');
+  assert.equal(requests[1].type, 'minimum');
+  assert.deepEqual(requests[1].args, ['0.00']);
+  await finish(requests[1], {});
+  await finish(requests[2], { settings: { minimumWithdrawal: '0' }, payouts: [] });
+  await saving;
 
   reset(ReferralRoleDefaults); render();
   assert.equal(requests[0].type, 'roles'); await finish(requests[0], { roleDefaults: [rule] });
@@ -182,6 +195,60 @@ const search = async value => {
   assert.equal(linkInput().props.value, expectedLink(linkUsers[3]));
   assert.match(text(openLinkDialog()), /This referral link is currently disabled\./);
   assert.equal(requests.length, readRequestCount, 'Viewing and copying links do not create links or make extra API requests');
+
+  // Exercise the personal dashboard with the real API wrapper and an in-memory boundary.
+  const storage = new Map(), submissions = [];
+  global.sessionStorage = { getItem: key => storage.get(key), setItem: (key, item) => storage.set(key, item),
+    removeItem: key => storage.delete(key) };
+  window.crypto = require('node:crypto').webcrypto;
+  const amount = '70368744177664.01';
+  const account = { minimumWithdrawal: '0', balances: { pending: '0', available: '10000000000000000.00', reserved: '0', paid: '0' },
+    withdrawalRange: { minimum: '0.01', maximum: amount },
+    referrals: [], rewards: [], payouts: [], bank: { bankName: 'Example', accountLast4: '1111' } };
+  const publicApi = load('app/api/referrals.api.ts', { './_base': { async apiFetch(url, options) {
+    if (url === '/api/referrals/me') return account;
+    assert.equal(url, '/api/referrals/me/payouts');
+    submissions.push(options.body);
+    if (submissions.length === 1) throw new Error('Unknown outcome');
+    return { status: 'REQUESTED' };
+  } } });
+  const { ReferralDashboard } = load('components/referrals/referral-dashboard.tsx', {
+    '@/app/api/referrals.api': publicApi, '@/app/api/_base': { ApiError: class extends Error {} },
+    '@/contexts/PortalLanguageContext': { usePortalLanguage: () => ({ locale: 'en' }) },
+    './referral-bank-form': ui, './referral-qr': ui,
+  });
+  const open = async userId => { reset(ReferralDashboard, { userId }); render(); await tick(); };
+  const amountInput = () => all(render(), node => node.props?.id === 'withdrawal-amount')[0];
+  await open(7);
+  amountInput().props.onChange({ target: { value: '70368744177664.02' } });
+  assert.ok(button('Request withdrawal').props.disabled);
+  amountInput().props.onChange({ target: { value: amount } });
+  assert.ok(!button('Request withdrawal').props.disabled);
+  account.withdrawalRange = null;
+  assert.ok(button('Request withdrawal').props.disabled);
+  account.withdrawalRange = { minimum: amount, maximum: amount };
+  button('Request withdrawal').props.onClick();
+  button('Back').props.onClick();
+  button('Request withdrawal').props.onClick();
+  assert.ok(text(render()).includes('$70,368,744,177,664.01'));
+  const confirm = button('Confirm request').props.onClick;
+  confirm(); confirm(); await tick(); await tick(); await tick();
+  assert.equal(submissions.length, 1);
+  assert.equal(submissions[0].amount, amount);
+  assert.deepEqual(JSON.parse(storage.get('referral-withdrawal:7')), { amount, key: submissions[0].requestKey });
+  await open(8);
+  assert.equal(amountInput().props.value, '');
+  account.minimumWithdrawal = '9999999999999999.99'; account.balances.available = '0'; account.bank = null;
+  account.withdrawalRange = null;
+  await open(7);
+  assert.equal(amountInput().props.value, amount);
+  assert.ok(amountInput().props.disabled);
+  assert.ok(!button('Check previous request').props.disabled);
+  button('Check previous request').props.onClick();
+  button('Check same request').props.onClick(); await tick(); await tick(); await tick();
+  assert.deepEqual(submissions, [submissions[0], submissions[0]]);
+  assert.equal(storage.size, 0);
+  console.log('Referral withdrawal checks passed: exact amount, duplicate click, account isolation and reload with a changed balance.');
 
   // Both new routes reject unauthenticated/non-admin callers before rendering.
   for (const route of ['roles', 'users']) {

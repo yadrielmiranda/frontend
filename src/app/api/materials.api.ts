@@ -66,7 +66,7 @@ export type MaterialStoreCountProduct = {
   id: number; code: string; name: string; imageUrl: string | null; isActive: boolean; version: number;
   allowBaseUnitOperations?: boolean;
   baseUnit: { id: number; name: string }; totalBaseQuantity: number; reservedBaseQuantity: number; availableBaseQuantity: number;
-  presentations: Array<{ id: number; name: string; unit?: { id: number; name: string }; barcode: string | null; multiplier: number; isBase: boolean; isActive: boolean; quantity: number; reservedQuantity: number; availableQuantity: number }>;
+  presentations: Array<{ id: number; name: string; unit?: { id: number; name: string }; barcode: string | null; multiplier: number; isBase: boolean; isActive: boolean; quantity: number; reservedQuantity: number; availableQuantity: number; withdrawalMaximum: number }>;
 };
 export type MaterialStoreCountInventory = { store: { id: number; name: string; isActive: boolean }; products: MaterialStoreCountProduct[] };
 export type MaterialStoreCountInput = { requestKey: string; note: string; products: Array<{ productId: number; version: number; counts: Array<{ presentationId: number; quantity: number }> }> };
@@ -74,12 +74,27 @@ export type MaterialStoreCountResult = { storeId: number; storeName: string; cou
 export const materialStoreCountInventory = (storeId: number) => get<MaterialStoreCountInventory>(`stores/${storeId}/inventory`);
 export const countMaterialStore = (storeId: number, body: MaterialStoreCountInput) => post<MaterialStoreCountResult>(`stores/${storeId}/count`, body);
 export type MaterialStoreInternalUseInput = { requestKey: string; recipient: string; note: string; lines: Array<{ productId: number; presentationId: number; quantity: number }> };
+export type MaterialWithdrawalPreview = {
+  storeId: number;
+  valid: boolean;
+  limits: Array<{ productId: number; presentationId: number; quantity: number; baseUnits: number; maximum: number;
+    onHand: number; availableQuantity: number; availableBaseQuantity: number }>;
+  opened: Array<{ productId: number; presentationId: number; quantity: number }>;
+};
+export const previewMaterialWithdrawal = (storeId: number, lines: MaterialStoreInternalUseInput["lines"]) =>
+  post<MaterialWithdrawalPreview>(`stores/${storeId}/internal-use/preview`, { lines });
 export type MaterialStoreInternalUseResult = { storeId: number; storeName: string; recipient: string; note: string; productCount: number; lineCount: number; movementIds: number[]; issuedAt: string; replayed: boolean };
 export const useMaterialStoreInternally = (storeId: number, body: MaterialStoreInternalUseInput) => post<MaterialStoreInternalUseResult>(`stores/${storeId}/internal-use`, body);
 
 export type MaterialSaleLine = { id: number; productId: number; presentationId: number; productName: string; productCode: string; presentationName: string; multiplier: number; quantity: number; unitPrice: string; lineTotal: string; storeId?: number; storeName?: string };
 export type MaterialPayment = { id: number; receiptCode: string; status: string; source: string; amount: string; refundedAmount: string; paymentMethod: string; reference?: string | null; note?: string | null; paidAt: string | null; createdAt: string };
 export type MaterialSale = {
+  canPayByCard: boolean;
+  checkoutError: string | null;
+  canRecordPayment?: boolean;
+  canCancelSale?: boolean;
+  canDeliver?: boolean;
+  replayed?: boolean;
   id: number; code: string; status: string; storeId: number; store: { id: number; name: string };
   customerUserId: number | null; customerName: string; customerEmail: string | null; customerPhone: string | null; note: string | null;
   subtotal: string; discountAmount: string; taxRate: string; taxAmount: string; total: string;
@@ -97,6 +112,7 @@ export type MaterialQuoteRequest = {
   lines: { presentationId: number; quantity: number; shownUnitPrice: number; previousUnitPrice?: number }[];
 };
 export type MaterialQuote = {
+  checkoutError?: string | null;
   taxRate: string;
   subtotalCents: number;
   taxAmountCents: number;
@@ -140,7 +156,7 @@ export type MaterialCatalogQuery = {
   sort?: "name-asc" | "name-desc"; page?: number; pageSize?: number; presentationIds?: string;
 };
 export const materialCatalog = (query?: MaterialCatalogQuery) => get<MaterialCatalog>("catalog", query);
-export const createCustomerMaterialOrder = (body: MaterialOrderInput & { requestKey: string }) => post<MaterialSale>("orders", body);
+export const createCustomerMaterialOrder = (body: MaterialOrderInput & { requestKey: string }) => post<CustomerMaterialOrder>("orders", body);
 export type CustomerMaterialOrder = MaterialSale & { canCancel: boolean };
 export const customerMaterialOrders = (query?: { page?: number; pageSize?: number }) => get<MaterialPage<CustomerMaterialOrder>>("orders", query);
 export const customerMaterialOrder = (id: number) => get<CustomerMaterialOrder>(`orders/${id}`);

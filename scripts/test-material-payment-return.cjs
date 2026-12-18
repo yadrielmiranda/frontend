@@ -14,12 +14,12 @@ const authenticated = () => ({ user: account, isAuthenticated: true, isLoading: 
 const sale = {
   id: 12, code: 'MS-TEST', customerName: 'Test customer', status: 'CONFIRMED',
   subtotal: '45.00', taxRate: '7', taxAmount: '3.15', total: '48.15',
-  balance: '48.15', paidAmount: '0.00', paymentStatus: 'UNPAID',
+  balance: '48.15', paidAmount: '0.00', paymentStatus: 'UNPAID', canPayByCard: true,
   createdAt: '2026-10-12T12:00:00Z', expiresAt: '2026-10-12T12:30:00Z',
   lines: [], payments: [], version: 1,
 };
-const paid = { ...sale, balance: '0.00', paidAmount: '48.15', paymentStatus: 'PAID' };
-const canceled = { ...sale, status: 'CANCELED', canCancel: false };
+const paid = { ...sale, balance: '0.00', paidAmount: '48.15', paymentStatus: 'PAID', canPayByCard: false };
+const canceled = { ...sale, status: 'CANCELED', canCancel: false, canPayByCard: false };
 const Button = ({ children, asChild, ...props }) => asChild ? children : React.createElement('button', props, children);
 
 function loader({ hooks, api = {}, auth = authenticated() } = {}) {
@@ -113,6 +113,18 @@ test('public statuses separate reserved, paid, delivered, canceled, draft and re
   assert.match(renderToStaticMarkup(React.createElement(MaterialSaleSummary, { sale })), /CONFIRMED/);
 });
 
+test('a card-ineligible or older sale remains viewable without enabling checkout', async () => {
+  for (const canPayByCard of [false, undefined]) {
+    const h = harness({ initial: { ...sale, balance: '0.30', paidAmount: '47.85', paymentStatus: 'PARTIAL', canPayByCard } });
+    const tree = await h.settle();
+    assert.ok(button(tree, 'Refresh status'));
+    assert.equal(button(tree, 'Pay $0.30 securely with Stripe'), undefined);
+    assert.equal(button(tree, 'Cancel order'), undefined);
+    assert.doesNotMatch(text(tree), /Payment received/);
+    h.dispose();
+  }
+});
+
 test('guest payment links still work and never expose order cancellation', async () => {
   let reads = 0;
   const h = harness({ auth: { ...authenticated(), user: null, isAuthenticated: false }, api: { customerMaterialOrder: async () => { reads++; } } });
@@ -134,7 +146,7 @@ test('other accounts and failed ownership reads do not gain cancellation rights'
 });
 
 test('staff-created links and previously paid orders skip owner-only cancellation lookups', async () => {
-  for (const initial of [{ ...sale, expiresAt: null }, { ...sale, paidAmount: '10.00' }, { ...sale, payments: [{ status: 'PAID', paidAt: '2026-10-12T12:05:00Z', refundedAmount: '48.15' }] }]) {
+  for (const initial of [{ ...sale, expiresAt: null }, { ...sale, paidAmount: '10.00', paymentStatus: 'PARTIAL' }, { ...sale, payments: [{ status: 'PAID', paidAt: '2026-10-12T12:05:00Z', refundedAmount: '48.15' }] }]) {
     let reads = 0;
     const h = harness({ initial, api: { customerMaterialOrder: async () => { reads++; return { ...initial, canCancel: true }; } } });
     const tree = await h.settle();

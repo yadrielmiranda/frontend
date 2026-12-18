@@ -124,7 +124,7 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
 
   function rememberOrder(order: KnownOrder | null) {
     // The owner status projection may omit the creation response's payment link.
-    const next = order ? { ...knownOrderRef.current, ...order, publicUrl: order.publicUrl || knownOrderRef.current?.publicUrl || "" } : null;
+    const next = order ? { ...order, publicUrl: order.publicUrl || knownOrderRef.current?.publicUrl || "" } : null;
     knownOrderRef.current = next;
     setKnownOrder(next);
   }
@@ -199,6 +199,7 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
   }
 
   async function openPayment(order: MaterialSale) {
+    if (!order.canPayByCard || order.status !== "CONFIRMED" || order.paymentStatus === "PAID") return;
     const path = orderPath(order);
     if (!path) throw new Error("Your order was saved, but its payment link is unavailable. Please contact us for assistance.");
     const token = decodeURIComponent(path.replace(/\/$/, "").split("/").at(-1)!);
@@ -213,7 +214,7 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
     void task.run(body, async requestKey => {
       const account = await verifyCatalogAccount(false);
       if (pendingAccountId.current !== null && pendingAccountId.current !== account.id) throw new Error("Sign in with the account that placed this order to retry it.");
-      let order: MaterialSale;
+      let order: KnownOrder;
       try {
         order = await createCustomerMaterialOrder({ requestKey, ...body });
       } catch (error) {
@@ -228,12 +229,23 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
         setUnconfirmedOrder(current => current ?? (uncertain ? body : null));
         throw error;
       }
-      rememberOrder(order);
+      // A replay contains the original reservation, possibly from before a payment.
+      // Keep its identity even if refreshing the owner's current actions fails.
+      const refreshActions = order.replayed || order.canPayByCard === undefined;
+      rememberOrder(refreshActions ? { ...order, canPayByCard: false, canCancel: false } : order);
       pricing.clearReview();
       pendingAccountId.current = account.id;
       setUnconfirmedOrder(null);
       // Creation succeeded. A payment/redirect failure must not retry this mutation.
-      try { await verifyOrderAccount(); await openPayment(order); }
+      try {
+        await verifyOrderAccount();
+        if (refreshActions) {
+          order = await customerMaterialOrder(order.id);
+          rememberOrder(order);
+          if (order.status === "CANCELED") { await finishCancellation(); return; }
+        }
+        await openPayment(knownOrderRef.current!);
+      }
       catch (error) { setPaymentError(errorText(error)); }
     }, "");
   }
@@ -281,14 +293,14 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
   }
 
   function retryPayment() {
-    if (!authReady || !knownOrderRef.current || cancelPendingRef.current) return;
+    if (!authReady || !knownOrderRef.current?.canPayByCard || cancelPendingRef.current) return;
     setPaymentError("");
     void task.read(async () => {
       await verifyOrderAccount();
       const order = await customerMaterialOrder(knownOrderRef.current!.id);
       rememberOrder(order);
       if (order.status === "CANCELED") { await finishCancellation(); return; }
-      if (order.status !== "CONFIRMED" || order.paymentStatus === "PAID" || Number(order.balance) <= 0) throw new Error("This order no longer needs payment. View your order for its current status.");
+      if (order.status !== "CONFIRMED" || order.paymentStatus === "PAID") throw new Error("This order no longer needs payment. View your order for its current status.");
       await openPayment(knownOrderRef.current!);
     });
   }
@@ -305,7 +317,7 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
   }
 
   function cancelOrder() {
-    if (!authReady || !knownOrderRef.current) return;
+    if (!authReady || !knownOrderRef.current?.canCancel) return;
     setPaymentError("");
     void task.read(async () => {
       await verifyOrderAccount();
@@ -357,7 +369,8 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
 
   const saved = knownOrder ?? savedSale;
   const subtotal = saved?.subtotal ?? pricing.subtotal;
-  const invalid = !pricing.ready || !cart.length || cart.length > MAX_CART_LINES || cart.some(line => !Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > Math.min(line.availableQuantity, MAX_QUANTITY));
+  const checkoutError = isStaff ? null : knownOrder ? knownOrder.checkoutError : pricing.checkoutError;
+  const invalid = !pricing.ready || !!checkoutError || !cart.length || cart.length > MAX_CART_LINES || cart.some(line => !Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > Math.min(line.availableQuantity, MAX_QUANTITY));
 
   return <div className={`mx-auto max-w-7xl space-y-6 ${itemCount ? "pb-24" : "pb-8"}`}>
     <header className="flex flex-wrap items-start justify-between gap-5">
@@ -404,16 +417,16 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
                   {pricing.review && <Button type="button" variant="outline" onClick={() => setCartOpen(false)}>{isStaff ? "Browse materials" : "Continue shopping"}</Button>}
                 </div>}
               </fieldset>
-              <MaterialNotice error={task.error || (isStaff ? saleError : paymentError) || pricing.error} success={task.success} />
+              <MaterialNotice error={task.error || (isStaff ? saleError : paymentError) || pricing.error || checkoutError || ""} success={task.success} />
               {isStaff && unconfirmedSale && <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><p>We could not confirm whether this sale was saved. Retry the same sale before starting another one.</p><Button type="button" disabled={task.busy || !authReady} onClick={() => { if (pendingSale.current) saveSale(pendingSale.current); }}>Retry same sale</Button></div>}
               {isStaff && authReady && savedSale && <div className="space-y-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm"><p>Sale {savedSale.code} was saved for review.</p><Button type="button" disabled={task.busy} onClick={openSavedSale}>Open saved sale</Button></div>}
               {!isStaff && unconfirmedOrder && <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><p>We could not confirm whether your order was saved. Retry the same order to retrieve its status without creating another reservation.</p><Button type="button" disabled={task.busy || !authReady} onClick={() => placeOrder(unconfirmedOrder)}>Retry same order</Button></div>}
               {!isStaff && authReady && knownOrder && <div className="space-y-3 rounded-lg border bg-slate-50 p-3 text-sm">
                 <p className="font-medium">Order {knownOrder.code}</p>
-                <p>{knownOrder.paymentStatus === "PAID" ? "Payment received. View your order for pickup details." : cancelPending ? "Cancellation has not been confirmed yet. Check the order status or retry cancellation before continuing." : "Your order is saved. Continue payment for this order, or cancel it before paying."}</p>
+                {!checkoutError && <p>{knownOrder.paymentStatus === "PAID" ? "Payment received. View your order for pickup details." : cancelPending ? "Cancellation has not been confirmed yet. Check the order status or retry cancellation before continuing." : "Your order is saved. Continue payment for this order, or cancel it before paying."}</p>}
                 <div className="flex flex-wrap gap-2">
-                  {!cancelPending && knownOrder.status === "CONFIRMED" && knownOrder.paymentStatus !== "PAID" && Number(knownOrder.balance) > 0 && <Button type="button" disabled={task.busy || !authReady} onClick={retryPayment}>Retry payment</Button>}
-                  {(knownOrder.canCancel ?? (knownOrder.status === "CONFIRMED" && knownOrder.paymentStatus === "UNPAID")) && <Button type="button" variant="outline" disabled={task.busy || !authReady} onClick={cancelOrder}>{cancelPending ? "Retry cancellation" : "Cancel order"}</Button>}
+                  {!cancelPending && knownOrder.canPayByCard && <Button type="button" disabled={task.busy || !authReady} onClick={retryPayment}>Retry payment</Button>}
+                  {knownOrder.canCancel && <Button type="button" variant="outline" disabled={task.busy || !authReady} onClick={cancelOrder}>{cancelPending ? "Retry cancellation" : "Cancel order"}</Button>}
                   <Button type="button" variant="outline" disabled={task.busy || !authReady} onClick={refreshOrder}>Check order status</Button>
                   {orderPath(knownOrder) && <Button type="button" variant="outline" asChild><Link href={orderPath(knownOrder)!}>View order</Link></Button>}
                 </div>

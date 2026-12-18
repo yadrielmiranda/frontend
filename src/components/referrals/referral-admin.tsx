@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { getReferralAdmin, revealPayoutBank, saveReferralSettings, transitionReferralPayout } from "@/app/api/referrals.api";
-import { moneyInCents, referralDate, referralMoney, referralStatus, type ReferralAdminDashboard, type ReferralPayout, type ReferralPayoutTransition } from "@/lib/referrals";
+import { normalizeReferralMoney, referralDate, referralMoney, referralStatus, type ReferralAdminDashboard, type ReferralPayout, type ReferralPayoutTransition } from "@/lib/referrals";
 import { ReferralPayoutRecoveryForm } from "./referral-payout-recovery";
 
 const card = "rounded-2xl border p-6 shadow-sm";
@@ -43,13 +43,14 @@ function PayoutEditor({ payout, onDone, onCancel }: { payout: ReferralPayout; on
   }
   async function submit(event: FormEvent) {
     event.preventDefault(); setError(null);
-    if (action === "PAID" && (!reference.trim() || !paidAt || moneyInCents(bankFee) == null)) return setError("Enter a transfer reference, payment date, and valid bank fee.");
+    const fee = normalizeReferralMoney(bankFee);
+    if (action === "PAID" && (!reference.trim() || !paidAt || fee == null)) return setError("Enter a transfer reference, payment date, and valid bank fee.");
     if ((action === "REJECTED" || action === "FAILED") && !note.trim()) return setError("Enter a reason for this action.");
     if (action === "FAILED" && !confirmedNotSent) return setError("Confirm that no funds were sent before releasing the reserved amount.");
     setBusy(true);
     try {
       await transitionReferralPayout(payout.id, { status: action,
-        ...(action === "PAID" ? { reference: reference.trim(), paidAt: new Date(paidAt).toISOString(), bankFee, proofReference: proofReference.trim() || undefined } : {}),
+        ...(action === "PAID" && fee != null ? { reference: reference.trim(), paidAt: new Date(paidAt).toISOString(), bankFee: fee, proofReference: proofReference.trim() || undefined } : {}),
         ...(note.trim() ? { note: note.trim() } : {}), ...(action === "FAILED" ? { confirmedNotSent: true } : {}),
       });
       setBank(null); toast.success(action === "PAID" ? "Bank transfer recorded as paid." : "Withdrawal updated."); await onDone();
@@ -90,9 +91,11 @@ export function ReferralAdmin({ currentUserId }: { currentUserId: number }) {
   }, [payoutsPage, filter]);
   useEffect(() => { void reload(); }, [reload]);
   async function saveMinimum(event: FormEvent) {
-    event.preventDefault(); if (moneyInCents(minimum) == null) return toast.error("Enter a valid amount with up to two decimal places.");
+    event.preventDefault();
+    const normalized = normalizeReferralMoney(minimum);
+    if (normalized == null) return toast.error("Enter a valid amount with up to two decimal places.");
     setSaving(true);
-    try { await saveReferralSettings(minimum); toast.success("Withdrawal minimum saved."); await reload(); }
+    try { await saveReferralSettings(normalized); toast.success("Withdrawal minimum saved."); await reload(); }
     catch (err) { toast.error(errorMessage(err)); }
     finally { setSaving(false); }
   }

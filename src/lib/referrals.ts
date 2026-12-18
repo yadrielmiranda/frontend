@@ -67,6 +67,7 @@ export interface ReferralDashboard {
   profile: ReferralProfile | null;
   balances: { pending: ReferralMoney; available: ReferralMoney; reserved: ReferralMoney; paid: ReferralMoney; adjustmentDebt?: ReferralMoney };
   minimumWithdrawal: ReferralMoney;
+  withdrawalRange: { minimum: string; maximum: string } | null;
   bank: ReferralBankSummary | null;
   referrals: { id: number; firstName: string; joinedAt: string; rewardTotal: ReferralMoney }[];
   rewards: { id: number; firstName: string; createdAt: string; amount: ReferralMoney; status: string; reason?: string | null }[];
@@ -125,7 +126,9 @@ export interface ReferralPayoutRecovery {
   proofReference?: string;
   confirmedNotSent?: boolean;
 }
-export const referralMoney = (value: ReferralMoney) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(Number(value));
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+// Intl accepts exact decimal strings. Conversion to Number first can lose cents.
+export const referralMoney = (value: ReferralMoney) => usd.format(value as Intl.StringNumericLiteral | number);
 export const referralDate = (value?: string | null) => value ? new Date(value).toLocaleDateString("en-US") : "—";
 export const referralStatus = (value: string) => ({
   REQUESTED: "Requested", PROCESSING: "Processing", PAID: "Paid", CANCELED: "Canceled", REJECTED: "Declined", FAILED: "Not sent",
@@ -147,11 +150,20 @@ export function referralRuleLabel(rule?: { mode: ReferralMode | null; percent: R
 export function referralRewardStatus(value: string) {
   return ({ AVAILABLE: "Available", PENDING: "Pending", PENDING_PAYMENT: "Waiting for material payment", REVERSED: "Reversed" } as Record<string, string>)[value] ?? "Under review";
 }
-export function moneyInCents(value: string): number | null {
-  if (!/^\d+(\.\d{1,2})?$/.test(value.trim())) return null;
-  const [whole, cents = ""] = value.trim().split(".");
-  const amount = Number(whole) * 100 + Number(cents.padEnd(2, "0"));
-  return Number.isSafeInteger(amount) ? amount : null;
+// Match the API's Decimal(18, 2) input. Only strings cross the API and storage boundaries.
+export function normalizeReferralMoney(value: string): string | null {
+  const trimmed = value.trim();
+  if (!/^\d{1,16}(?:\.\d{1,2})?$/.test(trimmed)) return null;
+  const [whole, cents = ""] = trimmed.split(".");
+  return `${whole.replace(/^0+(?=\d)/, "")}.${cents.padEnd(2, "0")}`;
+}
+
+export function validReferralWithdrawal(value: string, range: ReferralDashboard["withdrawalRange"]): boolean {
+  const normalized = normalizeReferralMoney(value);
+  if (!normalized || !range || !/^\d{1,16}\.\d{2}$/.test(range.minimum) || !/^\d{1,16}\.\d{2}$/.test(range.maximum)) return false;
+  const cents = (money: string) => BigInt(money.replace(".", ""));
+  const amount = cents(normalized);
+  return amount >= cents(range.minimum) && amount <= cents(range.maximum);
 }
 export function validAchRoutingNumber(value: string) {
   if (!/^\d{9}$/.test(value) || /^0+$/.test(value)) return false;

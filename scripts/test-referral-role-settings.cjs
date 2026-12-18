@@ -14,6 +14,7 @@ const mocks = {
     useEffect() {}, useCallback(callback) { return callback; }, useRef(initial) { return { current: initial }; },
   },
   'lucide-react': ui,
+  '@/contexts/PortalLanguageContext': { usePortalLanguage: () => ({ locale: 'en' }) },
   sonner: { toast: { success() {}, error() {} } },
   '@/app/api/referrals.api': {
     async saveReferralRoleDefault(role, data) { calls.push({ role, data }); },

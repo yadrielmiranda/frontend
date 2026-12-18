@@ -29,7 +29,7 @@ const actualFiles = new Set([
   'lib/estimate-fulfillment-policy.ts',
   'components/estimates/estimate-fulfillment-summary.tsx', 'components/estimates/estimate-fulfillment-copy.ts',
   'lib/estimate-payment-language.ts',
-  'lib/estimate-financial-language.ts', 'lib/rbac.ts', 'lib/customer-charge-additions.ts',
+  'lib/estimate-financial-language.ts', 'lib/rbac.ts',
   'components/estimates/network-profit-breakdown-card.tsx',
   'components/estimates/material-profit-provisional-label.tsx',
 ]);

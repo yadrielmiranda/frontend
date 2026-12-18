@@ -10,7 +10,8 @@ import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cancelReferralPayout, createReferralLink, getMyReferrals, requestReferralPayout } from "@/app/api/referrals.api";
 import { ApiError } from "@/app/api/_base";
-import { moneyInCents, referralDate, referralMoney, referralRewardStatus, referralStatus, type ReferralDashboard as Dashboard } from "@/lib/referrals";
+import { normalizeReferralMoney, validReferralWithdrawal, referralDate, referralMoney, referralRewardStatus,
+  referralStatus, type ReferralDashboard as Dashboard } from "@/lib/referrals";
 import { ReferralBankForm } from "./referral-bank-form";
 import { ReferralQr } from "./referral-qr";
 
@@ -43,6 +44,7 @@ export function ReferralDashboard({ userId }: { userId: number }) {
   const [origin, setOrigin] = useState("");
   const [pages, setPages] = useState({ referralsPage: 0, rewardsPage: 0, payoutsPage: 0 });
   const request = useRef<{ amount: string; key: string } | null>(null);
+  const submitting = useRef(false);
   const reload = useCallback(async () => {
     setLoading(true);
     try { setData(await getMyReferrals(pages)); setError(null); }
@@ -53,8 +55,9 @@ export function ReferralDashboard({ userId }: { userId: number }) {
   useEffect(() => {
     try {
       const saved = JSON.parse(sessionStorage.getItem(`referral-withdrawal:${userId}`) ?? "null");
-      if (saved && typeof saved.amount === "string" && moneyInCents(saved.amount) != null && typeof saved.key === "string" && /^[\da-f-]{36}$/i.test(saved.key)) {
-        request.current = saved; setAmount(saved.amount); setWithdrawalUncertain(true);
+      const normalized = typeof saved?.amount === "string" ? normalizeReferralMoney(saved.amount) : null;
+      if (normalized && normalized !== "0.00" && typeof saved.key === "string" && /^[\da-f-]{36}$/i.test(saved.key)) {
+        request.current = { amount: normalized, key: saved.key }; setAmount(normalized); setWithdrawalUncertain(true);
       }
     } catch { /* Storage may be unavailable; the in-memory retry key remains valid. */ }
   }, [userId]);
@@ -65,14 +68,19 @@ export function ReferralDashboard({ userId }: { userId: number }) {
     catch (err) { toast.error(message(err)); }
     finally { setBusy(false); }
   }
+  const validAmount = data != null && validReferralWithdrawal(amount, data.withdrawalRange);
   async function withdraw() {
-    if (!data || busy) return;
-    const cents = moneyInCents(amount);
-    if (!withdrawalUncertain && (cents == null || cents <= 0 || cents > Math.round(Number(data.balances.available) * 100) || cents < Math.round(Number(data.minimumWithdrawal) * 100))) return;
-    if (cents == null) return;
-    const normalized = (cents / 100).toFixed(2);
-    if (request.current?.amount !== normalized) request.current = { amount: normalized, key: requestId() };
-    const key = request.current.key;
+    if (!data || busy || submitting.current || loading || error) return;
+    // The first request may already have reserved the balance. A retry must
+    // reuse its original identity even if the bank or available amount changed.
+    if (!withdrawalUncertain) {
+      const normalized = normalizeReferralMoney(amount);
+      if (!validAmount || normalized == null) return;
+      if (request.current?.amount !== normalized) request.current = { amount: normalized, key: requestId() };
+    }
+    if (!request.current) return;
+    const { amount: normalized, key } = request.current;
+    submitting.current = true;
     try { sessionStorage.setItem(`referral-withdrawal:${userId}`, JSON.stringify(request.current)); } catch { /* Retry is also held in memory. */ }
     setBusy(true);
     try {
@@ -91,12 +99,10 @@ export function ReferralDashboard({ userId }: { userId: number }) {
         setWithdrawalUncertain(true);
         toast.error("The request could not be confirmed. Retry this same request to check its status safely.");
       }
-    } finally { await reload(); setBusy(false); }
+    } finally { await reload(); setBusy(false); submitting.current = false; }
   }
   const code = data?.profile?.code;
   const link = code && origin ? `${origin}/login/register?ref=${encodeURIComponent(code)}` : "";
-  const amountCents = moneyInCents(amount);
-  const validAmount = amountCents != null && amountCents > 0 && amountCents <= Math.round(Number(data?.balances.available ?? 0) * 100) && amountCents >= Math.round(Number(data?.minimumWithdrawal ?? 0) * 100);
   return <main className="container mx-auto max-w-7xl space-y-6 px-4 py-10">
     <header className="flex flex-wrap items-start justify-between gap-4"><div><h1 className="text-3xl font-bold tracking-tight">{spanish ? "Clientes que invité" : "Customers I invited"}</h1><p className="mt-2 text-muted-foreground">{spanish ? "Invita clientes y gana recompensas por sus compras de materiales elegibles." : "Invite customers and earn rewards on eligible material purchases."}</p></div><Button variant="outline" disabled={loading || busy} onClick={() => void reload()}><RefreshCw className={`mr-2 h-4 w-4 ${loading ? "animate-spin" : ""}`} />Refresh</Button></header>
     {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>}
@@ -121,7 +127,7 @@ export function ReferralDashboard({ userId }: { userId: number }) {
           <div className="space-y-2"><Label htmlFor="withdrawal-amount">Withdrawal amount (USD)</Label><Input id="withdrawal-amount" inputMode="decimal" placeholder="0.00" value={amount} disabled={busy || withdrawalUncertain} onChange={e => setAmount(e.target.value)} /><p className="text-xs text-muted-foreground">Available: {referralMoney(data.balances.available)}{Number(data.minimumWithdrawal) > 0 ? ` · Minimum: ${referralMoney(data.minimumWithdrawal)}` : " · No minimum withdrawal"}</p></div>
           {withdrawalUncertain && <p role="status" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">The last request needs confirmation. Check it before requesting a different amount; this will reuse the same request and prevent a duplicate.</p>}
           <p className="text-sm text-muted-foreground">You receive the full amount requested. Authentic covers bank transfer fees. Transfers are reviewed and sent manually.</p>
-          <Button className="w-full" disabled={(!withdrawalUncertain && (!validAmount || !data.bank)) || busy || loading || Boolean(error)} onClick={() => setWithdrawalOpen(true)}>{withdrawalUncertain ? "Check previous request" : "Request withdrawal"}</Button>
+          <Button className="w-full" disabled={(!withdrawalUncertain && !validAmount) || busy || loading || Boolean(error)} onClick={() => setWithdrawalOpen(true)}>{withdrawalUncertain ? "Check previous request" : "Request withdrawal"}</Button>
         </section>
       </div>
       {((data.referralCount ?? 0) > data.referrals.length || (data.rewardCount ?? 0) > data.rewards.length || (data.payoutCount ?? 0) > data.payouts.length) && <p className="text-sm text-muted-foreground">Use the page controls below to view all activity. Your balances include all pages.</p>}

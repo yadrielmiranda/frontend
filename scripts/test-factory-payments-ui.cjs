@@ -84,9 +84,12 @@ function checkOrderStatuses() {
       fulfillmentMethod: 'INSTALLATION_DELIVERY', deliveries: [{ type: 'INSTALLATION_OVERRIDE', status: 'READY_TO_SCHEDULE' }] },
     { ...ready, status: { name: 'Delivered' }, deliveries: [{ ...delivery, status: 'COMPLETED' }, { ...delivery, type: 'REDELIVERY' }] },
     { ...ready, fulfillmentMethod: 'UNDECIDED', estimateFulfillment: { choice: 'DELIVERY' } },
-    { ...ready, status: { name: 'Awaiting release' }, paymentAnchor: 'estimate-payment' },
+    { ...ready, status: { name: 'Awaiting release' }, paymentAnchor: 'estimate-payment', materialReleasePaymentStatus: 'DUE' },
     { ...ready, status: { name: 'In production' } },
     { ...ready, fulfillmentMethod: 'INSTALLATION_DELIVERY', deliveries: [{ type: 'INSTALLATION_OVERRIDE', status: 'PAYMENT_DUE' }] },
+    { ...ready, status: { name: 'Awaiting release' }, paymentAnchor: 'estimate-payment', materialReleasePaymentStatus: null },
+    { ...ready, status: { name: 'Awaiting release' }, paymentAnchor: null, materialReleasePaymentStatus: 'REVIEW' },
+    { ...ready, status: { name: 'Awaiting release' }, paymentSchedule: { canRelease: false, refundReviewPending: true } },
   ];
   const original = JSON.stringify(data);
   for (const role of ['admin', 'operator', 'dealer', 'client']) {
@@ -118,8 +121,11 @@ function checkOrderStatuses() {
       assert.deepEqual(data.map(fulfillment.accessorFn), [
         'Delivery scheduled', 'Customer pickup', 'Delivery payment pending', 'Delivery awaiting scheduling', 'Factory pickup',
         'Delivery with installation', 'Delivery completed', 'Delivery selected on estimate', 'Payment pending', '—',
-        'Delivery needs review',
+        'Delivery needs review', '—', 'Payment under review', '—',
       ]);
+      assert.deepEqual(filtered([{ id: 'pickupDelivery', value: 'Payment pending' }]), [data[8]]);
+      assert.deepEqual(filtered([{ id: 'pickupDelivery', value: 'Payment under review' }]), [data[12]]);
+      assert.ok(cell(fulfillment, data[12]).includes(locale === 'es' ? 'Pago en revisión' : 'Payment under review'));
     }
   }
   assert.equal(JSON.stringify(data), original);
