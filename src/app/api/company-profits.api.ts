@@ -2,7 +2,8 @@ import { apiGet, apiPost } from "./_base";
 
 export type Beneficiary = "IMPACT_PLUS" | "YADRIEL" | "ANTHONY" | "DEALER";
 export type ProfitAccount = { beneficiary: Beneficiary; userId?: number | null };
-export type ProfitBalance = ProfitAccount & { earned: string; expenses?: string; paid: string; balance: string; carryforward?: string };
+export type ProfitBalance = ProfitAccount & { earned: string; expenses: string; paid: string; balance: string; carryforward: string };
+export type ProfitSummary = { earned: string; expenses: string; paid: string; payable: string; carryforward: string };
 export type ExpenseScope = "AUTHENTIC" | "IMPACT_PLUS" | "SHARED";
 export type ExpenseInput = {
   date: string; concept: string; amount: string; scope: ExpenseScope; authenticAmount?: string; impactPlusAmount?: string;
@@ -37,7 +38,7 @@ export type AdminEntry = Shares & {
   id: number; stripeChargeId: string; revision: number; kind: string; createdAt: string;
   capture: { estimateId: number; effectiveAt: string }; evidence: ProfitEvidence;
 };
-type Statement = { balances: ProfitBalance[]; payouts: Payout[]; hasMore: boolean; schemaPending?: boolean; expensesAvailable?: boolean };
+type Statement = { balances: ProfitBalance[]; summary: ProfitSummary | null; payouts: Payout[]; hasMore: boolean; schemaPending?: boolean; expensesAvailable?: boolean };
 export type PersonalStatement = Statement & { entries: PersonalEntry[]; expenses?: AccountExpense[] };
 export type ProfitRules = {
   materialImpactBps: number; authenticYadrielBps: number; installationImpactBps: number;

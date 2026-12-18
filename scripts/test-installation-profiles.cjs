@@ -37,7 +37,17 @@ function harness(file, name, initialProps, mocks = {}) {
   const hooks = { useState(initial) { const slot = index++;
     if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
     return [state[slot], next => { state[slot] = typeof next === 'function' ? next(state[slot]) : next; }];
-  }, useMemo: fn => fn(), useRef(initial) { return refs[refIndex++] ??= { current: initial }; } };
+  }, useMemo(fn, deps) {
+    const slot = index++, previous = state[slot];
+    if (!previous || deps.some((item, i) => !Object.is(item, previous.deps[i]))) state[slot] = { deps, value: fn() };
+    return state[slot].value;
+  }, useEffect(fn, deps) {
+    const slot = index++, previous = state[slot];
+    if (!previous || deps.some((item, i) => !Object.is(item, previous.deps[i]))) {
+      previous?.cleanup?.();
+      state[slot] = { deps, cleanup: fn() };
+    }
+  }, useRef(initial) { return refs[refIndex++] ??= { current: initial }; } };
   const Component = load(file, { ...mocks, react: hooks })[name];
   const render = () => { index = refIndex = 0; return Component(props); };
   const find = predicate => { const found = all(render(), predicate)[0]; assert.ok(found, 'Expected UI control exists'); return found; };
@@ -59,9 +69,15 @@ function rates(initial = {}) {
   let adjustments = initial;
   const h = harness('components/installations/installation-profile-rates-editor.tsx', 'InstallationProfileRatesEditor',
     { services: [structuredClone(service)], adjustments, disabled: false, onChange(next) { adjustments = next; h.update({ adjustments }); } },
-    { '@/lib/installation-profile-pricing': helpers });
+    { '@/lib/installation-profile-pricing': helpers, '@/app/api/installations.api': {
+      async previewInstallationProfileRates({ adjustments }) {
+        const prices = { 'base:PERCENT:20': '120', '8:AMOUNT:25': '175', '8:PERCENT:10': '165', 'base:AMOUNT:0.1234': '100.1234' };
+        return adjustments.map(({ serviceId, ruleId, type, value }) => ({ serviceId, ruleId, providerRate: ruleId ? '150' : '100',
+          saleRate: prices[[ruleId ?? 'base', type, value].join(':')] }));
+      },
+    } });
   h.button('Show rates for Opening installation').props.onClick();
-  return { ...h, value: () => adjustments, choose(key, type) {
+  return { ...h, value: () => adjustments, async settle() { h.render(); await new Promise(resolve => setTimeout(resolve, 220)); }, choose(key, type) {
     h.find(node => node.type === 'Select' && all(node, child => child.props?.id === `profile-rate-type-${key}`).length).props.onValueChange(type);
   }, row(label) { return h.find(node => node.type === 'tr' && text(node).includes(label)); } };
 }
@@ -75,25 +91,29 @@ function profiles(initial = profile, canEdit = true) {
   return { ...h, requests, errors };
 }
 
-test('service percent previews its own rate while the rule remains at provider base', () => {
+test('service percent previews its own rate while the rule remains at provider base', async () => {
   const h = rates(); h.choose('3:base', 'PERCENT'); h.input('profile-rate-value-3:base', '20');
+  await h.settle();
   assert.ok(text(h.row('Base rate')).includes('$120.00'));
   assert.ok(text(h.row('Width (in)')).includes('$150.00'));
   assert.equal(h.value()['3:8'], undefined);
 });
-test('rule amount and percentage are independent of the service increase; choosing base removes it', () => {
+test('rule amount and percentage are independent of the service increase; choosing base removes it', async () => {
   const h = rates({ '3:base': { serviceId: 3, ruleId: null, type: 'PERCENT', value: '20' } });
   h.choose('3:8', 'AMOUNT'); h.input('profile-rate-value-3:8', '25');
+  await h.settle();
   assert.ok(text(h.row('Width (in)')).includes('$175.00'));
   h.choose('3:8', 'PERCENT'); h.input('profile-rate-value-3:8', '10');
+  await h.settle();
   assert.ok(text(h.row('Width (in)')).includes('$165.00'));
   h.choose('3:8', 'BASE'); assert.equal(h.value()['3:8'], undefined);
   assert.ok(text(h.row('Width (in)')).includes('$150.00'));
   assert.equal(h.value()['3:base'].value, '20');
 });
-test('rate preview keeps four decimal places without changing provider inputs', () => {
+test('rate preview keeps four decimal places without changing provider inputs', async () => {
   const original = JSON.stringify(service);
   const h = rates(); h.choose('3:base', 'AMOUNT'); h.input('profile-rate-value-3:base', '0.1234');
+  await h.settle();
   assert.ok(text(h.row('Base rate')).includes('$100.1234'));
   assert.equal(JSON.stringify(service), original);
 });

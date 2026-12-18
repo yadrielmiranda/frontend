@@ -8,9 +8,10 @@ const runtime = require('react/jsx-runtime');
 const { renderToStaticMarkup } = require('react-dom/server');
 
 const at = '2026-12-07T17:00:00Z';
-const dealer = { beneficiary: 'DEALER', userId: 74, earned: '29.40', paid: '10.00', balance: '19.40' };
+const dealer = { beneficiary: 'DEALER', userId: 74, earned: '29.40', expenses: '0.00', paid: '10.00', balance: '19.40', carryforward: '0.00' };
+const summary = { earned: '29.40', expenses: '0.00', paid: '10.00', payable: '19.40', carryforward: '0.00' };
 const payout = { ...dealer, id: 1, createdAt: at, amount: '10.00', reference: 'receipt-10', recordedById: 77 };
-const personal = { expensesAvailable: true, expenses: [], balances: [dealer], entries: [{ ...dealer, id: 11, kind: 'REFUND', amount: '-0.60',
+const personal = { summary, expensesAvailable: true, expenses: [], balances: [dealer], entries: [{ ...dealer, id: 11, kind: 'REFUND', amount: '-0.60',
   status: 'SETTLED', estimateId: 9, createdAt: at, effectiveAt: at }], payouts: [payout], hasMore: false };
 const shares = { material: '100.00', installation: '7.00', impactPlus: '57.00', yadriel: '25.00',
   anthony: '25.00', dealer: '29.40', subdealer: '0.00' };
@@ -27,7 +28,7 @@ const admin = { expensesAvailable: true, expenses: [expense], cutoffAt: cutoff, 
   stripeChargeId: 'ch_waiting', estimateId: 51, effectiveAt: cutoff, estimate: { number: 'EST51', order: null } }],
   receiptReviews: [{ receiptId: 88, stripeChargeId: null, reason: 'RECEIPT_IDENTITY' }], receiptReviewCount: 1,
   unverifiedPayments: [{ paymentId: 87, estimateId: 52, stripeReference: 'pi_unverified_fixture' }],
-  plans: [currentPlan], captures: [charge], balances: [dealer], payouts: [payout],
+  plans: [currentPlan], captures: [charge], balances: [dealer], summary, payouts: [payout],
   entries: [{ ...shares, id: 11, revision: 2, stripeChargeId: charge.stripeChargeId, kind: 'ADJUSTMENT',
     createdAt: at, capture: { estimateId: 9, effectiveAt: at }, evidence: charge.evidence }], hasMore: true };
 const draft = { id: 5, revision: 2, yadrielUserId: 93, anthonyUserId: 92, materialImpactBps: 6000,
@@ -86,6 +87,7 @@ function fixture(locale) {
         requests.push(['account', beneficiary, userId, page]);
         return { account: { beneficiary, userId: Number(userId) }, owner: { firstName: 'Example', lastName: 'One' },
           balances: [{ beneficiary, userId: Number(userId), earned: '10.00', expenses: '7.51', paid: '0.00', balance: '2.49', carryforward: '0.00' }],
+          summary: { earned: '10.00', expenses: '7.51', paid: '0.00', payable: '2.49', carryforward: '0.00' },
           expensesAvailable: true, expenses: [{ id: 23, beneficiary, date: expense.date, concept: expense.concept, amount: '7.51' }],
           payouts: [], hasMore: false };
       },
@@ -141,14 +143,17 @@ function fixture(locale) {
 (async () => {
   for (const locale of ['en', 'es']) {
     const es = locale === 'es', f = fixture(locale);
-    const zeroSummary = f.render(React.createElement(f.EarningsSummary, { rows: [], locale }));
+    const zeroSummary = f.render(React.createElement(f.EarningsSummary, { locale, summary: {
+      earned: '0.00', expenses: '0.00', paid: '0.00', payable: '0.00', carryforward: '0.00',
+    } }));
     assert.equal((zeroSummary.match(/\$0\.00/g) ?? []).length, 4);
     assert(zeroSummary.includes(es ? 'Por recibir' : 'To receive'));
-    const payableSummary = f.render(React.createElement(f.EarningsSummary, { admin: true, locale, rows: [
-      dealer, { beneficiary: 'ANTHONY', earned: '-4.00', balance: '-4.00', paid: '0.00' },
-    ] }));
+    const payableSummary = f.render(React.createElement(f.EarningsSummary, { admin: true, locale, summary: {
+      ...summary, earned: '25.40', carryforward: '4.00',
+    } }));
+    assert.equal(f.render(React.createElement(f.EarningsSummary, { locale, rows: [dealer], summary: null })), '');
     assert(payableSummary.includes(es ? 'Por pagar' : 'To pay'));
-    for (const amount of ['$25.40', '$19.40', '$10.00']) assert(payableSummary.includes(amount), amount);
+    for (const amount of ['$25.40', '$19.40', '$10.00', '$4.00']) assert(payableSummary.includes(amount), amount);
     assert.doesNotMatch(payableSummary, /bank fees|withdraw/i);
     for (const role of [null, 'technician', 'operator', 'dealer', 'client']) {
       f.session(role);
@@ -240,6 +245,7 @@ function fixture(locale) {
     const person = fixture(locale);
     const personalExpense = { id: 23, date: expense.date, concept: expense.concept, beneficiary: 'YADRIEL', amount: '7.51' };
     const statement = person.render(React.createElement(person.MyEarnings, { page: 1, data: { entries: [], payouts: [], hasMore: false,
+      summary: { earned: '5.00', expenses: '7.51', paid: '0.00', payable: '0.00', carryforward: '2.51' },
       expensesAvailable: true, expenses: [personalExpense], balances: [{ beneficiary: 'YADRIEL', userId: 92, expenses: '7.51',
         earned: '5.00', paid: '0.00', balance: '0.00', carryforward: '2.51' }] } }));
     for (const own of ['Fixture mileage', '$7.51', '$2.51', es ? 'Arrastre pendiente' : 'Carryforward']) assert(statement.includes(own), own);

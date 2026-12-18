@@ -47,7 +47,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { formatMoney } from "@/lib/formatters";
 import { titleCase } from "@/lib/installation-flow";
 import { EstimatePaymentLinkActions } from "@/components/estimates/estimate-payment-link-actions";
-import { paidPrincipal } from "@/lib/payment-accounting";
 import { isEstimateBillingAccount } from "@/lib/rbac";
 import { OrderPaymentSection } from "./order-payment-section";
 import { WarehousePickupAddress } from "./warehouse-pickup-address";
@@ -316,6 +315,7 @@ export function OrderDeliveryPanel({
       if (delivery.payment) {
         replaceDelivery({
           ...delivery,
+          pickupAction: null,
           payment: {
             ...delivery.payment,
             status: "CANCELED",
@@ -781,19 +781,7 @@ export function OrderDeliveryPanel({
             delivery.payment?.status === "PENDING" &&
               delivery.payment.stripeSessionId,
           );
-          const requiresTeamReview = Boolean(selection && delivery.type === "STANDARD" && delivery.status !== "CANCELED" && (
-            delivery.paidAt || delivery.scheduledFor || delivery.payment?.status === "PAID" || delivery.payment?.status === "REFUNDED" ||
-            (delivery.payment && paidPrincipal(delivery.payment) > 0) || ["READY_TO_SCHEDULE", "SCHEDULED", "COMPLETED"].includes(delivery.status)
-          ));
-          const pickupAllowed =
-            canChoose &&
-            !requiresTeamReview &&
-            !installationActive &&
-            delivery.type === "STANDARD" &&
-            delivery.status === "PAYMENT_DUE" &&
-            !delivery.paidAt &&
-            delivery.payment?.status !== "PAID" &&
-            delivery.payment?.status !== "REFUNDED";
+          const pickupAction = delivery.pickupAction;
           return (
             <div key={delivery.id} className="rounded-lg border p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -905,6 +893,7 @@ export function OrderDeliveryPanel({
                     onRecorded: (payment) => {
                       replaceDelivery({
                         ...delivery,
+                        pickupAction: null,
                         status: "READY_TO_SCHEDULE",
                         paidAt: payment.paidAt ?? new Date().toISOString(),
                         payment,
@@ -933,7 +922,7 @@ export function OrderDeliveryPanel({
                 <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
                   <strong className="block">{t("Payment checkout is active")}</strong>
                   <p className="mt-1">
-                    {pickupAllowed && t("The billing account must cancel this payment attempt before switching to free pickup.")}{" "}
+                    {pickupAction === "CANCEL_CHECKOUT" && t("The billing account must cancel this payment attempt before switching to free pickup.")}{" "}
                     {t("Returning to this page does not cancel Stripe checkout.")}
                   </p>
                   {canCancelPaymentAttempt && (
@@ -951,7 +940,7 @@ export function OrderDeliveryPanel({
                 </div>
               )}
 
-              {pickupAllowed && !activeCheckout && (
+              {pickupAction === "AVAILABLE" && !activeCheckout && (
                 <div className="mt-3 flex justify-end">
                   <Button
                     type="button"
@@ -964,7 +953,7 @@ export function OrderDeliveryPanel({
                 </div>
               )}
 
-              {requiresTeamReview && (
+              {pickupAction === "TEAM_REVIEW" && (
                 <p className="mt-3 text-sm text-muted-foreground">{t("Contact our team to review changes to this delivery.")}</p>
               )}
 

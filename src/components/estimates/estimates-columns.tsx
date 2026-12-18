@@ -33,7 +33,7 @@ import { DeleteConfirmationDialog } from "@/components/delete-conf-dialog";
 import type { EstimateWithRelations } from "@/lib/types";
 import type { AuthUser } from "@/app/types/auth";
 import { estimateStatusLabel, getEstimateStatusBadgeAppearance } from "@/lib/estimate-status";
-import { formatDateEn, formatDateEs, formatMoney, roundMoney } from "@/lib/formatters";
+import { formatDateEn, formatDateEs, formatMoney } from "@/lib/formatters";
 import type { CompanyLocale } from "@/components/company/company-content";
 import { estimateActionError } from "@/lib/estimate-action-language";
 import { firstPaymentExpired, isEstimateExpiredError, paymentExpiryNotice, useFirstPaymentExpired } from "@/lib/first-payment-expiry";
@@ -415,23 +415,6 @@ function EstimateActionsCell({ row, column }: CellContext<EstimateWithRelations,
   const newPaymentBlocked = paymentExpired && !hasOpenCheckout;
 
   const isPaymentLocked = isEstimatePaymentLocked(estimate);
-  const materialPayment = estimate.payments?.find(
-    (payment) => payment.type === "MATERIAL" || (payment.type === "INSTALLMENT" && payment.sequence === 1),
-  );
-  // A confirmed contribution may still leave the first installment outstanding.
-  const materialCovered = materialPayment?.type === "INSTALLMENT" &&
-    materialPayment.originalBaseAmount != null && materialPayment.netPaidBaseAmount != null
-    ? roundMoney(Number(materialPayment.netPaidBaseAmount) + Number(materialPayment.refundCreditAmount ?? 0))
-      >= Number(materialPayment.originalBaseAmount)
-    : materialPayment?.status === "PAID";
-  const hasPayableMaterial = Number(estimate.totalPayable) > 0 || (Number(estimate.totalPayable) === 0 && estimate.units > 0 && Number(estimate.discountAmount) > 0);
-  const materialPaymentDue = isActive && !estimate.order && !materialPayment?.refundReviewPending &&
-    !materialCovered && hasPayableMaterial;
-
-  const hasActiveInstallation = Boolean(
-    estimate.installationJob &&
-      estimate.installationJob.status !== "CANCELED",
-  );
   const installationAllowsDelete =
     !estimate.installationJob ||
     (estimate.installationJob.canDeleteWithEstimate ??
@@ -443,32 +426,11 @@ function EstimateActionsCell({ row, column }: CellContext<EstimateWithRelations,
 
   const primaryAction = getEstimateListAction(estimate, currentUser);
 
-  const canPay =
-    materialPaymentDue &&
-    (estimate.dealerNetwork ? estimate.dealerNetwork.canPay : isOwner && !isInternalDealer) &&
-    (!estimate.installationJob ||
-      estimate.installationJob.status === "CANCELED" ||
-      estimate.installationJob.status === "MATERIAL_PAYMENT_PENDING" ||
-      (Boolean(estimate.paymentPlanSnapshot) &&
-        ["PERMIT_PAYMENT_PENDING", "PERMIT_PROCESSING"].includes(
-          estimate.installationJob.status,
-        )));
-
-  const paymentInstallation = hasActiveInstallation
-    ? estimate.installationJob
-    : null;
-  const internalPaymentDue = paymentInstallation
-    ? [
-        "DEPOSIT_PAYMENT_PENDING",
-        "PERMIT_PAYMENT_PENDING",
-        "MATERIAL_PAYMENT_PENDING",
-        "INSTALLATION_PAYMENT_PENDING",
-      ].includes(paymentInstallation.status) ||
-      (Boolean(estimate.paymentPlanSnapshot) &&
-        paymentInstallation.status === "PERMIT_PROCESSING")
-    : materialPaymentDue;
+  const shortcut = estimate.paymentShortcut;
+  const canPay = !isCanceled && !isOrdered && (shortcut === "REVIEW" || shortcut === "CHECKOUT") &&
+    (estimate.dealerNetwork ? estimate.dealerNetwork.canPay : isOwner && !isInternalDealer);
   const canCopyPaymentLink =
-    !isCanceled && isInternalDealer && isOwner && internalPaymentDue;
+    !isCanceled && isInternalDealer && isOwner && shortcut === "COPY_LINK";
   const checkLinkFulfillment = isActive && !estimate.order && !hasFulfillmentPaymentHistory(estimate.payments) && !hasOpenCheckout;
   const linkFulfillmentReady = estimate.paymentLinkFulfillmentReady ?? !checkLinkFulfillment;
 
@@ -488,8 +450,9 @@ function EstimateActionsCell({ row, column }: CellContext<EstimateWithRelations,
   };
 
   const handlePay = async () => {
-    if (!hasOpenCheckout && (paymentExpired || firstPaymentExpired(estimate.firstPaymentExpiresAt))) return;
-    if (estimate.paymentPlanSnapshot || materialPayment?.type === "INSTALLMENT" || currentUser?.role?.name === "client" || !hasFulfillmentPaymentHistory(estimate.payments)) {
+    if (!canPay || estimate.networkPaymentBlocked || isPaying ||
+        (!hasOpenCheckout && (paymentExpired || firstPaymentExpired(estimate.firstPaymentExpiresAt)))) return;
+    if (shortcut === "REVIEW") {
       router.push(`/estimates/${estimate.id}/edit#estimate-payment`);
       return;
     }

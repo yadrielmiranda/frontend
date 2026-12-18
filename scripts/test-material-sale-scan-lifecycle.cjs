@@ -39,6 +39,7 @@ function fixture(options = {}) {
     const compiled = ts.transpileModule(fs.readFileSync(filename, 'utf8'), { fileName: filename, compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
     const exports = {};
     new Function('require', 'exports', compiled)(id => {
+      if (id === './use-material-quote') return require('./material-quote-fixture.cjs');
       if (id === 'react') return hooks;
       if (id === 'react/jsx-runtime') return { jsx, jsxs: jsx };
       if (id === 'next/link') return { default: 'a' };

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useAuth } from "@/contexts/AuthContext";
@@ -31,118 +31,51 @@ import {
   isDealerRole,
   isOperatorRole,
 } from "@/lib/rbac";
-import { getEstimates } from "@/app/api/estimates.api";
+import { getDashboardSummary, type DashboardSummary } from "@/app/api/dashboard.api";
 import { EstimatesLoadError } from "@/components/estimates/estimates-load-error";
-import { getOrders } from "@/app/api/orders.api";
-import type { EstimateWithRelations, OrderWithRelations } from "@/lib/types";
 import { formatMoney } from "@/lib/formatters";
 import { useCompanyBranding } from "@/contexts/CompanyBrandingContext";
-import { isPendingPoOrder } from "@/lib/order-po";
 import { dashboardGreeting, dashboardText, dashboardWorkspace } from "@/lib/dashboard-language";
-
-function getEstimateStatusName(estimate: EstimateWithRelations) {
-  if (estimate.status?.name) return estimate.status.name;
-  if (estimate.order) return "Ordered";
-  return "Unknown";
-}
-
-function isActiveEstimate(estimate: EstimateWithRelations) {
-  return getEstimateStatusName(estimate).trim().toLowerCase() === "active";
-}
-
-function isSignedOrOrderedEstimate(estimate: EstimateWithRelations) {
-  const status = getEstimateStatusName(estimate).trim().toLowerCase();
-
-  return (
-    status === "ordered" ||
-    status === "signed" ||
-    status === "approved" ||
-    Boolean(estimate.order)
-  );
-}
-
-function toMoneyNumber(value: unknown) {
-  const n = Number(value);
-  return Number.isFinite(n) ? n : 0;
-}
 
 export default function HomePage({ initialLocale }: { initialLocale: CompanyLocale }) {
   const { isAuthenticated, isLoading, user } = useAuth();
   const { locale } = usePortalLanguage(initialLocale);
   const { companyName } = useCompanyBranding();
   const canViewFactoryPo = canViewOrderFinancials(user?.role?.name);
-  const [estimates, setEstimates] = useState<EstimateWithRelations[]>([]);
-  const [orders, setOrders] = useState<OrderWithRelations[]>([]);
-  const [isDashboardLoading, setIsDashboardLoading] = useState(false);
-  const [dashboardError, setDashboardError] = useState(false);
   const [dashboardReload, setDashboardReload] = useState(0);
+  const [dashboard, setDashboard] = useState<{ key: string; summary: DashboardSummary | null }>();
+  const roleName = user?.role?.name;
+  const key = isAuthenticated && user?.id && roleName && roleName !== "technician"
+    ? `${user.id}:${roleName}:${dashboardReload}` : null;
+  const dashboardSummary = dashboard?.key === key ? dashboard.summary : undefined;
+  const dashboardError = dashboardSummary === null;
+  const isDashboardLoading = !dashboardSummary;
 
   useEffect(() => {
-    setEstimates([]);
-    setOrders([]);
-    setDashboardError(false);
-    if (!isAuthenticated || !user?.id) {
-      setIsDashboardLoading(false);
+    if (!key) {
+      setDashboard(undefined);
       return;
     }
 
     let cancelled = false;
-
-    async function loadDashboardData() {
-      setIsDashboardLoading(true);
-
-      try {
-        const [estimatesData, ordersData] = await Promise.all([
-          getEstimates(),
-          getOrders(),
-        ]);
-
-        if (cancelled) return;
-
-        setEstimates(estimatesData);
-        setOrders(ordersData);
-      } catch (error) {
-        console.error("Error loading dashboard data:", error);
-
-        if (!cancelled) {
-          setDashboardError(true);
-        }
-      } finally {
-        if (!cancelled) {
-          setIsDashboardLoading(false);
-        }
+    getDashboardSummary().then((summary) => {
+      if (cancelled) return;
+      if ((canViewFactoryPo && summary.pendingPoCount == null)
+          || (!isClientRole(roleName) && summary.estimatesValue == null)) {
+        throw new Error("Incomplete dashboard summary");
       }
-    }
-
-    loadDashboardData();
+      setDashboard({ key, summary });
+    }).catch((error) => {
+      if (!cancelled) {
+        console.error("Error loading dashboard data:", error);
+        setDashboard({ key, summary: null });
+      }
+    });
 
     return () => {
       cancelled = true;
     };
-  }, [isAuthenticated, user?.id, user?.role?.name, dashboardReload]);
-
-  const dashboardSummary = useMemo(() => {
-    const activeEstimates = estimates.filter(isActiveEstimate);
-
-    const activeOrSignedEstimates = estimates.filter(
-      (estimate) =>
-        isActiveEstimate(estimate) || isSignedOrOrderedEstimate(estimate),
-    );
-
-    const estimatesValue = activeOrSignedEstimates.reduce((total, estimate) => {
-      return total + toMoneyNumber(estimate.customerTotalPayable);
-    }, 0);
-
-    // El PO de fábrica es interno y no se incluye en las respuestas de client/dealer.
-    const pendingPo = canViewFactoryPo ? orders.filter(isPendingPoOrder).length : 0;
-
-    return {
-      activeEstimatesCount: activeEstimates.length,
-      ordersCount: orders.length,
-      pendingPoCount: pendingPo,
-      estimatesValue,
-    };
-  }, [estimates, orders, canViewFactoryPo]);
+  }, [key, canViewFactoryPo, roleName]);
 
   if (isLoading) {
     return (

@@ -1197,6 +1197,7 @@ export type DeliveryStatus =
   | "CANCELED";
 
 export interface OrderDelivery {
+  pickupAction?: "AVAILABLE" | "CANCEL_CHECKOUT" | "TEAM_REVIEW" | null;
   destinationLocation?: AddressLocation | null;
   id: number;
   orderId: number;
@@ -1552,6 +1553,7 @@ export type EstimateWithRelations = Estimate & {
   installationAllowsMaterialEdit?: boolean;
   fulfillmentSummary?: EstimateFulfillmentSummary | null;
   paymentLinkFulfillmentReady?: boolean;
+  paymentShortcut?: "REVIEW" | "CHECKOUT" | "COPY_LINK" | null;
   pieces: PieceWithRelations[];
   user: User;
   branding?: Branding | null;
@@ -1569,6 +1571,7 @@ export type EstimateWithRelations = Estimate & {
 };
 
 export type OrderWithRelations = Order & {
+  pendingFactoryPo?: boolean;
   orderMaterialAmounts?: {
     customer: boolean;
     beforePromotion: string;

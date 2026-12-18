@@ -91,6 +91,22 @@ export type MaterialSaleCustomer = { id: number; name: string; email: string | n
 export type MaterialSaleCustomerInput =
   | { customerUserId: number; customerName?: never; customerEmail?: never; customerPhone?: never }
   | { customerUserId?: never; customerName: string; customerEmail?: string; customerPhone?: string };
+export type MaterialQuoteRequest = {
+  shownTaxRate: string;
+  previousTaxRate?: string;
+  lines: { presentationId: number; quantity: number; shownUnitPrice: number; previousUnitPrice?: number }[];
+};
+export type MaterialQuote = {
+  taxRate: string;
+  subtotalCents: number;
+  taxAmountCents: number;
+  totalCents: number;
+  previousTotal?: string;
+  lines: { presentationId: number; quantity: number; unitPriceCents: number; lineTotalCents: number }[];
+};
+export const materialQuote = (body: MaterialQuoteRequest) => post<MaterialQuote>("catalog/quote", body);
+export const previewMaterialReceipt = (body: { quantity: number; costPerPackage: number }) => post<{ totalCost: string }>("receipts/preview", body);
+
 export type MaterialOrderInput = {
   expectedTaxRate: string;
   expectedTotalCents: number;

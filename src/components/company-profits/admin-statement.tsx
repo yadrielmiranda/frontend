@@ -149,7 +149,7 @@ export function BeneficiaryPayments({ data, page }: { data: PayoutHistory; page:
       <p className="text-muted-foreground">{fullName && <>{fullName} · </>}{accountName(data.account, locale)}</p>
     </header>
     {data.schemaPending ? <p>{es ? "El historial aún no está disponible." : "Payment history is not available yet."}</p> : <>
-      <EarningsSummary admin rows={data.balances} locale={locale} />
+      <EarningsSummary admin summary={data.summary} locale={locale} />
       {data.expensesAvailable && <AccountExpenseTable rows={data.expenses ?? []} locale={locale} />}
       <PayoutTable rows={data.payouts} locale={locale} admin />
       <Pagination page={page} hasMore={data.hasMore} locale={locale} pageLink={p => payoutHistoryLink(data.account, p)} />
@@ -176,7 +176,7 @@ export function AdminProfits({ data, page, editor, asOf }: {
     ] as const;
     for (const account of known) {
       if (!accountRows.some(row => row.beneficiary === account.beneficiary && row.userId === account.userId))
-        accountRows.push({ ...account, earned: "0.00", paid: "0.00", balance: "0.00" });
+        accountRows.push({ ...account, earned: "0.00", expenses: "0.00", paid: "0.00", balance: "0.00", carryforward: "0.00" });
     }
   }
   return <main lang={locale} className="mx-auto max-w-7xl space-y-5 px-4 py-8">
@@ -185,7 +185,7 @@ export function AdminProfits({ data, page, editor, asOf }: {
       {es ? "La conciliación de recibos se volverá a intentar. Los saldos y los cobros mostrados pueden cambiar al completarse." :
         "Receipt reconciliation will be retried. The balances and charges shown may change when it finishes."}</p>}
     {!data.schemaPending && <>
-      <EarningsSummary rows={data.balances} locale={locale} admin />
+      <EarningsSummary summary={data.summary} locale={locale} admin />
       <BalanceTable rows={accountRows} locale={locale} accountLink={payoutHistoryLink} />
       <RecordPayment balances={data.balances} locale={locale} />
       {data.expensesAvailable ? <RecordExpense asOf={asOf} locale={locale} missingAccounts={editor?.firstConfirmedPlanId === null} /> :

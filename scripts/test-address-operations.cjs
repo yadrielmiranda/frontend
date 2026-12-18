@@ -283,7 +283,7 @@ test('delivery retains complete-address, two-letter state and ZIP verification',
 });
 test('switching to Spanish retains the delivery address, confirms the same charge and translates its status', async () => {
   const h = delivery('STANDARD', () => Promise.resolve({
-    id: 97, type: 'STANDARD', sequence: 1, status: 'PAYMENT_DUE', destinationStreet: selected.street,
+    id: 97, type: 'STANDARD', sequence: 1, status: 'PAYMENT_DUE', pickupAction: 'AVAILABLE', destinationStreet: selected.street,
     destinationAddressLine2: 'Unit at East Gate', destinationCity: selected.city, destinationState: 'FL',
     destinationPostalCode: selected.postalCode, basePriceSnapshot: 120, includedMilesSnapshot: 20,
     roadMiles: 25, additionalMiles: 5, additionalMilePriceSnapshot: 2, total: 130,
@@ -571,6 +571,7 @@ test('only the billing account can cancel a delivery checkout, without gaining p
     const dealerNetwork = { billingAccountId: customer ? 7 : 6, canPay: !customer && currentUserId === 6,
       payerType: customer ? 'CUSTOMER' : 'ACCOUNT_OWNER', canAssist: true };
     const charge = { id: 8, sequence: 2, total: '195.00', status: 'PAYMENT_DUE', type: 'STANDARD',
+      pickupAction: currentUserId === 6 ? null : active ? 'CANCEL_CHECKOUT' : 'AVAILABLE',
       payment: { status: active ? 'PENDING' : 'CANCELED', stripeSessionId: active ? 'fixture' : null } };
     const order = { id: 41, idEst: 19, status: { name: 'Ready to pick up' }, user: { role: { name: 'dealer' } },
       estimate: { idUser: 7, dealerNetwork }, dealerModeSnapshot: customer ? 'INTERNAL' : 'EXTERNAL',
@@ -605,7 +606,8 @@ test('existing orders keep their fulfillment actions and new paid or scheduled d
   for (const status of ['PAYMENT_DUE', 'SCHEDULED']) {
     const delivery = { id: 3, sequence: 1, status, type: 'STANDARD', paidAt: status === 'SCHEDULED' ? '2026-09-03' : null,
       total: '195.00', payment: status === 'PAYMENT_DUE' ? { status: 'PENDING', stripeSessionId: 'fixture' } : {status: 'PAID'} };
-    const managed = fulfillmentPanel({ selection: acceptedDelivery, method: 'COMPANY_DELIVERY', deliveries: [delivery] });
+    const managed = fulfillmentPanel({ selection: acceptedDelivery, method: 'COMPANY_DELIVERY',
+      deliveries: [{ ...delivery, pickupAction: status === 'PAYMENT_DUE' ? 'CANCEL_CHECKOUT' : 'TEAM_REVIEW' }] });
     assert.ok(!managed.labels().includes('Change to free pickup'));
     if (status === 'PAYMENT_DUE') assert.ok(managed.labels().includes('Cancel payment attempt'));
     else assert.match(text(managed.render()), /Contact our team/);
@@ -614,9 +616,11 @@ test('existing orders keep their fulfillment actions and new paid or scheduled d
   }
   const partial = { id: 6, sequence: 1, type: 'STANDARD', status: 'PAYMENT_DUE',
     total: '195.00', payment: { status: 'PENDING', netPaidBaseAmount: '75.00' } };
-  const managed = fulfillmentPanel({ selection: acceptedDelivery, method: 'COMPANY_DELIVERY', deliveries: [partial] });
+  const managed = fulfillmentPanel({ selection: acceptedDelivery, method: 'COMPANY_DELIVERY',
+    deliveries: [{ ...partial, payment: null, pickupAction: 'TEAM_REVIEW' }] });
   assert.match(text(managed.render()), /Contact our team/); assert.ok(!managed.labels().includes('Change to free pickup'));
-  assert.ok(fulfillmentPanel({ method: 'COMPANY_DELIVERY', deliveries: [partial] }).labels().includes('Change to free pickup'));
+  assert.ok(fulfillmentPanel({ method: 'COMPANY_DELIVERY', deliveries: [{ ...partial, pickupAction: 'AVAILABLE' }] }).labels().includes('Change to free pickup'));
+  assert.ok(!fulfillmentPanel({ method: 'COMPANY_DELIVERY', deliveries: [partial] }).labels().includes('Change to free pickup'));
 });
 
 test('only staff can switch factory pickup to warehouse pickup during preparation and when ready', async () => {

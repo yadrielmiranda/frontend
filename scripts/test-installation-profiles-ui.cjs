@@ -108,12 +108,18 @@ const retainedAdjustments = () => [
   { serviceId: 54, ruleId: null, type: 'AMOUNT', value: '12' },
   { serviceId: 999, ruleId: 99901, type: 'AMOUNT', value: '2' },
 ];
-function rateFixture(initialServices = catalog(), initialAdjustments = {}, disabled = false, currentProps) {
+async function previewInstallationProfileRates({ adjustments }) {
+  const prices = { '101:7.5': '157.625', 'base:15': '1.1512', '101:0.0001': '150.1251' };
+  return adjustments.map(({ serviceId, ruleId, value }) => ({ serviceId, ruleId,
+    providerRate: ruleId ? '150.125' : '1.001', saleRate: prices[[ruleId ?? 'base', value].join(':')] }));
+}
+function rateFixture(initialServices = catalog(), initialAdjustments = {}, disabled = false, currentProps, preview = previewInstallationProfileRates) {
   let value = structuredClone(initialAdjustments); const changes = [];
   const h = harness('components/installations/installation-profile-rates-editor.tsx', 'InstallationProfileRatesEditor',
     { services: initialServices, adjustments: value, disabled, onChange(next) { value = next; changes.push(structuredClone(next)); h.update({ adjustments: value }); } },
-    pricingMocks, currentProps);
+    { ...pricingMocks, '@/app/api/installations.api': { previewInstallationProfileRates: preview } }, currentProps);
   return { ...h, changes, value: () => value,
+    async settle() { h.render(); await new Promise(resolve => setTimeout(resolve, 220)); },
     names: () => all(h.render(), node => /^((Show|Hide) rates for) /.test(node.props?.['aria-label'] ?? '')).map(node => node.props['aria-label'].replace(/^(Show|Hide) rates for /, '')),
     choose(key, type) { h.select(`profile-rate-type-${key}`, type); },
     row(key) { return h.find(node => node.type === 'tr' && all(node, child => child.props?.id === `profile-rate-type-${key}`).length); },
@@ -137,7 +143,8 @@ function profileFixture(initialProfiles = profiles(), canEdit = true, implementa
     names: () => all(h.render(), node => /^(Edit|View) /.test(node.props?.['aria-label'] ?? '')).map(node => node.props['aria-label'].replace(/^(Edit|View) /, '')),
     rates: () => h.find(node => node.type === 'RatesEditor'),
     async save() { await h.button('Save profile').props.onClick(event()); await flush(); },
-    mountRates() { return rateFixture([], {}, false, () => h.find(node => node.type === 'RatesEditor').props); },
+    mountRates() { return rateFixture([], {}, false, () => h.find(node => node.type === 'RatesEditor').props,
+      implementations.previewInstallationProfileRates); },
   };
 }
 
@@ -163,12 +170,13 @@ test('rate search finds off-page names, descriptions and rule labels without mut
   assert.equal(f.changes.length, 0);
 });
 
-test('collapse, filters and pages retain every hidden adjustment and independent rule mapping', () => {
+test('collapse, filters and pages retain every hidden adjustment and independent rule mapping', async () => {
   const saved = profile(1, { adjustments: retainedAdjustments() });
   const initial = pricing.profileAdjustmentDrafts(saved), services = catalog(), before = structuredClone(services);
   const f = rateFixture(services, initial);
   f.click('Show rates for Service 001');
   f.input('profile-rate-value-1:base', '22.125');
+  await f.settle();
   assert.ok(text(f.row('1:101')).includes('$157.625'), 'Rule uses its own amount, excluding the service percentage');
   f.click('Hide rates for Service 001');
   f.click('Next services page'); f.input('profile-service-search', 'Service 053');
@@ -368,29 +376,51 @@ test('read-only profile users can search and paginate but cannot open or mutate 
   assert.equal(f.requests.length, 0);
 });
 
-test('rate previews round exact half steps like backend Decimal and leave incomplete input unresolved', () => {
-  const cases = [
-    [1.001, 'PERCENT', '15', 1.1512],
-    [1.15, 'PERCENT', '0.1', 1.1512],
-    [1.1438, 'PERCENT', '75', 2.0017],
-    [1.001, 'PERCENT', '-5', 0.951],
-    [0.0001, 'PERCENT', '-50', 0.0001],
-    [0.0001, 'PERCENT', '49.9999', 0.0001],
-    [0.0001, 'PERCENT', '50', 0.0002],
-    [100.1234, 'AMOUNT', '0.0001', 100.1235],
-    [0, 'AMOUNT', '0.1234', 0.1234],
-    [99999999.9999, 'PERCENT', '999999.9999', 1000099999898.9999],
-  ];
-  for (const [base, type, value, expected] of cases) {
-    assert.equal(pricing.adjustedProfileRate(base, { serviceId: 1, ruleId: null, type, value }), expected, `${base} ${type} ${value}`);
-  }
+test('preview shows the returned rates and ignores incomplete edits and late responses', async () => {
+  const pending = deferred(), calls = [];
+  const f = rateFixture([service(1, { baseRate: '1.0010' })], {}, false, undefined, async body => {
+    calls.push(body);
+    if (calls.length === 1) return pending.promise;
+    if (calls.length === 2) return previewInstallationProfileRates(body);
+    throw new Error('Preview unavailable');
+  });
+  const displayed = () => text(all(f.row('1:base'), node => node.type === 'td').at(-1));
+  f.click('Show rates for Service 001'); f.choose('1:base', 'PERCENT');
   for (const value of ['', '-', '1.', 'NaN', 'Infinity', '1e1000', '0.12345']) {
-    assert.equal(pricing.adjustedProfileRate(1.001, { serviceId: 1, ruleId: null, type: 'PERCENT', value }), null, value);
+    f.input('profile-rate-value-1:base', value);
+    assert.equal(displayed(), '—', value);
   }
-  const f = rateFixture([service(1, { baseRate: '1.0010' })]);
-  f.click('Show rates for Service 001'); f.choose('1:base', 'PERCENT'); f.input('profile-rate-value-1:base', '15');
+  f.input('profile-rate-value-1:base', '12'); await f.settle();
+  f.input('profile-rate-value-1:base', '15'); await f.settle();
+  assert.deepEqual(calls.map(item => item.adjustments), [12, 15].map(value => [
+    { serviceId: 1, ruleId: null, type: 'PERCENT', value },
+  ]));
+  pending.resolve([{ serviceId: 1, ruleId: null, providerRate: '1.001', saleRate: '9.1234' }]);
+  await pending.promise; await Promise.resolve(); await Promise.resolve();
   assert.equal(text(all(f.row('1:base'), node => node.type === 'td').at(-1)), '$1.1512');
   assert.equal(text(all(f.row('1:101'), node => node.type === 'td').at(-1)), '$150.125');
+  f.input('profile-rate-value-1:base', '20');
+  assert.equal(displayed(), '—');
+  await f.settle(); assert.equal(displayed(), '—');
+  f.choose('1:base', 'BASE'); assert.equal(displayed(), '$1.001');
+});
+
+test('the editor previews only the visible legacy tariff using its original profile and no save', async () => {
+  const sent = [];
+  const api = load('app/api/installations.api.ts', { './_base': { async apiFetch(url, options) {
+    sent.push({ url, options });
+    return [{ serviceId: 53, ruleId: 5302, providerRate: '200.0000', saleRate: '190.0000' }];
+  } } });
+  const f = profileFixture([profile(1, { adjustments: retainedAdjustments() })], true, api);
+  f.click('Edit Profile 001');
+  const rates = f.mountRates();
+  rates.input('profile-service-search', 'Service 053'); rates.click('Show rates for Service 053');
+  await rates.settle();
+  assert.deepEqual(sent, [{ url: '/api/installation-price-profiles/preview-rates', options: {
+    method: 'POST', body: { profileId: 1, adjustments: [{ serviceId: 53, ruleId: 5302, type: 'PERCENT', value: -5 }] },
+  } }]);
+  assert.ok(text(rates.row('53:5302')).includes('$190.00'));
+  assert.equal(f.requests.length, 0);
 });
 
 test('percentage and amount storage limits are validated separately before saving', async () => {
@@ -439,6 +469,7 @@ test('four-decimal independent increases survive JSON save and reopen without mo
   const reopened = profileFixture([JSON.parse(JSON.stringify(persisted))], true, {}, services);
   reopened.click('Edit Profile 001'); const reopenedRates = reopened.mountRates();
   reopenedRates.click('Show rates for Service 001');
+  await reopenedRates.settle();
   assert.equal(reopenedRates.control('profile-rate-value-1:base').props.value, '15');
   assert.equal(reopenedRates.control('profile-rate-value-1:101').props.value, '0.0001');
   assert.equal(text(all(reopenedRates.row('1:base'), node => node.type === 'td').at(-1)), '$1.1512');

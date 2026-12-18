@@ -30,6 +30,7 @@ function harness(kind, options = {}) {
   const states = [], refs = [], modules = new Map(), calls = [];
   let si = 0, ri = 0;
   const hooks = {
+    useEffect() {},
     useState(initial) { const i = si++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },
     useRef(initial) { const i = ri++; return refs[i] ??= { current: initial }; },
   };
@@ -46,7 +47,7 @@ function harness(kind, options = {}) {
       if (id === 'next/link') return { default: 'a' };
       if (id === 'lucide-react' || id.startsWith('@/components/ui/')) return ui;
       if (id === '@/contexts/AuthContext') return { useAuth: () => auth };
-      if (id === '@/app/api/materials.api') return api;
+      if (id === '@/app/api/materials.api' || id === '@/app/api/technician-warehouse.api') return api;
       if (id === '@/app/api/warehouse.api') return { warehouseRequestKey: () => 'withdrawal-key' };
       if (id === '@/app/api/_base') return { isApiError: error => Number.isInteger(error?.status) };
       if (id === '@/components/material-product-image') return { MaterialProductImage: 'MaterialProductImage' };

@@ -23,6 +23,8 @@ function loader({ hooks, api = {}, auth = authenticated() } = {}) {
     const compiled = ts.transpileModule(fs.readFileSync(filename, 'utf8'), { fileName: filename, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
     const module = { exports: {} };
     const customRequire = id => {
+      if (id === './use-material-quote' && !api.materialQuote)
+        return { ...load('app/warehouse/materials/use-material-quote.ts'), ...require('./material-quote-fixture.cjs') };
       if (id === 'react') return hooks ? { ...React, ...hooks } : React;
       if (id === 'react/jsx-runtime') return require(id);
       if (id === 'next/link') return { __esModule: true, default: ({ children, href }) => React.createElement('a', { href }, children) };
@@ -40,7 +42,9 @@ function loader({ hooks, api = {}, auth = authenticated() } = {}) {
       if (!resolved) throw new Error(`Unresolved: ${id}`);
       return load(path.relative(root, resolved));
     };
-    new Function('require', 'module', 'exports', compiled)(customRequire, module, module.exports);
+    if (filename.endsWith('use-material-quote.ts')) {
+      new Function('require', 'module', 'exports', 'setTimeout', 'clearTimeout', compiled)(customRequire, module, module.exports, fn => setImmediate(fn), clearImmediate);
+    } else new Function('require', 'module', 'exports', compiled)(customRequire, module, module.exports);
     cache.set(filename, module.exports); return module.exports;
   }
   return load;
@@ -209,6 +213,28 @@ test('creating a barcode-free product preserves explicit package contents and ze
   assert.equal(saved.baseUnitId, 1); assert.equal(saved.purchaseUnitId, 2); assert.equal('quantity' in saved, false); assert.equal('cost' in saved, false);
 });
 
+test('purchase hints display only the last server preview without saving inventory', async () => {
+  const pending = [];
+  const h = controlled('app/warehouse/materials/material-stock-actions.tsx', 'MaterialStockActions',
+    { product, stores: [store], action: 'receive', onSaved: async () => {} },
+    { previewMaterialReceipt: body => new Promise(resolve => pending.push({ body, resolve })) }, authenticated(), { effects: true });
+  const change = (label, value) => field(h.render(), label).props.onChange({ target: { value } });
+  const hint = () => nodes(h.render(), e => e.props?.label === 'Cost per received package')[0].props.hint;
+  change('Quantity in this presentation', '3');
+  change('Cost per received package', '8.15');
+  assert.equal(hint(), undefined); await tick();
+  change('Quantity in this presentation', '2');
+  assert.equal(hint(), undefined); await tick();
+  assert.deepEqual(pending.map(p => p.body), [{ quantity: 3, costPerPackage: 8.15 }, { quantity: 2, costPerPackage: 8.15 }]);
+  pending[1].resolve({ totalCost: '16.30' }); await tick();
+  assert.equal(hint(), 'Purchase total: $16.30');
+  pending[0].resolve({ totalCost: '24.45' }); await tick();
+  assert.equal(hint(), 'Purchase total: $16.30');
+  change('Cost per received package', '');
+  assert.equal(hint(), undefined);
+  h.dispose();
+});
+
 test('receipts send package quantity and cost, never redefine package contents', async () => {
   let saved;
   const h = controlled('app/warehouse/materials/material-stock-actions.tsx', 'MaterialStockActions', { product, stores: [store], action: 'receive', onSaved: async () => {} }, { receiveMaterial: async body => { saved = body; } });
@@ -255,6 +281,48 @@ function fillCustomerOrder(h) {
   let tree = h.render(); nodes(tree, e => text(e) === 'Add to cart' && e.props?.onClick)[0].props.onClick(); tree = h.render();
   return tree;
 }
+
+test('a changed cart accepts only its latest quote, including the comparison at the edited quantity', async () => {
+  const requests = [], saved = [];
+  const h = controlled('app/materials/materials-catalog-client.tsx', 'MaterialsCatalogClient', { initial: catalogFixture() }, {
+    materialQuote: body => new Promise(resolve => requests.push({ body, resolve })),
+    createCustomerMaterialOrder: async body => { saved.push(body); throw new Error('Response lost'); },
+  }, authenticated(), { effects: true });
+  const change = value => nodes(h.render(), e => e.props?.['aria-label'] === 'Quantity for White caulking Tube')[0].props.onChange({ target: { value } });
+  const quote = (quantity, subtotalCents, taxAmountCents, totalCents, previousTotal) => ({
+    taxRate: '8', subtotalCents, taxAmountCents, totalCents, previousTotal,
+    lines: [{ presentationId: 1, quantity, unitPriceCents: 700, lineTotalCents: subtotalCents }],
+  });
+  submit(fillCustomerOrder(h)); await tick();
+  assert.equal(saved.length, 0);
+  assert.deepEqual(requests[0].body, { shownTaxRate: '7', lines: [{ presentationId: 1, quantity: 1, shownUnitPrice: 6 }] });
+  change('2'); submit(h.render()); await tick();
+  requests[1].resolve(quote(2, 1400, 112, 1512, '12.84')); await tick();
+  const review = () => {
+    const el = nodes(h.render(), e => e.type?.name === 'MaterialPriceReview')[0];
+    return text(el.type(el.props));
+  };
+  assert.match(review(), /\$12\.84.*\$15\.12/);
+  requests[0].resolve(quote(1, 700, 56, 756, '6.42')); await tick();
+  assert.match(review(), /\$12\.84.*\$15\.12/);
+  const previousForm = h.render();
+  change('3'); submit(h.render()); submit(previousForm); await tick();
+  assert.equal(saved.length, 0);
+  assert.doesNotMatch(text(h.render()), /\$15\.12/);
+  assert.deepEqual(requests[2].body, { shownTaxRate: '8', previousTaxRate: '7',
+    lines: [{ presentationId: 1, quantity: 3, shownUnitPrice: 7, previousUnitPrice: 6 }] });
+  requests[2].resolve(quote(3, 2100, 168, 2268, '19.26')); await tick();
+  assert.match(review(), /\$19\.26.*\$22\.68/);
+  assert.match(text(h.render()), /Accept and continue to payment/);
+  submit(h.render()); await tick();
+  assert.equal(saved[0].expectedTotalCents, 2268);
+  assert.equal(saved[0].expectedTaxRate, '8');
+  assert.deepEqual(saved[0].lines, [{ presentationId: 1, quantity: 3, expectedUnitPriceCents: 700 }]);
+  nodes(h.render(), e => e.props?.onClick && text(e) === 'Retry same order')[0].props.onClick(); await tick();
+  assert.deepEqual(saved[0], saved[1]);
+  assert.equal(requests.length, 3);
+  h.dispose();
+});
 
 test('account checkout shows existing contact details and sends cart prices without personal data', async () => {
   let saved; const checkoutTokens = [], redirects = [];
@@ -765,7 +833,7 @@ test('unmounted customer fields ignore search completion and previously rendered
 });
 
 function directSaleHarness(api, auth = authenticated()) {
-  const h = controlled('app/warehouse/materials/material-sales-client.tsx', 'MaterialSalesClient', { initial: [], catalog: catalogFixture(), stores: [store] }, api, auth);
+  const h = controlled('app/warehouse/materials/material-sales-client.tsx', 'MaterialSalesClient', { initial: [], catalog: catalogFixture(), stores: [store] }, api, auth, { effects: !!api.materialQuote });
   const parentRender = h.render;
   let customerFields;
   // Render the shared controlled child with its own hooks, as React does. The
@@ -797,6 +865,33 @@ async function chooseRegistered(h) {
   nodes(h.render(), e => e.type === 'button' && text(e).includes(registeredCustomer.email))[0].props.onClick();
 }
 
+test('warehouse sale waits for server totals and retries failed or mismatched quotes without creating a draft', async () => {
+  let calls = 0;
+  const saved = [], staff = { id: 10, role: { name: 'operator' } };
+  const h = directSaleHarness({
+    materialQuote: async () => {
+      if (++calls === 1) throw new Error('Quote unavailable');
+      return { taxRate: '7', subtotalCents: 600, taxAmountCents: 42, totalCents: 642,
+        lines: [{ presentationId: 1, quantity: calls === 2 ? 2 : 1, unitPriceCents: 600, lineTotalCents: 600 }] };
+    },
+    createMaterialSale: async body => { saved.push(body); return sale; },
+  }, { ...authenticated(), user: staff, revalidate: async () => staff });
+  setDirectField(h, 'Customer name', 'Buyer');
+  createDirectSale(h); await tick();
+  for (let i = 0; i < 2; i++) {
+    createDirectSale(h);
+    assert.equal(saved.length, 0);
+    nodes(h.render(), e => e.props?.onClick && text(e) === 'Refresh')[0].props.onClick();
+    createDirectSale(h); await tick();
+  }
+  assert.equal(saved.length, 0);
+  assert.match(text(h.render()), /\$6\.42/);
+  createDirectSale(h); await tick();
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].expectedTotalCents, 642);
+  h.dispose();
+});
+
 test('unregistered direct sale accepts manual contact data without creating or requiring an account', async () => {
   let saved;
   const h = directSaleHarness({ createMaterialSale: async body => { saved = body; return sale; } });
@@ -827,7 +922,7 @@ test('warehouse draft recovers from a lost response and requires price approval 
     submitted.push(body);
     if (submitted.length === 1) throw new Error('Response lost');
     if (submitted.length === 2) throw Object.assign(new Error('Prices changed'), { status: 409, data: {
-      code: 'MATERIAL_PRICES_CHANGED', message: 'Prices changed', lines: [{ presentationId: 1, unitPriceCents: 700 }],
+      code: 'MATERIAL_PRICES_CHANGED', message: 'Prices changed', lines: [{ presentationId: 1, quantity: 1, unitPriceCents: 700 }],
       taxRate: '8', subtotalCents: 700, taxAmountCents: 56, totalCents: 756,
     } });
     return { ...sale, status: 'DRAFT', total: '7.56' };

@@ -26,7 +26,7 @@ import { OrderStatusBadge } from "@/components/orders/order-status-badge";
 import { fulfillmentStatus, OrderFulfillmentStatus, visibleOrderStatus } from "@/components/orders/order-fulfillment-status";
 import { getEstimateCostColumns } from "@/components/estimates/estimate-cost-columns";
 import type { DataTableDateRangeValue, DataTableTextSearch } from "@/components/data-table";
-import { hasFactoryPo, isPendingPoOrder } from "@/lib/order-po";
+import { hasFactoryPo } from "@/lib/order-po";
 
 export function getOrderColumns({
   canEdit,
@@ -131,7 +131,7 @@ export function getOrderColumns({
       header: spanish ? "PO de fábrica" : "Factory PO",
       cell: ({ row }) => row.original.poNumber?.trim() || "—",
       filterFn: (row, columnId, filter: string | DataTableTextSearch, addMeta) => {
-        if (filter === "pending") return isPendingPoOrder(row.original);
+        if (filter === "pending") return row.original.pendingFactoryPo === true;
         if (filter === "missing") return !hasFactoryPo(row.original);
         if (filter === "assigned") return hasFactoryPo(row.original);
         return typeof filter === "object" && filterFns.includesString(row, columnId, filter.text, addMeta);

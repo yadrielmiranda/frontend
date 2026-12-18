@@ -13,7 +13,7 @@ import { MaterialField, MaterialNotice, MaterialScan, MaterialSubmit, materialIn
 import { materialPublicSaleStatus } from "./material-sale-status";
 import { emptyMaterialSaleCustomer, materialSaleCustomerInput, MaterialSaleCustomerFields } from "./material-sale-customer-fields";
 import { allowsMaterialDailyOperation, materialFullPackagesOnlyMessage } from "./material-operation-policy";
-import { MaterialPriceReview, useMaterialPricing } from "./material-pricing";
+import { MaterialPriceReview, quotedMoney, useMaterialPricing } from "./material-pricing";
 
 type DraftLine = { presentationId: number; productName: string; presentationName: string; quantity: number; unitPrice: number };
 type SaleBody = { storeId: number; note?: string } & MaterialSaleCustomerInput & MaterialOrderInput;
@@ -23,7 +23,6 @@ export function MaterialSalesClient({ initial, catalog, stores }: { initial: Mat
   const [sales, setSales] = useState(initial), [creating, setCreating] = useState(false), [search, setSearch] = useState("");
   const [orderSearch, setOrderSearch] = useState(""), [appliedOrderSearch, setAppliedOrderSearch] = useState("");
   const [lines, setLines] = useState<DraftLine[]>([]);
-  const pricing = useMaterialPricing(lines, setLines, catalog.taxRate);
   const [form, setForm] = useState({ storeId: "", note: "" });
   const [customerSelection, setCustomerSelection] = useState(emptyMaterialSaleCustomer);
   const [validationError, setValidationError] = useState("");
@@ -38,6 +37,7 @@ export function MaterialSalesClient({ initial, catalog, stores }: { initial: Mat
   draftOpen.current = creating;
   liveStaff.current = { id: user?.id, role: user?.role?.name };
   const locked = task.busy || Boolean(unconfirmedSale) || Boolean(savedSale);
+  const pricing = useMaterialPricing(lines, setLines, catalog.taxRate, `${user?.id}:${user?.role?.name}`, locked || !creating);
   const update = (key: keyof typeof form, value: string) => setForm(current => ({ ...current, [key]: value }));
   function add(line: Omit<DraftLine, "quantity">) {
     if (creatingRef.current || pendingSale.current || savedSaleRef.current) return;
@@ -103,7 +103,8 @@ export function MaterialSalesClient({ initial, catalog, stores }: { initial: Mat
   });
   return <div className="space-y-5"><div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-xl font-semibold">Material sales</h2><p className="mt-1 text-sm text-muted-foreground">Reserve materials, collect payment and record delivery.</p></div><div className="flex flex-wrap gap-2"><Button asChild variant="outline"><Link href="/materials" target="_blank">Open catalog</Link></Button><Button asChild variant="outline"><Link href="/warehouse/materials">Materials</Link></Button><Button disabled={locked} onClick={() => { if (creatingRef.current || pendingSale.current || savedSaleRef.current) return; task.clear(); draftGeneration.current++; draftOpen.current = !draftOpen.current; setCreating(draftOpen.current); }}>{creating ? "Close new sale" : "New sale"}</Button></div></div><MaterialNotice error={task.error} success={task.success} />
     {creating && <section className={materialPanelClass}><h3 className="font-semibold">New sale</h3>
-      <MaterialNotice error={validationError} />
+      <MaterialNotice error={validationError || pricing.error} />
+      {pricing.error && <Button type="button" variant="outline" disabled={locked} onClick={pricing.refresh}>Refresh</Button>}
       {unconfirmedSale && <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm"><p>We could not confirm whether this sale was saved. Retry the same sale before starting another one.</p><Button type="button" disabled={task.busy} onClick={() => { if (pendingSale.current) saveSale(pendingSale.current); }}>Retry same sale</Button></div>}
       {savedSale && <div className="space-y-3 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm"><p>Sale {savedSale.code} was saved.</p><Button asChild><Link href={`/warehouse/materials/sales/${savedSale.id}`}>Open saved sale</Link></Button></div>}
       <MaterialScan disabled={locked} onScan={scanPresentation} />
@@ -112,21 +113,23 @@ export function MaterialSalesClient({ initial, catalog, stores }: { initial: Mat
         const customerInput = materialSaleCustomerInput(customerSelection);
         if (!customerInput) { setValidationError(customerSelection.mode === "registered" ? "Select a registered customer before creating the sale." : "Enter the customer's name before creating the sale."); return; }
         if (!Number.isInteger(Number(form.storeId)) || Number(form.storeId) <= 0 || !lines.length || lines.some(line => !Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > 1000000)) { setValidationError("Choose a store and add materials with valid quantities."); return; }
-        saveSale({ ...customerInput, storeId: Number(form.storeId), note: form.note.trim() || undefined, ...pricing.orderInput() });
+        const input = pricing.orderInput();
+        if (!input) return;
+        saveSale({ ...customerInput, storeId: Number(form.storeId), note: form.note.trim() || undefined, ...input });
       }}><fieldset disabled={locked} className="min-w-0 space-y-5">
         <MaterialField label="Store for fulfillment"><select required className={materialInputClass} value={form.storeId} onChange={event => update("storeId", event.target.value)}><option value="">Select a store</option>{stores.filter(s => s.isActive).map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></MaterialField>
         <MaterialSaleCustomerFields value={customerSelection} disabled={locked} onChange={selection => { if (creatingRef.current || pendingSale.current || savedSaleRef.current) return; setCustomerSelection(selection); setValidationError(""); }} />
-        <div className="space-y-3"><MaterialField label="Find a product"><Input placeholder="Search materials available for sale" value={search} onChange={event => setSearch(event.target.value)} /></MaterialField><div className="max-h-64 space-y-2 overflow-y-auto rounded-lg border p-3">{products.map(product => <div key={product.id} className="space-y-2 border-b py-2 last:border-0"><p className="text-sm font-medium">{product.name}</p><div className="flex flex-wrap gap-2">{product.presentations.map(p => <Button type="button" key={p.id} variant="outline" size="sm" onClick={() => add({ presentationId: p.id, productName: product.name, presentationName: p.name, unitPrice: Number(p.salePrice) })}>{p.name} · {money(pricing.prices.get(p.id) ?? p.salePrice)}</Button>)}</div></div>)}{!products.length && <p className="text-sm text-muted-foreground">No sale presentations found. Enable products and set presentation prices in Materials.</p>}</div></div>
-        <div className="divide-y">{lines.map(line => <div key={line.presentationId} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center"><div className="min-w-0 flex-1 text-sm"><p className="font-medium">{line.productName}</p><p className="text-muted-foreground">{line.presentationName} · {money(line.unitPrice)} each</p></div><Input className="w-24" aria-label={`Quantity of ${line.productName} ${line.presentationName}`} required type="number" min={1} max={1000000} step={1} value={line.quantity || ""} onChange={event => setLines(current => current.map(l => l.presentationId === line.presentationId ? { ...l, quantity: Number(event.target.value) } : l))} /><span className="w-24 text-right text-sm">{money(line.unitPrice * line.quantity)}</span><Button type="button" size="sm" variant="outline" onClick={() => pricing.removeLine(line.presentationId)}>Remove</Button></div>)}</div>
+        <div className="space-y-3"><MaterialField label="Find a product"><Input placeholder="Search materials available for sale" value={search} onChange={event => setSearch(event.target.value)} /></MaterialField><div className="max-h-64 space-y-2 overflow-y-auto rounded-lg border p-3">{products.map(product => <div key={product.id} className="space-y-2 border-b py-2 last:border-0"><p className="text-sm font-medium">{product.name}</p><div className="flex flex-wrap gap-2">{product.presentations.map(p => <Button type="button" key={p.id} variant="outline" size="sm" onClick={() => add({ presentationId: p.id, productName: product.name, presentationName: p.name, unitPrice: Number(p.salePrice) })}>{p.name} · {quotedMoney(pricing.prices.get(p.id) ?? p.salePrice)}</Button>)}</div></div>)}{!products.length && <p className="text-sm text-muted-foreground">No sale presentations found. Enable products and set presentation prices in Materials.</p>}</div></div>
+        <div className="divide-y">{lines.map(line => <div key={line.presentationId} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center"><div className="min-w-0 flex-1 text-sm"><p className="font-medium">{line.productName}</p><p className="text-muted-foreground">{line.presentationName} · {money(line.unitPrice)} each</p></div><Input className="w-24" aria-label={`Quantity of ${line.productName} ${line.presentationName}`} required type="number" min={1} max={1000000} step={1} value={line.quantity || ""} onChange={event => setLines(current => current.map(l => l.presentationId === line.presentationId ? { ...l, quantity: Number(event.target.value) } : l))} /><span className="w-24 text-right text-sm">{quotedMoney(pricing.lineTotals.get(line.presentationId) ?? null)}</span><Button type="button" size="sm" variant="outline" onClick={() => pricing.removeLine(line.presentationId)}>Remove</Button></div>)}</div>
         <MaterialField label="Note (optional)"><textarea className={materialInputClass + " h-20"} maxLength={1000} value={form.note} onChange={event => update("note", event.target.value)} /></MaterialField>
         <div className="space-y-1 text-right text-sm">
-          <p>Subtotal: {money(pricing.subtotal)}</p>
-          <p>Sales tax ({pricing.taxRate}%): {money(pricing.tax)}</p>
-          <p className="text-lg font-semibold">Total: {money(pricing.total)}</p>
+          <p>Subtotal: {quotedMoney(pricing.subtotal)}</p>
+          <p>Sales tax ({pricing.taxRate}%): {quotedMoney(pricing.tax)}</p>
+          <p className="text-lg font-semibold">Total: {quotedMoney(pricing.total)}</p>
         </div>
         <p className="text-xs text-muted-foreground">Review the saved sale before confirming its reservation. Full payment is required before delivery. Stock is checked at confirmation.</p>
         {pricing.review && <MaterialPriceReview previous={pricing.review} lines={lines} taxRate={pricing.taxRate} />}
-        <div className="flex justify-end"><MaterialSubmit busy={task.busy} disabled={locked || !materialSaleCustomerInput(customerSelection) || !lines.length || lines.some(l => !Number.isInteger(l.quantity) || l.quantity < 1 || l.quantity > 1000000)}>
+        <div className="flex justify-end"><MaterialSubmit busy={task.busy} disabled={locked || !pricing.ready || !materialSaleCustomerInput(customerSelection) || !lines.length || lines.some(l => !Number.isInteger(l.quantity) || l.quantity < 1 || l.quantity > 1000000)}>
           {pricing.review ? "Accept and create sale for review" : "Create sale for review"}
         </MaterialSubmit></div>
         </fieldset>

@@ -16,7 +16,7 @@ import type { WarehouseStore } from "@/app/api/warehouse.api";
 import { emptyMaterialSaleCustomer, materialSaleCustomerInput, MaterialSaleCustomerFields } from "@/app/warehouse/materials/material-sale-customer-fields";
 import { errorText, MaterialField, MaterialNotice, MaterialSubmit, materialInputClass, money, quantity, useMaterialAction } from "@/app/warehouse/materials/materials-shared";
 import { allowsMaterialDailyOperation } from "@/app/warehouse/materials/material-operation-policy";
-import { MaterialPriceReview, useMaterialPricing } from "@/app/warehouse/materials/material-pricing";
+import { MaterialPriceReview, quotedMoney, useMaterialPricing } from "@/app/warehouse/materials/material-pricing";
 
 type Product = MaterialCatalog["products"][number];
 type Presentation = Product["presentations"][number];
@@ -67,7 +67,6 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
   const [amounts, setAmounts] = useState<Record<number, number>>({});
   const [detail, setDetail] = useState<Product | null>(null);
   const [cartOpen, setCartOpen] = useState(false), [cart, setCart] = useState<CartLine[]>([]);
-  const pricing = useMaterialPricing(cart, setCart, initial.taxRate);
   const [addedMessage, setAddedMessage] = useState("");
   const [unconfirmedOrder, setUnconfirmedOrder] = useState<OrderBody | null>(null);
   const [knownOrder, setKnownOrder] = useState<KnownOrder | null>(null);
@@ -79,6 +78,7 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
   const pendingAccountId = useRef<number | null>(null);
   const resultsTop = useRef<HTMLDivElement | null>(null);
   const locked = task.busy || !authReady || Boolean(unconfirmedOrder) || Boolean(knownOrder) || Boolean(unconfirmedSale) || Boolean(savedSale);
+  const pricing = useMaterialPricing(cart, setCart, initial.taxRate, `${user?.id}:${user?.role?.name}`, locked);
   const customerName = [user?.firstName, user?.lastName].filter(Boolean).join(" ").trim() || user?.username;
   const itemCount = cart.reduce((sum, line) => sum + (Number.isInteger(line.quantity) && line.quantity > 0 ? line.quantity : 0), 0);
   const totalPages = Math.max(1, Math.ceil(catalog.total / catalog.pageSize));
@@ -357,7 +357,7 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
 
   const saved = knownOrder ?? savedSale;
   const subtotal = saved?.subtotal ?? pricing.subtotal;
-  const invalid = !cart.length || cart.length > MAX_CART_LINES || cart.some(line => !Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > Math.min(line.availableQuantity, MAX_QUANTITY));
+  const invalid = !pricing.ready || !cart.length || cart.length > MAX_CART_LINES || cart.some(line => !Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > Math.min(line.availableQuantity, MAX_QUANTITY));
 
   return <div className={`mx-auto max-w-7xl space-y-6 ${itemCount ? "pb-24" : "pb-8"}`}>
     <header className="flex flex-wrap items-start justify-between gap-5">
@@ -372,6 +372,7 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
             <form aria-label={isStaff ? "Prepare materials sale" : "Place materials order"} className="space-y-5" onSubmit={event => {
               event.preventDefault(); if (invalid || locked || !authReady) return;
               const input = pricing.orderInput();
+              if (!input) return;
               if (isStaff) {
                 const customerInput = materialSaleCustomerInput(saleCustomer);
                 if (!customerInput) { setSaleError("Select a registered customer or enter the customer's name."); return; }
@@ -383,9 +384,9 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
                 {!cart.length && <div className="space-y-3 rounded-xl bg-slate-50 px-5 py-10 text-center"><ShoppingCart className="mx-auto size-8 text-slate-400" /><p className="font-medium">{isStaff ? "No materials selected" : "Your cart is empty"}</p><p className="text-sm text-muted-foreground">Add a tube, a box or the package {isStaff ? "your customer needs" : "you need"}.</p><Button type="button" variant="outline" onClick={() => setCartOpen(false)}>{isStaff ? "Browse materials" : "Continue shopping"}</Button></div>}
                 <div className="divide-y">{cart.map(line => <div key={line.presentationId} className="flex gap-3 py-4 first:pt-0">
                   <MaterialProductImage imageUrl={line.imageUrl} name={line.productName} className="h-16 w-16 shrink-0 rounded-lg" sizes="64px" compact />
-                  <div className="min-w-0 flex-1 space-y-2 text-sm"><p className="break-words font-medium text-slate-950">{line.productName}</p><p className="text-xs text-muted-foreground">{line.presentationName} · {money(line.unitPrice)} each</p><div className="flex items-center gap-2"><Input className="w-20" aria-label={`Quantity for ${line.productName} ${line.presentationName}`} required type="number" min={1} max={line.availableQuantity} step={1} value={line.quantity || ""} onChange={event => setCart(current => current.map(l => l.presentationId === line.presentationId ? { ...l, quantity: Number(event.target.value) } : l))} /><span className="ml-auto whitespace-nowrap font-medium">{money(line.unitPrice * line.quantity)}</span><Button variant="ghost" size="icon" type="button" aria-label={`Remove ${line.productName} ${line.presentationName}`} onClick={() => pricing.removeLine(line.presentationId)}><Trash2 className="size-4" /></Button></div>{line.quantity > line.availableQuantity && <p className="text-xs text-red-700">{line.availableQuantity ? `Only ${quantity(line.availableQuantity)} available. Update the quantity to continue.` : "This package is currently unavailable. Remove it to continue."}</p>}</div>
+                  <div className="min-w-0 flex-1 space-y-2 text-sm"><p className="break-words font-medium text-slate-950">{line.productName}</p><p className="text-xs text-muted-foreground">{line.presentationName} · {money(line.unitPrice)} each</p><div className="flex items-center gap-2"><Input className="w-20" aria-label={`Quantity for ${line.productName} ${line.presentationName}`} required type="number" min={1} max={line.availableQuantity} step={1} value={line.quantity || ""} onChange={event => setCart(current => current.map(l => l.presentationId === line.presentationId ? { ...l, quantity: Number(event.target.value) } : l))} /><span className="ml-auto whitespace-nowrap font-medium">{quotedMoney(pricing.lineTotals.get(line.presentationId) ?? null)}</span><Button variant="ghost" size="icon" type="button" aria-label={`Remove ${line.productName} ${line.presentationName}`} onClick={() => pricing.removeLine(line.presentationId)}><Trash2 className="size-4" /></Button></div>{line.quantity > line.availableQuantity && <p className="text-xs text-red-700">{line.availableQuantity ? `Only ${quantity(line.availableQuantity)} available. Update the quantity to continue.` : "This package is currently unavailable. Remove it to continue."}</p>}</div>
                 </div>)}</div>
-                <dl className="space-y-2 border-t pt-4 text-sm"><div className="flex justify-between"><dt>Subtotal</dt><dd>{money(subtotal)}</dd></div><div className="flex justify-between text-muted-foreground"><dt>Sales tax ({saved?.taxRate ?? pricing.taxRate}%)</dt><dd>{money(saved?.taxAmount ?? pricing.tax)}</dd></div><div className="flex justify-between border-t pt-3 text-lg font-semibold"><dt>Total</dt><dd>{money(saved?.total ?? pricing.total)}</dd></div></dl>
+                <dl className="space-y-2 border-t pt-4 text-sm"><div className="flex justify-between"><dt>Subtotal</dt><dd>{quotedMoney(subtotal)}</dd></div><div className="flex justify-between text-muted-foreground"><dt>Sales tax ({saved?.taxRate ?? pricing.taxRate}%)</dt><dd>{quotedMoney(saved?.taxAmount ?? pricing.tax)}</dd></div><div className="flex justify-between border-t pt-3 text-lg font-semibold"><dt>Total</dt><dd>{quotedMoney(saved?.total ?? pricing.total)}</dd></div></dl>
                 {isStaff ? authReady && <div className="space-y-4 border-t pt-4">
                   <MaterialSaleCustomerFields key={`${expectedViewer.id}:${expectedViewer.role}`} value={saleCustomer} disabled={locked} onChange={value => { if (!creatingSale.current && !pendingSale.current && !savedSaleRef.current) { setSaleCustomer(value); setSaleError(""); } }} />
                   <MaterialField label="Store for fulfillment"><select required className={materialInputClass} value={storeId} onChange={event => setStoreId(event.target.value)}><option value="">Select a store</option>{activeStores.map(store => <option key={store.id} value={store.id}>{store.name}</option>)}</select></MaterialField>
@@ -403,7 +404,7 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
                   {pricing.review && <Button type="button" variant="outline" onClick={() => setCartOpen(false)}>{isStaff ? "Browse materials" : "Continue shopping"}</Button>}
                 </div>}
               </fieldset>
-              <MaterialNotice error={task.error || (isStaff ? saleError : paymentError)} success={task.success} />
+              <MaterialNotice error={task.error || (isStaff ? saleError : paymentError) || pricing.error} success={task.success} />
               {isStaff && unconfirmedSale && <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><p>We could not confirm whether this sale was saved. Retry the same sale before starting another one.</p><Button type="button" disabled={task.busy || !authReady} onClick={() => { if (pendingSale.current) saveSale(pendingSale.current); }}>Retry same sale</Button></div>}
               {isStaff && authReady && savedSale && <div className="space-y-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm"><p>Sale {savedSale.code} was saved for review.</p><Button type="button" disabled={task.busy} onClick={openSavedSale}>Open saved sale</Button></div>}
               {!isStaff && unconfirmedOrder && <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><p>We could not confirm whether your order was saved. Retry the same order to retrieve its status without creating another reservation.</p><Button type="button" disabled={task.busy || !authReady} onClick={() => placeOrder(unconfirmedOrder)}>Retry same order</Button></div>}
@@ -417,7 +418,7 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
                   {orderPath(knownOrder) && <Button type="button" variant="outline" asChild><Link href={orderPath(knownOrder)!}>View order</Link></Button>}
                 </div>
               </div>}
-              {(task.error || paymentError || saleError) && !unconfirmedOrder && !knownOrder && !unconfirmedSale && !savedSale && <Button type="button" variant="outline" disabled={task.busy || !authReady} onClick={refreshAvailability}>Refresh availability</Button>}
+              {(task.error || paymentError || saleError || pricing.error) && !unconfirmedOrder && !knownOrder && !unconfirmedSale && !savedSale && <Button type="button" variant="outline" disabled={task.busy || !authReady} onClick={refreshAvailability}>Refresh availability</Button>}
             </form>
           </div>
         </SheetContent>
@@ -452,7 +453,7 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
     {!catalogError && !catalog.products.length && <div className="rounded-2xl border bg-white px-6 py-14 text-center"><Search className="mx-auto mb-3 size-8 text-slate-400" /><h2 className="font-semibold">{catalog.total ? "No products on this page" : hasFilters ? "No matching materials" : "Materials are coming soon"}</h2>{catalog.total ? <Button className="mt-4" variant="outline" disabled={locked || loadingCatalog} onClick={() => void loadCatalog({ ...query, page: 1 })}>Back to first page</Button> : <p className="mt-2 text-sm text-muted-foreground">{hasFilters ? "Try a different search or clear your filters." : "Check back for products available for pickup."}</p>}</div>}
     {!catalogError && totalPages > 1 && <nav aria-label="Catalog pages" className="flex items-center justify-center gap-4 border-t pt-6"><Button variant="outline" disabled={locked || loadingCatalog || catalog.page <= 1} onClick={() => void loadCatalog({ ...query, page: catalog.page - 1 }).then(() => resultsTop.current?.scrollIntoView({ behavior: "smooth", block: "start" }))}><ArrowLeft className="size-4" />Previous</Button><span className="text-sm text-muted-foreground">Page {catalog.page} of {totalPages}</span><Button variant="outline" disabled={locked || loadingCatalog || catalog.page >= totalPages} onClick={() => void loadCatalog({ ...query, page: catalog.page + 1 }).then(() => resultsTop.current?.scrollIntoView({ behavior: "smooth", block: "start" }))}>Next<ArrowRight className="size-4" /></Button></nav>}
 
-    {itemCount > 0 && !cartOpen && !detail && <div className="fixed bottom-4 right-4 z-40 max-w-[calc(100vw-2rem)] pb-[env(safe-area-inset-bottom)] sm:bottom-6 sm:right-6"><Button type="button" className="h-12 gap-3 rounded-full bg-red-600 px-5 text-white shadow-lg ring-4 ring-white hover:bg-red-700" aria-label={`View ${isStaff ? "sale" : "cart"}, ${itemCount} items, ${money(subtotal)} subtotal`} onClick={() => setCartOpen(true)}><ShoppingCart className="size-4" /><span>{isStaff ? "View sale" : "View cart"} ({quantity(itemCount)})</span><span className="border-l border-white/30 pl-3">{money(subtotal)}</span></Button></div>}
+    {itemCount > 0 && !cartOpen && !detail && <div className="fixed bottom-4 right-4 z-40 max-w-[calc(100vw-2rem)] pb-[env(safe-area-inset-bottom)] sm:bottom-6 sm:right-6"><Button type="button" className="h-12 gap-3 rounded-full bg-red-600 px-5 text-white shadow-lg ring-4 ring-white hover:bg-red-700" aria-label={`View ${isStaff ? "sale" : "cart"}, ${itemCount} items, ${quotedMoney(subtotal)} subtotal`} onClick={() => setCartOpen(true)}><ShoppingCart className="size-4" /><span>{isStaff ? "View sale" : "View cart"} ({quantity(itemCount)})</span><span className="border-l border-white/30 pl-3">{quotedMoney(subtotal)}</span></Button></div>}
 
     <Dialog open={Boolean(detail)} onOpenChange={open => { if (!open) setDetail(null); }}>
       {detail && <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl"><div className="grid gap-6 sm:grid-cols-2"><MaterialProductImage imageUrl={detail.imageUrl} name={detail.name} className="aspect-square w-full rounded-xl" sizes="(max-width: 639px) 90vw, 360px" /><div className="space-y-5"><DialogHeader><p className="text-xs font-medium uppercase tracking-wide text-slate-500">{detail.brand || detail.category?.name || "Materials"}</p><DialogTitle className="pr-3 text-xl leading-7">{detail.name}</DialogTitle><DialogDescription>{detail.code}</DialogDescription></DialogHeader>{detail.description && <p className="whitespace-pre-wrap break-words text-sm leading-6 text-muted-foreground">{detail.description}</p>}{purchaseControls(detail, true)}{addedMessage && <div className="space-y-2"><p role="status" className="text-sm text-emerald-700">{addedMessage}</p><Button type="button" variant="outline" onClick={() => { setDetail(null); setCartOpen(true); }}>{isStaff ? "View sale" : "View cart"}</Button></div>}</div></div></DialogContent>}

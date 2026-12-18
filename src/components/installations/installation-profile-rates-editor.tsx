@@ -1,15 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { previewInstallationProfileRates, type ProfileRatePreview } from "@/app/api/installations.api";
 import { ChevronDown, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import type {
   InstallationBillingUnit,
+  InstallationPriceProfile,
   InstallationRuleMetric,
   InstallationService,
   InstallationServiceRule,
 } from "@/lib/types";
 import {
-  adjustedProfileRate,
+  profileAdjustmentError,
   profileAdjustmentKey,
   type ProfileAdjustmentDrafts,
 } from "@/lib/installation-profile-pricing";
@@ -68,11 +70,13 @@ function rangeLabel(
 
 export function InstallationProfileRatesEditor({
   services,
+  profile,
   adjustments,
   disabled,
   onChange,
 }: {
   services: InstallationService[];
+  profile?: InstallationPriceProfile;
   adjustments: ProfileAdjustmentDrafts;
   disabled: boolean;
   onChange: (value: ProfileAdjustmentDrafts) => void;
@@ -113,6 +117,41 @@ export function InstallationProfileRatesEditor({
   const currentPage = Math.min(page, totalPages);
   const pageStart = (currentPage - 1) * pageSize;
   const pageServices = visible.slice(pageStart, pageStart + pageSize);
+  const expandedService = pageServices.find((service) => service.id === expandedServiceId);
+  // Only the expanded service needs previews. Ignore unfinished edits without
+  // preventing valid rows of the same service from receiving their prices.
+  const request = useMemo(() => {
+    if (!expandedService) return null;
+    const rows = [null, ...(expandedService.rules ?? []).map((rule) => rule.id)].flatMap((ruleId) => {
+      const key = profileAdjustmentKey(expandedService.id, ruleId);
+      const draft = adjustments[key];
+      if (!draft || profileAdjustmentError({ [key]: draft }, profile)) return [];
+      return [{ serviceId: expandedService.id, ruleId, type: draft.type, value: Number(draft.value) }];
+    });
+    return rows.length ? { profileId: profile?.id, adjustments: rows } : null;
+  }, [adjustments, expandedService, profile]);
+  const [preview, setPreview] = useState<{
+    request: NonNullable<typeof request>;
+    rates: Map<string, ProfileRatePreview>;
+  } | null>(null);
+  useEffect(() => {
+    if (!request) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const rows = await previewInstallationProfileRates(request);
+        if (active) setPreview({ request, rates: new Map(rows.map((row) => [
+          profileAdjustmentKey(row.serviceId, row.ruleId), row,
+        ])) });
+      } catch {
+        if (active) setPreview(null);
+      }
+    }, 200);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [request]);
   const adjustedServiceCount = services.filter(
     (service) => adjustmentCount(service) > 0,
   ).length;
@@ -144,8 +183,9 @@ export function InstallationProfileRatesEditor({
     const ruleId = rule?.id ?? null;
     const key = profileAdjustmentKey(service.id, ruleId);
     const adjustment = adjustments[key];
-    const base = Number(rule ? rule.rate : (service.baseRate ?? 0));
-    const result = adjustedProfileRate(base, adjustment);
+    const rate = preview?.request === request ? preview.rates.get(key) : undefined;
+    const base = Number(rate?.providerRate ?? rule?.rate ?? service.baseRate ?? 0);
+    const result = adjustment ? rate?.saleRate : base;
     const label = rule ? rangeLabel(service, rule) : "Base rate";
     const typeId = `profile-rate-type-${key}`;
     const amountId = `profile-rate-value-${key}`;
@@ -213,7 +253,7 @@ export function InstallationProfileRatesEditor({
           </div>
         </td>
         <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums">
-          {result == null ? "—" : rateMoney(result)}
+          {result == null ? "—" : rateMoney(Number(result))}
         </td>
       </tr>
     );

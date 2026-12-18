@@ -216,6 +216,21 @@ export const getInstallationProfiles = (includeInactive = true) =>
     query: { includeInactive },
   });
 
+export type ProfileRatePreview = {
+  serviceId: number;
+  ruleId: number | null;
+  providerRate: string;
+  saleRate: string;
+};
+
+export const previewInstallationProfileRates = (data: {
+  profileId?: number;
+  adjustments: InstallationProfileInput["adjustments"];
+}) => apiFetch<ProfileRatePreview[]>("/api/installation-price-profiles/preview-rates", {
+  method: "POST",
+  body: data,
+});
+
 export const createInstallationProfile = (data: InstallationProfileInput) =>
   apiFetch<InstallationPriceProfile>("/api/installation-price-profiles", {
     method: "POST",

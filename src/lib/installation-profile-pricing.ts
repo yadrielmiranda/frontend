@@ -56,38 +56,3 @@ export function profileAdjustmentError(
   }
   return null;
 }
-
-export function adjustedProfileRate(
-  baseRate: number,
-  adjustment?: ProfileAdjustmentDraft,
-) {
-  if (!Number.isFinite(baseRate)) return null;
-  if (!adjustment) return baseRate;
-  if (!Number.isFinite(Number(adjustment.value))) return null;
-  const scaled = (value: string) => {
-    if (!/^-?\d+(?:\.\d{1,4})?$/.test(value)) return null;
-    const [whole, fraction = ""] = value.split(".");
-    return BigInt(`${whole}${fraction.padEnd(4, "0")}`);
-  };
-  const unscaled = (value: bigint) => {
-    const negative = value < BigInt(0);
-    const digits = (negative ? -value : value).toString().padStart(5, "0");
-    const result = Number(
-      `${negative ? "-" : ""}${digits.slice(0, -4)}.${digits.slice(-4)}`,
-    );
-    return Number.isFinite(result) ? result : null;
-  };
-  const rate = scaled(String(baseRate));
-  const value = scaled(adjustment.value);
-  if (rate === null || value === null) return null;
-  if (adjustment.type === "AMOUNT") return unscaled(rate + value);
-
-  // Match the backend's decimal ROUND_HALF_UP, including exact half steps.
-  // Floating-point multiplication can turn 1.001 + 15% into 1.151149999… .
-  const divisor = BigInt(1000000);
-  const numerator = rate * (divisor + value);
-  const negative = numerator < BigInt(0);
-  const magnitude = negative ? -numerator : numerator;
-  const rounded = (magnitude + divisor / BigInt(2)) / divisor;
-  return unscaled(negative ? -rounded : rounded);
-}

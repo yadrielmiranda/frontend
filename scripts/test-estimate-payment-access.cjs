@@ -142,7 +142,7 @@ for (const [name, changes, blocked, verify] of [
   ['installation confirmed', { paymentLinkFulfillmentReady: true, installationJob: preliminaryInstallation }, false, true],
   ['order', { status: { name: 'Ordered' }, order: { id: 42 }, installationJob: { id: 10, status: 'INSTALLATION_PAYMENT_PENDING' } }, false, false],
 ]) {
-  const links = all(renderActions({ ...base, ...changes }), node => node.type === 'EstimatePaymentLinkActions');
+  const links = all(renderActions({ ...base, ...changes, paymentShortcut: 'COPY_LINK' }), node => node.type === 'EstimatePaymentLinkActions');
   assert.equal(links.length, 1, name);
   assert.equal(links[0].props.disabled, blocked, name);
   assert.equal(links[0].props.checkFulfillment, verify, name);
@@ -150,12 +150,13 @@ for (const [name, changes, blocked, verify] of [
   count++;
 }
 for (const actor of [admin, { id: 8, role: { name: 'dealer' } }, { id: 7, role: { name: 'client' } }]) {
-  const actions = renderActions({ ...base, paymentLinkFulfillmentReady: true }, actor);
+  const actions = renderActions({ ...base, paymentShortcut: 'COPY_LINK', paymentLinkFulfillmentReady: true }, actor);
   assert.equal(all(actions, node => node.type === 'EstimatePaymentLinkActions').length, 0);
   count++;
 }
 for (const dealerModeSnapshot of ['INTERNAL', 'EXTERNAL']) {
-  const estimate = { ...base, firstPaymentExpiresAt: '2020-01-01T00:00:00Z', dealerModeSnapshot, paymentLinkFulfillmentReady: true };
+  const estimate = { ...base, firstPaymentExpiresAt: '2020-01-01T00:00:00Z', dealerModeSnapshot, paymentLinkFulfillmentReady: true,
+    paymentShortcut: dealerModeSnapshot === 'INTERNAL' ? 'COPY_LINK' : 'REVIEW' };
   const tree = renderActions(estimate);
   assert.match(text(tree), /Recalculate before payment/);
   assert.doesNotMatch(text(tree), /Pay now/);
@@ -315,7 +316,7 @@ async function checkAdminRecalculate() {
 async function checkPaymentReview() {
   const payer = { id: 9, role: { name: 'dealer' }, dealerMode: 'EXTERNAL' };
   const network = { billingAccountId: payer.id, canAssist: true, canPay: true, payerType: 'ACCOUNT_OWNER' };
-  const child = { ...base, dealerModeSnapshot: 'EXTERNAL', dealerNetwork: network };
+  const child = { ...base, dealerModeSnapshot: 'EXTERNAL', dealerNetwork: network, paymentShortcut: 'REVIEW' };
   const payButton = (estimate, actor) => all(renderActions(estimate, actor),
     node => node.type === 'Button' && text(node) === 'Pay now')[0];
   navigation.length = 0;
@@ -323,14 +324,14 @@ async function checkPaymentReview() {
   assert.deepEqual(navigation, ['/estimates/17/edit#estimate-payment']);
   assert.equal(payButton({ ...child, networkPaymentBlocked: true }, payer).props.disabled, true);
   assert.equal(payButton({ ...child, order: { id: 3 } }, payer), undefined);
-  assert.equal(payButton({ ...child, payments: [{ ...paid, netPaidBaseAmount: '100' }] }, payer), undefined);
+  assert.equal(payButton({ ...child, payments: [{ ...paid, netPaidBaseAmount: '100' }], paymentShortcut: null }, payer), undefined);
   for (const actor of [owner, admin]) {
     assert.equal(payButton({ ...child, dealerNetwork: { ...network, canPay: false } }, actor), undefined);
   }
   console.log('PASS the billed dealer can open payment from a child estimate without bypassing payment restrictions'); count++;
   for (const actor of [{ id: 7, role: { name: 'dealer' }, dealerMode: 'EXTERNAL' }, { id: 7, role: { name: 'client' } }]) {
     navigation.length = 0; state = [];
-    const estimate = { ...base, dealerModeSnapshot: 'EXTERNAL', user: { ...base.user, dealerMode: 'EXTERNAL' } };
+    const estimate = { ...base, dealerModeSnapshot: 'EXTERNAL', user: { ...base.user, dealerMode: 'EXTERNAL' }, paymentShortcut: 'REVIEW' };
     const pay = all(renderActions(estimate, actor), node => node.type === 'Button' && text(node) === 'Pay now')[0];
     assert.ok(pay, `${actor.role.name}: retains authorized payment entry`);
     await pay.props.onClick();
@@ -345,13 +346,28 @@ async function checkPaymentReview() {
       count++;
     }
     for (const changes of [{ netPaidBaseAmount: '100' }, { refundCreditAmount: '75' }, { refundReviewPending: true }]) {
-      assert.doesNotMatch(text(renderActions({ ...estimate, payments: [{ ...paid, ...changes }] }, actor)), /Pay now/);
+      assert.doesNotMatch(text(renderActions({ ...estimate, payments: [{ ...paid, ...changes }], paymentShortcut: null }, actor)), /Pay now/);
       count++;
     }
     state = null; count++;
   }
   console.log('PASS estimate list quick pay opens the authoritative estimate review for clients and dealers');
-  const existing = { ...base, dealerModeSnapshot: 'EXTERNAL',
+  // The first receipt is fully paid, but a canceled installation can reopen this step.
+  const reopened = { ...base, status: { name: 'Pending order review' }, installationJob: { status: 'CANCELED' },
+    payments: [{ ...paid, netPaidBaseAmount: '100' }], paymentPlanSnapshot: {} };
+  navigation.length = 0;
+  await payButton({ ...reopened, dealerModeSnapshot: 'EXTERNAL', paymentShortcut: 'REVIEW' }, owner).props.onClick();
+  assert.deepEqual(navigation, ['/estimates/17/edit#estimate-payment']);
+  const linkActions = item => all(renderActions(item), node => node.type === 'EstimatePaymentLinkActions');
+  assert.equal(linkActions({ ...reopened, paymentShortcut: 'COPY_LINK' }).length, 1);
+  for (const paymentShortcut of [null, undefined]) {
+    const paused = { ...base, payments: [paid], paymentShortcut, paymentLinkFulfillmentReady: true };
+    assert.equal(linkActions(paused).length, 0);
+    assert.equal(payButton({ ...paused, dealerModeSnapshot: 'EXTERNAL' }, owner), undefined);
+    assert.ok(all(renderActions(paused), node => node.type === 'Link' && node.props.href === '/estimates/17/edit').length);
+  }
+  console.log('PASS a reopened installment is payable and a paused or missing shortcut leaves estimate navigation intact'); count++;
+  const existing = { ...base, dealerModeSnapshot: 'EXTERNAL', paymentShortcut: 'CHECKOUT',
     installationJob: { status: 'MATERIAL_PAYMENT_PENDING' }, payments: [{ ...paid, type: 'INSTALLATION_DEPOSIT' }] };
   const pay = all(renderActions(existing), node => node.type === 'Button' && text(node) === 'Pay now')[0];
   global.window = { location: { href: '' } };

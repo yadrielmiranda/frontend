@@ -26,6 +26,8 @@ function loader({ hooks, api = {}, auth, router, serverUser, storesApi } = {}) {
     const compiled = ts.transpileModule(fs.readFileSync(filename, 'utf8'), { fileName: filename, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
     const module = { exports: {} };
     const customRequire = id => {
+      if (id === './use-material-quote' && !api.materialQuote)
+        return { ...load('app/warehouse/materials/use-material-quote.ts'), ...require('./material-quote-fixture.cjs') };
       if (id === 'react') return { ...React, ...hooks };
       if (id === 'react/jsx-runtime') return require(id);
       if (id === 'next/link') return { __esModule: true, default: pass };
@@ -90,7 +92,7 @@ function prepare(h, buyer = guest) {
 function priceConflict({ unitPriceCents = 600, taxRate = '7', taxAmountCents = 42, ...overrides } = {}) {
   const message = 'Review the new prices.';
   return Object.assign(new Error(message), { status: 409, data: {
-    code: 'MATERIAL_PRICES_CHANGED', message, lines: [{ presentationId: 11, unitPriceCents }],
+    code: 'MATERIAL_PRICES_CHANGED', message, lines: [{ presentationId: 11, quantity: 1, unitPriceCents }],
     taxRate, subtotalCents: unitPriceCents, taxAmountCents, totalCents: unitPriceCents + taxAmountCents, ...overrides,
   } });
 }
@@ -443,7 +445,7 @@ test('offsetting line changes still require review and match by package ID when 
   const h = harness({ role: 'client', props: { initial }, api: { createCustomerMaterialOrder: async body => {
     attempts.push(body);
     if (attempts.length === 1) throw priceConflict({
-      lines: [{ presentationId: 12, unitPriceCents: 300 }, { presentationId: 11, unitPriceCents: 600 }],
+      lines: [{ presentationId: 12, quantity: 1, unitPriceCents: 300 }, { presentationId: 11, quantity: 2, unitPriceCents: 600 }],
       subtotalCents: 1500, taxAmountCents: 105, totalCents: 1605,
     });
     throw Object.assign(new Error('Out of stock'), { status: 409 });

@@ -56,6 +56,7 @@ function fixture({ admin = true, product = makeProduct(), api, refresh } = {}) {
         return api ? api(url, options) : { id: 2, productId: 3, replayed: false };
       } };
       if (name === '@/app/api/materials.api') return load('app/api/materials.api.ts');
+      if (name === './material-operation-policy') return load('app/warehouse/materials/material-operation-policy.ts');
       if (name === './materials-shared') return { ...load('app/warehouse/materials/materials-shared.tsx'), MaterialField: 'MaterialField', MaterialNotice: 'MaterialNotice', MaterialSubmit: 'MaterialSubmit' };
       throw new Error(`Unexpected dependency: ${name}`);
     }, exports);

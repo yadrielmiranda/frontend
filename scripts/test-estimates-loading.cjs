@@ -52,7 +52,7 @@ function httpFixture({ server = false, replies = [], responder } = {}) {
     const endpoint = new URL(url).pathname;
     assert.equal(new URL(url).origin, "https://isolated-api.invalid");
     calls.push({ endpoint, init });
-    const reply = responder ? await responder(endpoint, init) : replies.shift();
+    const reply = responder ? await responder(endpoint, init) : await replies.shift();
     assert.ok(reply, `Unexpected mocked request: ${endpoint}`);
     if (reply.endpoint) assert.equal(endpoint, reply.endpoint);
     if (reply.error) throw reply.error;
@@ -190,7 +190,9 @@ function hooks() {
   };
 }
 
-function dashboardFixture(http, orders = async () => [], initialLocale = "en") {
+const emptyDashboard = { activeEstimatesCount: 0, ordersCount: 0, estimatesValue: "0.00" };
+const dashboardData = { activeEstimatesCount: 1, ordersCount: 3, estimatesValue: "125.50" };
+function dashboardFixture(http, initialLocale = "en") {
   const runtime = hooks();
   let auth = { isAuthenticated: true, isLoading: false, user };
   let selectedLocale;
@@ -203,10 +205,8 @@ function dashboardFixture(http, orders = async () => [], initialLocale = "en") {
     "@/lib/dashboard-language": load("lib/dashboard-language.ts"),
     "@/contexts/CompanyBrandingContext": { useCompanyBranding: () => ({ companyName: "Test" }) },
     "@/components/auth/public-auth-screen": { PublicAuthScreen: "PublicAuthScreen" },
-    "@/app/api/estimates.api": { getEstimates: http.getEstimates },
-    "@/app/api/orders.api": { getOrders: orders },
+    "@/app/api/dashboard.api": load("app/api/dashboard.api.ts", { "./_base": http }),
     "@/lib/formatters": { formatMoney: value => `$${Number(value).toFixed(2)}` },
-    "@/lib/order-po": load("lib/order-po.ts"),
     "lucide-react": Object.fromEntries(["ArrowRight", "BadgeDollarSign", "Building2", "ClipboardCheck", "FileText",
       "Loader2", "Ruler", "Settings", "ShoppingBag", "ShieldCheck", "UserRound", "Users"].map(name => [name, name])),
   });
@@ -392,7 +392,7 @@ test("An owner filter with no matching estimates never offers a first-estimate l
 test("Financial columns, actions and estimate destinations respect each viewer in both languages", async () => {
   for (const role of ["admin", "operator", "dealer", "client"]) {
     const owner = role === "dealer" || role === "client";
-    const estimate = { ...sample[0], number: "E-41", idUser: owner ? 7 : 12, totalPayable: "125.50" };
+    const estimate = { ...sample[0], number: "E-41", idUser: owner ? 7 : 12, totalPayable: "125.50", paymentShortcut: owner ? "REVIEW" : null };
     const page = pageFixture(httpFixture({ replies: [{ body: [estimate] }] }), { ...user, role: { name: role } });
     const english = await page.render({});
     const spanish = page.changeLanguage("es");
@@ -472,8 +472,8 @@ test("The portal home resolves its language and offers the localized sign-in onl
     const home = await render({ searchParams: Promise.resolve(query) });
     assert.equal(home.type, "Home");
     assert.equal(home.props.initialLocale, locale);
-    const http = httpFixture({ replies: [{ body: [] }] });
-    const fixture = dashboardFixture(http, async () => [], home.props.initialLocale);
+    const http = httpFixture({ replies: [{ body: emptyDashboard }] });
+    const fixture = dashboardFixture(http, home.props.initialLocale);
     fixture.changeUser(null);
     const guest = nodes(await fixture.settle()).find(node => node.type === "PublicAuthScreen");
     assert.equal(guest?.props.mode, "login");
@@ -488,7 +488,7 @@ test("The portal home resolves its language and offers the localized sign-in onl
 });
 
 test("Dashboard shows genuine zero metrics after successful empty responses", async () => {
-  const f = dashboardFixture(httpFixture({ replies: [{ body: [] }] }));
+  const f = dashboardFixture(httpFixture({ replies: [{ body: emptyDashboard }] }));
   const tree = await f.settle();
   assert.equal(metric(tree, "Active Estimates"), "0");
   assert.equal(metric(tree, "Orders"), "0");
@@ -498,16 +498,14 @@ test("Dashboard shows genuine zero metrics after successful empty responses", as
 
 for (const role of ["admin", "operator", "dealer", "client", "custom"]) {
   test(`Dashboard switches languages in place with the same ${role} actions and totals`, async () => {
-    const http = httpFixture({ replies: [{ body: sample }] });
-    let orderRequests = 0;
-    const fixture = dashboardFixture(http, async () => {
-      orderRequests++;
-      return [{ id: 1 }, { id: 2, poNumber: "PO-42" }, { id: 3, status: { name: "Delivered" } }];
-    });
+    const staff = role === "admin" || role === "operator";
+    const body = role === "client" ? { activeEstimatesCount: 1, ordersCount: 3 } :
+      { ...dashboardData, ...(staff && { pendingPoCount: 1 }) };
+    const http = httpFixture({ replies: [{ body, endpoint: "/api/dashboard/summary" }] });
+    const fixture = dashboardFixture(http);
     fixture.changeUser({ ...user, firstName: "María", role: { name: role } });
     const english = await fixture.settle();
     const links = tree => nodes(tree).filter(node => node.type === "Link").map(node => node.props.href);
-    const staff = role === "admin" || role === "operator";
     const destinations = ["/estimates", "/orders", "/profile"];
     if (role === "client" || role === "dealer") destinations.push("/materials");
     if (role === "dealer") destinations.push("/profile/branding");
@@ -539,14 +537,16 @@ for (const role of ["admin", "operator", "dealer", "client", "custom"]) {
     }
     fixture.changeLanguage("en");
     assert.equal(text(await fixture.settle()), text(english));
-    assert.equal(http.calls.length, 1, "Language switches preserve loaded estimates");
-    assert.equal(orderRequests, 1, "Language switches preserve loaded orders");
+    assert.equal(http.calls.length, 1, "Language switches preserve the loaded dashboard");
+    assert.equal(http.calls[0].init.cache, "no-store");
+    if (!staff) assert.equal(metricCard(english, "Pending PO"), undefined);
+    if (client) assert.equal(metricCard(english, "Estimates Value"), undefined);
     fixture.cleanup();
   });
 }
 
 test("Dashboard shows a Spanish greeting for an account without a display name", async () => {
-  const fixture = dashboardFixture(httpFixture({ replies: [{ body: [] }] }), async () => [], "es");
+  const fixture = dashboardFixture(httpFixture({ replies: [{ body: emptyDashboard }] }), "es");
   fixture.changeUser({ id: user.id, role: { name: "custom" } });
   const tree = await fixture.settle();
   const heading = text(nodes(tree).find(node => node.type === "h1"));
@@ -556,15 +556,12 @@ test("Dashboard shows a Spanish greeting for an account without a display name",
   fixture.cleanup();
 });
 
-for (const kind of ["500", "network", "orders"]) {
+for (const kind of ["500", "network", "missing amount", "invalid count"]) {
   test(`Dashboard shows ${kind} failure without false zero metrics and retry restores data`, async () => {
-    const replies = kind === "orders" ? [{ body: sample }, { body: sample }]
-      : [kind === "500" ? { status: 500, body: {} } : { error: new TypeError("Simulated connection failure") }, { body: sample }];
-    let attempts = 0;
-    const f = dashboardFixture(httpFixture({ replies }), async () => {
-      if (kind === "orders" && attempts++ === 0) throw new TypeError("Simulated order failure");
-      return [{ id: 1 }];
-    });
+    const failure = kind === "missing amount" ? { body: { activeEstimatesCount: 1, ordersCount: 3 } }
+      : kind === "invalid count" ? { body: { ...dashboardData, ordersCount: -1 } }
+      : kind === "500" ? { status: 500, body: {} } : { error: new TypeError("Simulated connection failure") };
+    const f = dashboardFixture(httpFixture({ replies: [failure, { body: dashboardData }] }));
     const tree = await f.settle(), error = errorView(tree);
     assert.match(text(error.rendered), /Could not load dashboard data/);
     assert.equal(metricCard(tree, "Active Estimates"), undefined);
@@ -575,16 +572,31 @@ for (const kind of ["500", "network", "orders"]) {
     spanish.retry.props.onClick();
     const recovered = await f.settle();
     assert.equal(metric(recovered, "Cotizaciones activas"), "1");
-    assert.equal(metric(recovered, "Órdenes"), "1");
+    assert.equal(metric(recovered, "Órdenes"), "3");
     assert.equal(metric(recovered, "Valor de las cotizaciones"), "$125.50");
     f.cleanup();
   });
 }
 
+test("Switching to a client immediately drops the previous staff metrics", async () => {
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const f = dashboardFixture(httpFixture({ replies: [{ body: { ...dashboardData, pendingPoCount: 5 } }, pending] }));
+  f.changeUser({ ...user, role: { name: "operator" } });
+  assert.equal(metric(await f.settle(), "Pending PO"), "5");
+  f.changeUser({ ...user, role: { name: "client" } });
+  const tree = await f.settle();
+  assert.equal(metric(tree, "My Orders"), "...");
+  assert.doesNotMatch(text(tree), /Pending PO|Estimates Value|125\.50/);
+  release({ body: { ordersCount: 2, activeEstimatesCount: 8 } });
+  assert.equal(metric(await f.settle(), "My Orders"), "2");
+  f.cleanup();
+});
+
 test("Dashboard cleanup ignores a previous user's delayed failure", async () => {
   let release, requests = 0;
   const pending = new Promise(resolve => { release = resolve; });
-  const http = httpFixture({ responder: async () => ++requests === 1 ? await pending : { body: sample } });
+  const http = httpFixture({ responder: async () => ++requests === 1 ? await pending : { body: dashboardData } });
   const f = dashboardFixture(http);
   await f.settle();
   f.changeUser({ ...user, id: 8 });

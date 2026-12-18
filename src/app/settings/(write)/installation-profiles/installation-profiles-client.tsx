@@ -667,6 +667,7 @@ export function InstallationProfilesClient({
                 </section>
                 <InstallationProfileRatesEditor
                   services={services}
+                  profile={profiles.find((profile) => profile.id === editingId)}
                   adjustments={draft.adjustments}
                   disabled={busy}
                   onChange={(adjustments) =>

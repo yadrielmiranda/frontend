@@ -93,6 +93,17 @@ for (const name of ['client', 'dealer', 'operator']) {
 const order = { id: 5, number: '2001', status: { name: 'Pending' }, estimate: source,
   netProfitReal: '600.00', earningsReview: review };
 const orderColumns = role => getOrderColumns({ canEdit: false, canViewFinancials: role === 'admin', currentUserId: 1, currentUserRole: role });
+const po = orderColumns('admin').find(column => column.accessorKey === 'poNumber');
+for (const pendingFactoryPo of [true, false]) {
+  assert.equal(po.filterFn({ original: { ...order, pendingFactoryPo } }, 'poNumber', 'pending'), pendingFactoryPo);
+}
+assert.equal(orderColumns('dealer').some(column => column.accessorKey === 'poNumber'), false);
+for (const [definitions, row] of [[columns, source], [orderColumns('admin'), order]]) {
+  const billed = { ...source, priceT: '1440', taxAmount: '0', listAmounts: { material: '1200.00', tax: '78.00' } };
+  const entry = row === source ? billed : { ...row, estimate: billed };
+  assert.match(renderCell(definitions, 'priceT', entry), /\$1,200\.00/);
+  assert.match(renderCell(definitions, 'taxAmount', entry), /\$78\.00/);
+}
 assert.match(renderCell(orderColumns('admin'), 'status.name', order), /Earnings pending review/);
 assert.match(renderCell(orderColumns('admin'), 'netProfitReal', order), /\$600\.00/,
   'Recorded gross sale minus factory cost is independent of the missing earnings allocation');

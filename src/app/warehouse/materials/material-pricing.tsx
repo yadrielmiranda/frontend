@@ -1,8 +1,9 @@
 "use client";
 
-import { useState, type Dispatch, type SetStateAction } from "react";
+import { useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { isApiError } from "@/app/api/_base";
-import type { MaterialOrderInput } from "@/app/api/materials.api";
+import { useMaterialQuote, validTerms } from "./use-material-quote";
+import type { MaterialOrderInput, MaterialQuote } from "@/app/api/materials.api";
 import { money } from "./materials-shared";
 
 type PricedLine = {
@@ -13,57 +14,54 @@ type PricedLine = {
   unitPrice: number;
 };
 type Prices = { taxRate: string; prices: Map<number, number> };
-const cents = (amount: number) => Math.round(amount * 100);
-const maxSaleCents = 999_999_999_999;
+export const quotedMoney = (value: number | string | null) => value === null ? "—" : money(value);
 
 function differs(previous: Prices, lines: PricedLine[], taxRate: string) {
   return lines.length > 0 && (Number(previous.taxRate) !== Number(taxRate)
     || lines.some(line => previous.prices.has(line.presentationId) && previous.prices.get(line.presentationId) !== line.unitPrice));
 }
 
-function totals(lines: PricedLine[], taxRate: string) {
-  // A number input can briefly contain an invalid exponent or fraction while
-  // editing. Such quantities cannot be submitted or converted to BigInt.
-  const subtotalCents = lines.reduce((sum, line) => Number.isSafeInteger(line.quantity) && line.quantity > 0
-    ? sum + cents(line.unitPrice) * line.quantity : sum, 0);
-  // SALES_TAX is stored to four decimal places as a fraction. Round once on
-  // the subtotal, half up, without multiplying dollar amounts by a float.
-  const basisPoints = Math.round(Number(taxRate) * 100);
-  const taxAmountCents = Number((BigInt(subtotalCents) * BigInt(basisPoints) + BigInt(5000)) / BigInt(10000));
-  return { subtotalCents, taxAmountCents, totalCents: subtotalCents + taxAmountCents };
-}
-
 // A generic conflict may still mean a previous attempt succeeded. Only a
 // complete price response for this cart can release an uncertain retry.
 function changedPrices<T extends PricedLine>(error: unknown, lines: T[]) {
   if (!isApiError(error) || error.status !== 409) return null;
-  const data = error.data as {
-    code?: string; taxRate?: string; lines?: { presentationId: number; unitPriceCents: number }[];
-    subtotalCents?: number; taxAmountCents?: number; totalCents?: number;
-  } | undefined;
-  if (data?.code !== "MATERIAL_PRICES_CHANGED" || !Array.isArray(data.lines) || data.lines.length !== lines.length
-    || typeof data.taxRate !== "string" || !/^\d{1,3}(?:\.\d{1,2})?$/.test(data.taxRate) || Number(data.taxRate) > 100) return null;
-  const prices = new Map<number, number>();
-  for (const line of data.lines) {
-    if (!Number.isSafeInteger(line?.unitPriceCents) || line.unitPriceCents <= 0 || line.unitPriceCents > maxSaleCents) return null;
-    prices.set(line.presentationId, line.unitPriceCents / 100);
-  }
-  if (lines.some(line => !prices.has(line.presentationId))) return null;
-  const updated = lines.map(line => ({ ...line, unitPrice: prices.get(line.presentationId)! }));
-  const check = totals(updated, data.taxRate);
-  if (check.subtotalCents !== data.subtotalCents || check.taxAmountCents !== data.taxAmountCents
-    || check.totalCents !== data.totalCents || check.totalCents > maxSaleCents) return null;
+  const data = error.data as (Omit<MaterialQuote, "lines"> & {
+    code: string; lines: Omit<MaterialQuote["lines"][number], "lineTotalCents">[];
+  }) | undefined;
+  if (data?.code !== "MATERIAL_PRICES_CHANGED" || !validTerms(data) || data.lines.length !== lines.length) return null;
+  const prices = new Map(data.lines.map(line => [line.presentationId, line]));
+  if (lines.some(line => prices.get(line.presentationId)?.quantity !== line.quantity)) return null;
+  const updated = lines.map(line => ({ ...line, unitPrice: prices.get(line.presentationId)!.unitPriceCents / 100 }));
   return { updated, taxRate: data.taxRate };
 }
 
-export function useMaterialPricing<T extends PricedLine>(lines: T[], setLines: Dispatch<SetStateAction<T[]>>, initialRate: string) {
+export function useMaterialPricing<T extends PricedLine>(lines: T[], setLines: Dispatch<SetStateAction<T[]>>, initialRate: string, viewer: string, paused: boolean) {
   const [taxRate, setTaxRate] = useState(initialRate);
   const [previous, setPrevious] = useState<Prices | null>(null);
-  const { subtotalCents, taxAmountCents, totalCents } = totals(lines, taxRate);
   const current = { taxRate, prices: new Map(lines.map(l => [l.presentationId, l.unitPrice])) };
   const review = previous && differs(previous, lines, taxRate) ? previous : null;
 
+  const eligible = lines.length > 0 && lines.length <= 100 && lines.every(line =>
+    Number.isInteger(line.quantity) && line.quantity >= 1 && line.quantity <= 1000000);
+  const { quote, error, refresh } = useMaterialQuote(eligible ? {
+    shownTaxRate: taxRate, previousTaxRate: review?.taxRate,
+    lines: lines.map(line => ({
+      presentationId: line.presentationId, quantity: line.quantity, shownUnitPrice: line.unitPrice,
+      previousUnitPrice: review?.prices.get(line.presentationId),
+    })),
+  } : null, viewer, paused, result => {
+    const updated = lines.map((line, index) => ({ ...line, unitPrice: result.lines[index].unitPriceCents / 100 }));
+    if (differs(current, updated, result.taxRate)) applyPrices(updated, result.taxRate);
+  });
+  const activeQuote = useRef<MaterialQuote | null>(null);
+  activeQuote.current = paused ? null : quote;
+
   function updatePrices(updated: T[], rate: string) {
+    refresh();
+    applyPrices(updated, rate);
+  }
+
+  function applyPrices(updated: T[], rate: string) {
     setPrevious(differs(current, updated, rate) ? current : review);
     setTaxRate(rate);
     setLines(updated);
@@ -86,24 +84,28 @@ export function useMaterialPricing<T extends PricedLine>(lines: T[], setLines: D
     return true;
   }
 
-  function orderInput(): MaterialOrderInput {
+  function orderInput(): MaterialOrderInput | null {
+    if (!quote || quote !== activeQuote.current) return null;
     return {
-      lines: lines.map(({ presentationId, quantity, unitPrice }) => ({ presentationId, quantity, expectedUnitPriceCents: cents(unitPrice) })),
-      expectedTaxRate: taxRate, expectedTotalCents: totalCents,
+      lines: quote.lines.map(({ presentationId, quantity, unitPriceCents }) => ({ presentationId, quantity, expectedUnitPriceCents: unitPriceCents })),
+      expectedTaxRate: quote.taxRate, expectedTotalCents: quote.totalCents,
     };
   }
 
+  const pending = lines.length ? null : 0;
   return {
-    subtotal: subtotalCents / 100, tax: taxAmountCents / 100, total: totalCents / 100, taxRate,
-    review, updatePrices, reviewConflict, orderInput, removeLine, clearReview: () => setPrevious(null),
-    prices: current.prices,
+    subtotal: quote ? quote.subtotalCents / 100 : pending, tax: quote ? quote.taxAmountCents / 100 : pending,
+    total: quote ? quote.totalCents / 100 : pending, taxRate,
+    lineTotals: new Map(quote?.lines.map(line => [line.presentationId, line.lineTotalCents / 100])),
+    review: review && quote?.previousTotal ? { ...review, previousTotal: quote.previousTotal, total: quote.totalCents / 100 } : null,
+    updatePrices, reviewConflict, orderInput, removeLine, clearReview: () => setPrevious(null),
+    prices: current.prices, ready: !!quote, error, refresh,
   };
 }
 
-export function MaterialPriceReview({ previous, lines, taxRate }: { previous: Prices; lines: PricedLine[]; taxRate: string }) {
+export function MaterialPriceReview({ previous, lines, taxRate }: { previous: Prices & { previousTotal: string; total: number }; lines: PricedLine[]; taxRate: string }) {
   // If quantities are edited, compare the same basket at both sets of prices.
   const before = lines.map(line => ({ ...line, unitPrice: previous.prices.get(line.presentationId) ?? line.unitPrice }));
-  const original = totals(before, previous.taxRate), updated = totals(lines, taxRate);
   return <section role="alert" className="space-y-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
     <div>
       <h3 className="font-semibold">Prices have changed</h3>
@@ -122,8 +124,8 @@ export function MaterialPriceReview({ previous, lines, taxRate }: { previous: Pr
         <span>Sales tax</span><span className="text-right">{previous.taxRate}%</span><strong className="text-right">{taxRate}%</strong>
       </>}
       <span className="font-semibold">Total</span>
-      <span className="text-right">{money(original.totalCents / 100)}</span>
-      <strong className="text-right">{money(updated.totalCents / 100)}</strong>
+      <span className="text-right">{money(previous.previousTotal)}</span>
+      <strong className="text-right">{money(previous.total)}</strong>
     </div>
   </section>;
 }
