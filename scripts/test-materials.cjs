@@ -256,7 +256,7 @@ function fillCustomerOrder(h) {
   return tree;
 }
 
-test('account checkout shows existing contact details and sends only cart lines and request key', async () => {
+test('account checkout shows existing contact details and sends cart prices without personal data', async () => {
   let saved; const checkoutTokens = [], redirects = [];
   const h = controlled('app/materials/materials-catalog-client.tsx', 'MaterialsCatalogClient', { initial: catalogFixture() }, {
     createCustomerMaterialOrder: async body => { saved = body; return { ...sale, publicUrl: '/public/material-sales/account-order' }; },
@@ -271,8 +271,10 @@ test('account checkout shows existing contact details and sends only cart lines 
   assert.equal(field(tree, 'Phone (optional)'), undefined);
   const oldWindow = global.window; global.window = { location: { origin: 'http://localhost:3000', assign: url => redirects.push(url) } };
   try { submit(tree); await tick(); } finally { global.window = oldWindow; }
-  assert.deepEqual(Object.keys(saved).sort(), ['lines', 'requestKey']);
-  assert.deepEqual(saved.lines, [{ presentationId: 1, quantity: 1 }]);
+  assert.deepEqual(Object.keys(saved).sort(), ['expectedTaxRate', 'expectedTotalCents', 'lines', 'requestKey']);
+  assert.deepEqual(saved.lines, [{ presentationId: 1, quantity: 1, expectedUnitPriceCents: 600 }]);
+  assert.equal(saved.expectedTaxRate, '7');
+  assert.equal(saved.expectedTotalCents, 642);
   assert.deepEqual(checkoutTokens, ['account-order']);
   assert.deepEqual(redirects, ['https://checkout.stripe.test/account-order']);
 });
@@ -324,7 +326,7 @@ test('lost cancellation response is recovered by owner status and a later new or
     publicMaterialCheckout: async () => { throw new Error('Payment unavailable'); },
     cancelCustomerMaterialOrder: async id => { canceled.push(id); throw new Error('Cancellation response lost'); },
     customerMaterialOrder: async id => { reads.push(id); return { ...sale, status: 'CANCELED', canCancel: false }; },
-    materialCatalog: async () => catalogFixture(),
+    materialCatalog: async () => ({ ...catalogFixture(), taxRate: '8' }),
   });
   submit(fillCustomerOrder(h)); await tick(); let tree = h.render();
   nodes(tree, e => text(e) === 'Cancel order' && e.props?.onClick)[0].props.onClick(); await tick(); tree = h.render();
@@ -335,6 +337,8 @@ test('lost cancellation response is recovered by owner status and a later new or
   submit(fillCustomerOrder(h)); await tick();
   assert.equal(submitted.length, 2);
   assert.deepEqual(submitted[1].lines, submitted[0].lines);
+  assert.equal(submitted[1].expectedTaxRate, '8');
+  assert.equal(submitted[1].expectedTotalCents, 648);
   assert.notEqual(submitted[1].requestKey, submitted[0].requestKey);
 });
 
@@ -459,12 +463,15 @@ test('unknown order recovery survives zero availability and a rate-limited retry
     nodes(tree, e => text(e) === 'Retry same order' && e.props?.onClick)[0].props.onClick(); await tick();
   } finally { global.window = oldWindow; }
   assert.equal(submitted.length, 3); assert.deepEqual(submitted[1], submitted[0]); assert.deepEqual(submitted[2], submitted[0]);
-  assert.deepEqual(Object.keys(submitted[1]).sort(), ['lines', 'requestKey']); assert.deepEqual(submitted[1].lines, [{ presentationId: 1, quantity: 1 }]);
+  assert.deepEqual(Object.keys(submitted[1]).sort(), ['expectedTaxRate', 'expectedTotalCents', 'lines', 'requestKey']);
+  assert.deepEqual(submitted[1].lines, [{ presentationId: 1, quantity: 1, expectedUnitPriceCents: 600 }]);
+  assert.equal(submitted[1].expectedTotalCents, 642);
 });
 
-test('catalog availability refresh does not change an unchanged order retry key', async () => {
+for (const priceChanged of [false, true]) test(`catalog availability refresh ${priceChanged ? 'renews' : 'retains'} the order key when the price ${priceChanged ? 'changes' : 'is unchanged'}`, async () => {
   const submitted = [];
-  const changedCatalog = catalogFixture(); changedCatalog.products[0].presentations[0].availableQuantity = 30; changedCatalog.products[0].presentations[0].salePrice = '7.00';
+  const changedCatalog = catalogFixture(); changedCatalog.products[0].presentations[0].availableQuantity = 30;
+  if (priceChanged) changedCatalog.products[0].presentations[0].salePrice = '7.00';
   const h = controlled('app/materials/materials-catalog-client.tsx', 'MaterialsCatalogClient', { initial: catalogFixture() }, {
     createCustomerMaterialOrder: async body => { submitted.push(body); if (submitted.length === 1) { const error = new Error('Review availability'); error.status = 409; throw error; } return { publicUrl: 'http://localhost:3000/public/material-sales/recovered' }; },
     materialCatalog: async () => changedCatalog,
@@ -473,7 +480,12 @@ test('catalog availability refresh does not change an unchanged order retry key'
   let tree = h.render(); await nodes(tree, e => text(e) === 'Refresh availability' && e.props?.onClick)[0].props.onClick(); tree = h.render();
   const oldWindow = global.window; global.window = { location: { origin: 'http://localhost:3000' } };
   try { submit(tree); await tick(); } finally { global.window = oldWindow; }
-  assert.equal(submitted.length, 2); assert.deepEqual(submitted[1], submitted[0]);
+  assert.equal(submitted.length, 2);
+  if (priceChanged) {
+    assert.notEqual(submitted[1].requestKey, submitted[0].requestKey);
+    assert.equal(submitted[1].lines[0].expectedUnitPriceCents, 700);
+    assert.equal(submitted[1].expectedTotalCents, 749);
+  } else assert.deepEqual(submitted[1], submitted[0]);
 });
 
 test('catalog package selector and quantity add the chosen presentation at its actual price', () => {
@@ -777,7 +789,7 @@ function directSaleHarness(api, auth = authenticated()) {
   return h;
 }
 function setDirectField(h, label, value) { field(h.render(), label).props.onChange({ target: { value } }); }
-function createDirectSale(h) { return nodes(h.render(), e => e.type === 'form' && text(e).includes('Create sale for review'))[0].props.onSubmit({ preventDefault() {} }); }
+function createDirectSale(h) { return nodes(h.render(), e => e.type === 'form' && /create sale for review/i.test(text(e)))[0].props.onSubmit({ preventDefault() {} }); }
 async function chooseRegistered(h) {
   setDirectField(h, 'Customer type', 'registered');
   setDirectField(h, 'Find registered customer', 'registered');
@@ -794,7 +806,9 @@ test('unregistered direct sale accepts manual contact data without creating or r
   setDirectField(h, 'Customer phone (optional)', '  3055551000  ');
   createDirectSale(h); await tick();
   assert.equal(saved.customerName, 'Walk-in Buyer'); assert.equal(saved.customerEmail, 'walkin@example.test'); assert.equal(saved.customerPhone, '3055551000');
-  assert.equal('customerUserId' in saved, false); assert.deepEqual(saved.lines, [{ presentationId: 1, quantity: 1 }]);
+  assert.equal('customerUserId' in saved, false); assert.deepEqual(saved.lines, [{ presentationId: 1, quantity: 1, expectedUnitPriceCents: 600 }]);
+  assert.equal(saved.expectedTaxRate, '7');
+  assert.equal(saved.expectedTotalCents, 642);
   assert.match(text(h.render()), /Print invoice/); assert.match(text(h.render()), /No account is required/);
 });
 
@@ -804,6 +818,40 @@ test('unregistered direct sale permits no email or phone and still creates an in
   setDirectField(h, 'Customer name', 'Walk-in Buyer'); createDirectSale(h); await tick();
   assert.equal(saved.customerEmail, undefined); assert.equal(saved.customerPhone, undefined); assert.equal('customerUserId' in saved, false);
   assert.equal(nodes(h.render(), e => e.props?.href === `/warehouse/materials/sales/${sale.id}` && text(e) === 'Open saved sale').length, 1);
+});
+
+test('warehouse draft recovers from a lost response and requires price approval without losing the buyer or note', async () => {
+  const submitted = [];
+  const staff = { id: 10, role: { name: 'operator' } };
+  const h = directSaleHarness({ createMaterialSale: async body => {
+    submitted.push(body);
+    if (submitted.length === 1) throw new Error('Response lost');
+    if (submitted.length === 2) throw Object.assign(new Error('Prices changed'), { status: 409, data: {
+      code: 'MATERIAL_PRICES_CHANGED', message: 'Prices changed', lines: [{ presentationId: 1, unitPriceCents: 700 }],
+      taxRate: '8', subtotalCents: 700, taxAmountCents: 56, totalCents: 756,
+    } });
+    return { ...sale, status: 'DRAFT', total: '7.56' };
+  } }, { ...authenticated(), user: staff, revalidate: async () => staff });
+  setDirectField(h, 'Customer name', 'Buyer');
+  setDirectField(h, 'Note (optional)', 'Please call');
+  createDirectSale(h); await tick();
+  nodes(h.render(), e => e.props?.onClick && text(e) === 'Retry same sale')[0].props.onClick(); await tick();
+  assert.equal(submitted.length, 2);
+  assert.deepEqual(submitted[1], submitted[0]);
+  const tree = h.render();
+  assert.match(text(tree), /Accept and create sale for review/);
+  assert.match(text(tree), /\$7\.56/);
+  assert.match(text(tree), /Tube · \$7\.00/);
+  assert.doesNotMatch(text(tree), /Tube · \$6\.00/);
+  assert.doesNotMatch(text(tree), /Retry same sale|Open saved sale/);
+  createDirectSale(h); await tick();
+  assert.equal(submitted.length, 3);
+  assert.notEqual(submitted[2].requestKey, submitted[0].requestKey);
+  assert.deepEqual(submitted[2], { ...submitted[0], expectedTaxRate: '8', expectedTotalCents: 756,
+    lines: [{ presentationId: 1, quantity: 1, expectedUnitPriceCents: 700 }], requestKey: submitted[2].requestKey });
+  assert.equal(submitted[2].note, 'Please call');
+  assert.equal(submitted[2].customerName, 'Buyer');
+  assert.match(text(h.render()), /Open saved sale/);
 });
 
 test('registered direct sale sends only the selected account ID and ignores previous manual values', async () => {

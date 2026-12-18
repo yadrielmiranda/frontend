@@ -91,7 +91,12 @@ export type MaterialSaleCustomer = { id: number; name: string; email: string | n
 export type MaterialSaleCustomerInput =
   | { customerUserId: number; customerName?: never; customerEmail?: never; customerPhone?: never }
   | { customerUserId?: never; customerName: string; customerEmail?: string; customerPhone?: string };
-export type MaterialSaleInput = { requestKey: string; storeId: number; note?: string; lines: { presentationId: number; quantity: number }[] } & MaterialSaleCustomerInput;
+export type MaterialOrderInput = {
+  expectedTaxRate: string;
+  expectedTotalCents: number;
+  lines: { presentationId: number; quantity: number; expectedUnitPriceCents: number }[];
+};
+export type MaterialSaleInput = MaterialOrderInput & { requestKey: string; storeId: number; note?: string } & MaterialSaleCustomerInput;
 export const materialSaleCustomers = (q: string) => get<MaterialSaleCustomer[]>("sales/customers", { q });
 export const materialSales = (query?: { q?: string }) => get<MaterialSale[]>("sales", query);
 export const materialSale = (id: number) => get<MaterialSale>(`sales/${id}`);
@@ -119,7 +124,7 @@ export type MaterialCatalogQuery = {
   sort?: "name-asc" | "name-desc"; page?: number; pageSize?: number; presentationIds?: string;
 };
 export const materialCatalog = (query?: MaterialCatalogQuery) => get<MaterialCatalog>("catalog", query);
-export const createCustomerMaterialOrder = (body: { requestKey: string; lines: { presentationId: number; quantity: number }[] }) => post<MaterialSale>("orders", body);
+export const createCustomerMaterialOrder = (body: MaterialOrderInput & { requestKey: string }) => post<MaterialSale>("orders", body);
 export type CustomerMaterialOrder = MaterialSale & { canCancel: boolean };
 export const customerMaterialOrders = (query?: { page?: number; pageSize?: number }) => get<MaterialPage<CustomerMaterialOrder>>("orders", query);
 export const customerMaterialOrder = (id: number) => get<CustomerMaterialOrder>(`orders/${id}`);

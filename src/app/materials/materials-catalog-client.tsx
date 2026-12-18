@@ -16,6 +16,7 @@ import type { WarehouseStore } from "@/app/api/warehouse.api";
 import { emptyMaterialSaleCustomer, materialSaleCustomerInput, MaterialSaleCustomerFields } from "@/app/warehouse/materials/material-sale-customer-fields";
 import { errorText, MaterialField, MaterialNotice, MaterialSubmit, materialInputClass, money, quantity, useMaterialAction } from "@/app/warehouse/materials/materials-shared";
 import { allowsMaterialDailyOperation } from "@/app/warehouse/materials/material-operation-policy";
+import { MaterialPriceReview, useMaterialPricing } from "@/app/warehouse/materials/material-pricing";
 
 type Product = MaterialCatalog["products"][number];
 type Presentation = Product["presentations"][number];
@@ -66,6 +67,7 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
   const [amounts, setAmounts] = useState<Record<number, number>>({});
   const [detail, setDetail] = useState<Product | null>(null);
   const [cartOpen, setCartOpen] = useState(false), [cart, setCart] = useState<CartLine[]>([]);
+  const pricing = useMaterialPricing(cart, setCart, initial.taxRate);
   const [addedMessage, setAddedMessage] = useState("");
   const [unconfirmedOrder, setUnconfirmedOrder] = useState<OrderBody | null>(null);
   const [knownOrder, setKnownOrder] = useState<KnownOrder | null>(null);
@@ -113,7 +115,7 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
       if (existing && existing.quantity + amount > Math.min(presentation.availableQuantity, MAX_QUANTITY)) return current;
       if (!existing && current.length >= MAX_CART_LINES) return current;
       return existing
-        ? current.map(line => line.presentationId === presentation.id ? { ...line, quantity: line.quantity + amount, availableQuantity: presentation.availableQuantity, unitPrice: Number(presentation.salePrice) } : line)
+        ? current.map(line => line.presentationId === presentation.id ? { ...line, quantity: line.quantity + amount, availableQuantity: presentation.availableQuantity } : line)
         : [...current, { presentationId: presentation.id, productId: product.id, productName: product.name, imageUrl: product.imageUrl, presentationName: presentation.name, multiplier: presentation.multiplier, quantity: amount, unitPrice: Number(presentation.salePrice), availableQuantity: presentation.availableQuantity }];
     });
     setAddedMessage(`${quantity(amount)} × ${product.name} · ${presentation.name} added to ${isStaff ? "the sale" : "your cart"}.`);
@@ -125,6 +127,12 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
     const next = order ? { ...knownOrderRef.current, ...order, publicUrl: order.publicUrl || knownOrderRef.current?.publicUrl || "" } : null;
     knownOrderRef.current = next;
     setKnownOrder(next);
+  }
+
+  function reviewPrices(error: unknown) {
+    if (!pricing.reviewConflict(error)) return false;
+    setCartOpen(true);
+    return true;
   }
 
   async function verifyCatalogAccount(staff: boolean) {
@@ -156,6 +164,12 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
         let sale: MaterialSale;
         try { sale = await createMaterialSale({ requestKey, ...body } as MaterialSaleInput); }
         catch (error) {
+          if (reviewPrices(error)) {
+            pendingSale.current = null;
+            pendingStaff.current = null;
+            setUnconfirmedSale(null);
+            return;
+          }
           const uncertain = !isApiError(error) || error.status >= 500 || error.status === 408;
           if (uncertain && !pendingSale.current) {
             pendingSale.current = body;
@@ -166,13 +180,14 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
         }
         // Once saved, even a failed session check or navigation must never create this sale again.
         savedSaleRef.current = sale; setSavedSale(sale);
+        pricing.clearReview();
         pendingSale.current = null; setUnconfirmedSale(null);
         try {
           await verifyCatalogAccount(true);
           router.push(`/warehouse/materials/sales/${sale.id}`);
         } catch (error) { setSaleError(`Your sale was saved. ${errorText(error)}`); }
       } finally { creatingSale.current = false; }
-    }, "Sale created.");
+    }, "");
   }
 
   function openSavedSale() {
@@ -202,6 +217,11 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
       try {
         order = await createCustomerMaterialOrder({ requestKey, ...body });
       } catch (error) {
+        if (reviewPrices(error)) {
+          pendingAccountId.current = null;
+          setUnconfirmedOrder(null);
+          return;
+        }
         const uncertain = !isApiError(error) || error.status >= 500 || error.status === 408;
         if (uncertain && pendingAccountId.current === null) pendingAccountId.current = account.id;
         // A later rejected retry cannot disprove that an earlier request committed.
@@ -209,6 +229,7 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
         throw error;
       }
       rememberOrder(order);
+      pricing.clearReview();
       pendingAccountId.current = account.id;
       setUnconfirmedOrder(null);
       // Creation succeeded. A payment/redirect failure must not retry this mutation.
@@ -217,23 +238,25 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
     }, "");
   }
 
-  async function loadAvailability() {
+  async function loadAvailability(items = cart) {
       // Resolve every cart presentation, including products outside the active page and filters.
       const request = ++querySequence.current;
       setLoadingCatalog(true);
       try {
         const [next, cartCatalog] = await Promise.all([
           materialCatalog(query),
-          cart.length ? materialCatalog({ presentationIds: cart.map(line => line.presentationId).join(","), pageSize: 100 }) : Promise.resolve(null),
+          items.length ? materialCatalog({ presentationIds: items.map(line => line.presentationId).join(","), pageSize: 100 }) : Promise.resolve(null),
         ]);
-        if (request === querySequence.current) { setCatalog(next); setCatalogError(""); }
+        if (request !== querySequence.current) return;
+        setCatalog(next);
+        setCatalogError("");
         const products = [...next.products, ...(cartCatalog?.products ?? [])];
         setDetail(current => current ? products.find(product => product.id === current.id) ?? current : null);
         const presentations = new Map((cartCatalog?.products ?? []).flatMap(product => product.presentations.filter(p => allowsMaterialDailyOperation(product, p))).map(p => [p.id, p]));
-        setCart(current => current.map(line => {
+        pricing.updatePrices(items.map(line => {
           const p = presentations.get(line.presentationId);
           return { ...line, availableQuantity: p?.availableQuantity ?? 0, unitPrice: Number(p?.salePrice ?? line.unitPrice) };
-        }));
+        }), cartCatalog?.taxRate ?? next.taxRate);
       } finally {
         if (request === querySequence.current) setLoadingCatalog(false);
       }
@@ -253,7 +276,7 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
     setCart([]);
     setAddedMessage("Your order was canceled and its reserved materials were released.");
     // Cancellation is already confirmed even if this separate catalog read fails.
-    try { await loadAvailability(); }
+    try { await loadAvailability([]); }
     catch { setPaymentError("Your order was canceled. Availability could not be refreshed; refresh it before placing another order."); }
   }
 
@@ -308,7 +331,8 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
     const p = selected(product);
     if (!p) return <p className="text-sm text-muted-foreground">Currently unavailable</p>;
     const amount = amounts[product.id] ?? 1;
-    const inCart = cart.find(line => line.presentationId === p.id)?.quantity ?? 0;
+    const cartLine = cart.find(line => line.presentationId === p.id);
+    const inCart = cartLine?.quantity ?? 0;
     const remaining = Math.max(0, Math.min(p.availableQuantity, MAX_QUANTITY) - inCart);
     const lineLimitReached = !inCart && cart.length >= MAX_CART_LINES;
     const canAdd = Number.isInteger(amount) && amount > 0 && amount <= remaining && !lineLimitReached;
@@ -320,7 +344,7 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
           {product.presentations.filter(presentation => allowsMaterialDailyOperation(product, presentation)).map(presentation => <option key={presentation.id} value={presentation.id}>{presentation.name}</option>)}
         </select>
       </label>
-      <div className="flex flex-wrap items-baseline gap-x-1.5"><span className="text-2xl font-semibold tracking-tight text-slate-950">{money(p.salePrice)}</span><span className="text-xs text-muted-foreground">/ {p.unit.name.toLowerCase()}</span></div>
+      <div className="flex flex-wrap items-baseline gap-x-1.5"><span className="text-2xl font-semibold tracking-tight text-slate-950">{money(cartLine?.unitPrice ?? p.salePrice)}</span><span className="text-xs text-muted-foreground">/ {p.unit.name.toLowerCase()}</span></div>
       <div className="min-h-10 text-xs"><p className="text-muted-foreground">{quantity(p.multiplier)} {product.baseUnit.name.toLowerCase()}{p.multiplier === 1 ? "" : " per package"}</p><p className={`mt-1 ${p.availableQuantity > 0 ? "text-emerald-700" : "text-slate-500"}`}>{p.availableQuantity > 0 ? `${quantity(p.availableQuantity)} available` : "Out of stock"}{inCart > 0 && ` · ${quantity(inCart)} in ${isStaff ? "sale" : "cart"}`}</p></div>
       <div className="flex items-center gap-2">
         <Input className="w-20 shrink-0" aria-label={`Quantity to add for ${product.name}${suffix}`} type="number" min={1} max={remaining || 1} step={1} value={amount || ""} disabled={locked || remaining === 0} onChange={event => setAmounts(current => ({ ...current, [product.id]: Number(event.target.value) }))} />
@@ -331,8 +355,8 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
     </div>;
   }
 
-  const subtotal = cart.reduce((sum, line) => sum + Math.round(line.unitPrice * 100) * line.quantity, 0) / 100;
-  const tax = Math.round(subtotal * Number(catalog.taxRate)) / 100;
+  const saved = knownOrder ?? savedSale;
+  const subtotal = saved?.subtotal ?? pricing.subtotal;
   const invalid = !cart.length || cart.length > MAX_CART_LINES || cart.some(line => !Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > Math.min(line.availableQuantity, MAX_QUANTITY));
 
   return <div className={`mx-auto max-w-7xl space-y-6 ${itemCount ? "pb-24" : "pb-8"}`}>
@@ -347,21 +371,21 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
             <form aria-label={isStaff ? "Prepare materials sale" : "Place materials order"} className="space-y-5" onSubmit={event => {
               event.preventDefault(); if (invalid || locked || !authReady) return;
-              const lines = cart.map(({ presentationId, quantity }) => ({ presentationId, quantity }));
+              const input = pricing.orderInput();
               if (isStaff) {
                 const customerInput = materialSaleCustomerInput(saleCustomer);
                 if (!customerInput) { setSaleError("Select a registered customer or enter the customer's name."); return; }
                 if (!activeStores.some(store => store.id === Number(storeId))) { setSaleError("Select an active store for fulfillment."); return; }
-                saveSale({ ...customerInput, storeId: Number(storeId), lines });
-              } else placeOrder({ lines });
+                saveSale({ ...customerInput, storeId: Number(storeId), ...input });
+              } else placeOrder(input);
             }}>
               <fieldset disabled={locked} className="min-w-0 space-y-5">
                 {!cart.length && <div className="space-y-3 rounded-xl bg-slate-50 px-5 py-10 text-center"><ShoppingCart className="mx-auto size-8 text-slate-400" /><p className="font-medium">{isStaff ? "No materials selected" : "Your cart is empty"}</p><p className="text-sm text-muted-foreground">Add a tube, a box or the package {isStaff ? "your customer needs" : "you need"}.</p><Button type="button" variant="outline" onClick={() => setCartOpen(false)}>{isStaff ? "Browse materials" : "Continue shopping"}</Button></div>}
                 <div className="divide-y">{cart.map(line => <div key={line.presentationId} className="flex gap-3 py-4 first:pt-0">
                   <MaterialProductImage imageUrl={line.imageUrl} name={line.productName} className="h-16 w-16 shrink-0 rounded-lg" sizes="64px" compact />
-                  <div className="min-w-0 flex-1 space-y-2 text-sm"><p className="break-words font-medium text-slate-950">{line.productName}</p><p className="text-xs text-muted-foreground">{line.presentationName} · {money(line.unitPrice)} each</p><div className="flex items-center gap-2"><Input className="w-20" aria-label={`Quantity for ${line.productName} ${line.presentationName}`} required type="number" min={1} max={line.availableQuantity} step={1} value={line.quantity || ""} onChange={event => setCart(current => current.map(l => l.presentationId === line.presentationId ? { ...l, quantity: Number(event.target.value) } : l))} /><span className="ml-auto whitespace-nowrap font-medium">{money(line.unitPrice * line.quantity)}</span><Button variant="ghost" size="icon" type="button" aria-label={`Remove ${line.productName} ${line.presentationName}`} onClick={() => setCart(current => current.filter(l => l.presentationId !== line.presentationId))}><Trash2 className="size-4" /></Button></div>{line.quantity > line.availableQuantity && <p className="text-xs text-red-700">{line.availableQuantity ? `Only ${quantity(line.availableQuantity)} available. Update the quantity to continue.` : "This package is currently unavailable. Remove it to continue."}</p>}</div>
+                  <div className="min-w-0 flex-1 space-y-2 text-sm"><p className="break-words font-medium text-slate-950">{line.productName}</p><p className="text-xs text-muted-foreground">{line.presentationName} · {money(line.unitPrice)} each</p><div className="flex items-center gap-2"><Input className="w-20" aria-label={`Quantity for ${line.productName} ${line.presentationName}`} required type="number" min={1} max={line.availableQuantity} step={1} value={line.quantity || ""} onChange={event => setCart(current => current.map(l => l.presentationId === line.presentationId ? { ...l, quantity: Number(event.target.value) } : l))} /><span className="ml-auto whitespace-nowrap font-medium">{money(line.unitPrice * line.quantity)}</span><Button variant="ghost" size="icon" type="button" aria-label={`Remove ${line.productName} ${line.presentationName}`} onClick={() => pricing.removeLine(line.presentationId)}><Trash2 className="size-4" /></Button></div>{line.quantity > line.availableQuantity && <p className="text-xs text-red-700">{line.availableQuantity ? `Only ${quantity(line.availableQuantity)} available. Update the quantity to continue.` : "This package is currently unavailable. Remove it to continue."}</p>}</div>
                 </div>)}</div>
-                <dl className="space-y-2 border-t pt-4 text-sm"><div className="flex justify-between"><dt>Subtotal</dt><dd>{money(subtotal)}</dd></div><div className="flex justify-between text-muted-foreground"><dt>Sales tax ({catalog.taxRate}%)</dt><dd>{money(tax)}</dd></div><div className="flex justify-between border-t pt-3 text-lg font-semibold"><dt>Total</dt><dd>{money(subtotal + tax)}</dd></div></dl>
+                <dl className="space-y-2 border-t pt-4 text-sm"><div className="flex justify-between"><dt>Subtotal</dt><dd>{money(subtotal)}</dd></div><div className="flex justify-between text-muted-foreground"><dt>Sales tax ({saved?.taxRate ?? pricing.taxRate}%)</dt><dd>{money(saved?.taxAmount ?? pricing.tax)}</dd></div><div className="flex justify-between border-t pt-3 text-lg font-semibold"><dt>Total</dt><dd>{money(saved?.total ?? pricing.total)}</dd></div></dl>
                 {isStaff ? authReady && <div className="space-y-4 border-t pt-4">
                   <MaterialSaleCustomerFields key={`${expectedViewer.id}:${expectedViewer.role}`} value={saleCustomer} disabled={locked} onChange={value => { if (!creatingSale.current && !pendingSale.current && !savedSaleRef.current) { setSaleCustomer(value); setSaleError(""); } }} />
                   <MaterialField label="Store for fulfillment"><select required className={materialInputClass} value={storeId} onChange={event => setStoreId(event.target.value)}><option value="">Select a store</option>{activeStores.map(store => <option key={store.id} value={store.id}>{store.name}</option>)}</select></MaterialField>
@@ -369,7 +393,15 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
                 </div> : authReady && user && <div className="space-y-1 rounded-lg bg-slate-50 p-3 text-sm"><p className="font-medium">Ordering as {customerName}</p>{user.email && <p className="break-words text-muted-foreground">{user.email}</p>}{user.phone && <p className="text-muted-foreground">{user.phone}</p>}</div>}
                 {!authReady && <p role="alert" className="text-sm text-muted-foreground">{isLoading ? "Verifying your account…" : "Please reload this page to verify your account before continuing."}</p>}
                 <p className="text-xs text-muted-foreground">{isStaff ? "The sale is saved as a draft. Review and confirm it to reserve stock, then collect payment before delivery." : "Your materials are reserved for 30 minutes while you complete payment."}</p>
-                {!knownOrder && !savedSale && <div className="[&>button]:w-full"><MaterialSubmit busy={task.busy} disabled={invalid || locked || !authReady || (isStaff && (!materialSaleCustomerInput(saleCustomer) || !activeStores.some(store => store.id === Number(storeId))))}>{isStaff ? "Create sale for review" : "Reserve and continue to payment"}</MaterialSubmit></div>}
+                {pricing.review && <MaterialPriceReview previous={pricing.review} lines={cart} taxRate={pricing.taxRate} />}
+                {!saved && <div className="space-y-2 [&>button]:w-full">
+                  <MaterialSubmit busy={task.busy} disabled={invalid || locked || !authReady || (isStaff && (!materialSaleCustomerInput(saleCustomer) || !activeStores.some(store => store.id === Number(storeId))))}>
+                    {isStaff
+                      ? pricing.review ? "Accept and create sale for review" : "Create sale for review"
+                      : pricing.review ? "Accept and continue to payment" : "Reserve and continue to payment"}
+                  </MaterialSubmit>
+                  {pricing.review && <Button type="button" variant="outline" onClick={() => setCartOpen(false)}>{isStaff ? "Browse materials" : "Continue shopping"}</Button>}
+                </div>}
               </fieldset>
               <MaterialNotice error={task.error || (isStaff ? saleError : paymentError)} success={task.success} />
               {isStaff && unconfirmedSale && <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><p>We could not confirm whether this sale was saved. Retry the same sale before starting another one.</p><Button type="button" disabled={task.busy || !authReady} onClick={() => { if (pendingSale.current) saveSale(pendingSale.current); }}>Retry same sale</Button></div>}

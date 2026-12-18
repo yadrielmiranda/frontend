@@ -122,7 +122,10 @@ test('a save attempt invalidates old lookups even when the save later fails and 
   assert.equal(scanner(h).props.disabled, false);
   lookup.resolve(match(box)); await pending;
   assert.equal(line(h, 'Tube').props.value, 1); assert.equal(line(h, 'Box of 12'), undefined);
-  assert.deepEqual(h.calls.find(call => call.name === 'createMaterialSale').args[0].lines, [{ presentationId: 10, quantity: 1 }]);
+  const submitted = h.calls.find(call => call.name === 'createMaterialSale').args[0];
+  assert.deepEqual(submitted.lines, [{ presentationId: 10, quantity: 1, expectedUnitPriceCents: 600 }]);
+  assert.equal(submitted.expectedTaxRate, '7');
+  assert.equal(submitted.expectedTotalCents, 642);
 });
 
 test('unknown save outcome freezes scanning and preserves the exact same sale retry', async () => {

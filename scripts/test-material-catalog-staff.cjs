@@ -87,6 +87,21 @@ function prepare(h, buyer = guest) {
   return h.render();
 }
 
+function priceConflict({ unitPriceCents = 600, taxRate = '7', taxAmountCents = 42, ...overrides } = {}) {
+  const message = 'Review the new prices.';
+  return Object.assign(new Error(message), { status: 409, data: {
+    code: 'MATERIAL_PRICES_CHANGED', message, lines: [{ presentationId: 11, unitPriceCents }],
+    taxRate, subtotalCents: unitPriceCents, taxAmountCents, totalCents: unitPriceCents + taxAmountCents, ...overrides,
+  } });
+}
+function priceReview(tree) {
+  const review = nodes(tree, e => e.type?.name === 'MaterialPriceReview')[0];
+  assert.ok(review, 'Expected a visible price review');
+  const content = text(review.type(review.props));
+  assert.match(content, /Prices have changed/);
+  return content;
+}
+
 for (const role of ['admin', 'operator']) test(`${role} sees a sale builder with an explicit buyer and no personal checkout`, () => {
   const h = harness({ role });
   const tree = h.render();
@@ -108,10 +123,35 @@ test('a registered buyer is submitted by ID only and opens the saved staff draft
   const h = harness({ api: { createMaterialSale: async body => { created.push(body); return sale; } } });
   submit(prepare(h, registered)); await tick();
   assert.equal(created.length, 1);
-  assert.deepEqual(Object.keys(created[0]).sort(), ['customerUserId', 'lines', 'requestKey', 'storeId']);
+  assert.deepEqual(Object.keys(created[0]).sort(), ['customerUserId', 'expectedTaxRate', 'expectedTotalCents', 'lines', 'requestKey', 'storeId']);
   assert.equal(created[0].customerUserId, 24);
   assert.equal(created[0].storeId, 2);
-  assert.deepEqual(created[0].lines, [{ presentationId: 11, quantity: 1 }]);
+  assert.deepEqual(created[0].lines, [{ presentationId: 11, quantity: 1, expectedUnitPriceCents: 500 }]);
+  assert.equal(created[0].expectedTaxRate, '7');
+  assert.equal(created[0].expectedTotalCents, 535);
+  assert.deepEqual(h.navigations, ['/warehouse/materials/sales/51']);
+});
+
+for (const role of ['admin', 'operator']) test(`${role} sees the updated amount before saving a draft for the same buyer and store`, async () => {
+  const attempts = [];
+  const h = harness({ role, api: { createMaterialSale: async body => {
+    attempts.push(body);
+    if (attempts.length === 1) throw priceConflict();
+    return { ...sale, balance: '6.42' };
+  } } });
+  submit(prepare(h, registered)); await tick();
+  const tree = h.render();
+  assert.equal(attempts.length, 1);
+  assert.deepEqual(h.navigations, []);
+  assert.match(priceReview(tree), /\$5\.35/);
+  assert.match(text(form(tree)), /Accept and create sale for review/);
+  assert.equal(buyerFields(tree).props.value.customer.id, 24);
+  assert.equal(field(tree, 'Store for fulfillment').props.value, '2');
+  submit(tree); await tick();
+  assert.equal(attempts.length, 2);
+  assert.notEqual(attempts[1].requestKey, attempts[0].requestKey);
+  assert.deepEqual(attempts[1], { ...attempts[0], requestKey: attempts[1].requestKey, expectedTotalCents: 642,
+    lines: [{ presentationId: 11, quantity: 1, expectedUnitPriceCents: 600 }] });
   assert.deepEqual(h.navigations, ['/warehouse/materials/sales/51']);
 });
 
@@ -270,9 +310,207 @@ for (const role of ['client', 'dealer']) test(`${role} retains account checkout 
   global.window = { location: { assign: url => redirects.push(url) } };
   try { submit(tree); await tick(); } finally { global.window = previousWindow; }
   assert.equal(created.length, 1);
-  assert.deepEqual(Object.keys(created[0]).sort(), ['lines', 'requestKey']);
+  assert.deepEqual(Object.keys(created[0]).sort(), ['expectedTaxRate', 'expectedTotalCents', 'lines', 'requestKey']);
+  assert.equal(created[0].expectedTotalCents, 535);
+  assert.equal(created[0].expectedTaxRate, '7');
+  assert.deepEqual(created[0].lines, [{ presentationId: 11, quantity: 1, expectedUnitPriceCents: 500 }]);
   assert.deepEqual(checkouts, ['order-token']);
   assert.deepEqual(redirects, ['https://checkout.stripe.test/session']);
+});
+
+for (const role of ['client', 'dealer']) {
+  for (const [change, unitPriceCents, taxRate, taxAmountCents] of [
+    ['price increase', 600, '7', 42], ['price decrease', 400, '7', 28], ['tax-only change', 500, '8', 40],
+  ]) test(`${role} must accept a ${change} before checkout`, async () => {
+    const attempts = [], checkouts = [], redirects = [];
+    const total = ((unitPriceCents + taxAmountCents) / 100).toFixed(2);
+    const h = harness({ role, api: {
+      createCustomerMaterialOrder: async body => {
+        attempts.push(body);
+        if (attempts.length === 1) throw priceConflict({ unitPriceCents, taxRate, taxAmountCents });
+        return { ...sale, status: 'CONFIRMED', total, balance: total };
+      },
+      publicMaterialCheckout: async token => { checkouts.push(token); return { url: '/mock-payment' }; },
+    } });
+    const previousWindow = global.window;
+    global.window = { location: { assign: url => redirects.push(url) } };
+    try {
+      click(h.render(), 'Add to cart');
+      submit(h.render()); await tick();
+      const tree = h.render(), review = priceReview(tree);
+      assert.match(review, /\$5\.35/);
+      assert.ok(review.includes('$' + total));
+      assert.ok(text(form(tree)).includes('$' + total));
+      assert.match(text(form(tree)), /Accept and continue to payment/);
+      assert.equal(attempts.length, 1);
+      assert.deepEqual(checkouts, []);
+      assert.deepEqual(redirects, []);
+      submit(tree); await tick();
+      assert.equal(attempts.length, 2);
+      assert.notEqual(attempts[1].requestKey, attempts[0].requestKey);
+      assert.equal(attempts[1].expectedTaxRate, taxRate);
+      assert.equal(attempts[1].expectedTotalCents, unitPriceCents + taxAmountCents);
+      assert.deepEqual(attempts[1].lines, [{ presentationId: 11, quantity: 1, expectedUnitPriceCents: unitPriceCents }]);
+      assert.deepEqual(checkouts, ['order-token']);
+      assert.deepEqual(redirects, ['/mock-payment']);
+    } finally { global.window = previousWindow; }
+  });
+}
+
+test('a second price change during acceptance requires a separate review', async () => {
+  const attempts = [];
+  const h = harness({ role: 'dealer', api: { createCustomerMaterialOrder: async body => {
+    attempts.push(body);
+    if (attempts.length === 1) throw priceConflict();
+    throw priceConflict({ unitPriceCents: 700, taxAmountCents: 49 });
+  } } });
+  click(h.render(), 'Add to cart');
+  submit(h.render()); await tick();
+  submit(h.render()); await tick();
+  assert.deepEqual(attempts.map(body => body.expectedTotalCents), [535, 642]);
+  const review = priceReview(h.render());
+  assert.match(review, /\$6\.42/);
+  assert.match(review, /\$7\.49/);
+});
+
+test('changing the cart before acceptance recalculates the new prices without submitting', async () => {
+  const attempts = [];
+  const h = harness({ role: 'client', api: { createCustomerMaterialOrder: async body => {
+    attempts.push(body);
+    if (attempts.length === 1) throw priceConflict();
+    throw Object.assign(new Error('Out of stock'), { status: 409 });
+  } } });
+  click(h.render(), 'Add to cart');
+  submit(h.render()); await tick();
+  const quantity = nodes(form(h.render()), e => e.props?.['aria-label'] === 'Quantity for Caulking Tube')[0];
+  quantity.props.onChange({ target: { value: '1e307' } });
+  submit(h.render()); await tick();
+  assert.equal(attempts.length, 1);
+  quantity.props.onChange({ target: { value: '2' } });
+  assert.match(text(form(h.render())), /\$12\.84/);
+  click(h.render(), 'Add to cart');
+  assert.match(text(form(h.render())), /\$19\.26/);
+  assert.equal(attempts.length, 1);
+  submit(h.render()); await tick();
+  assert.equal(attempts[1].expectedTotalCents, 1926);
+  assert.deepEqual(attempts[1].lines, [{ presentationId: 11, quantity: 3, expectedUnitPriceCents: 600 }]);
+});
+
+test('emptying a cart clears the previous tax comparison for new items', async () => {
+  const h = harness({ role: 'client', api: { createCustomerMaterialOrder: async () => {
+    throw priceConflict({unitPriceCents: 500, taxRate: '8', taxAmountCents: 40});
+  } } });
+  click(h.render(), 'Add to cart');
+  submit(h.render()); await tick();
+  assert.match(priceReview(h.render()), /8%/);
+  nodes(h.render(), e => e.props?.['aria-label'] === 'Remove Caulking Tube')[0].props.onClick();
+  click(h.render(), 'Add to cart');
+  assert.match(text(form(h.render())), /\$5\.40/);
+  assert.doesNotMatch(text(form(h.render())), /Accept and continue/);
+});
+
+for (const availableQuantity of [0, 1]) test(`a price change cannot bypass a refreshed stock limit of ${availableQuantity}`, async () => {
+  const attempts = [];
+  const refreshed = { ...catalog, products: availableQuantity ? [{ ...product,
+    presentations: [{ ...product.presentations[0], salePrice: '6.00', availableQuantity }],
+  }] : [] };
+  const h = harness({ role: 'client', api: {
+    materialCatalog: async () => refreshed,
+    createCustomerMaterialOrder: async body => {
+      attempts.push(body);
+      throw Object.assign(new Error('Review availability'), { status: 409 });
+    },
+  } });
+  click(h.render(), 'Add to cart');
+  click(h.render(), 'Add to cart');
+  submit(h.render()); await tick();
+  click(h.render(), 'Refresh availability'); await tick();
+  const tree = h.render();
+  assert.match(text(tree), availableQuantity ? /Only 1 available/ : /currently unavailable/);
+  submit(tree); await tick();
+  assert.equal(attempts.length, 1);
+  if (!availableQuantity) return;
+  nodes(tree, e => e.props?.['aria-label'] === 'Quantity for Caulking Tube')[0].props.onChange({ target: { value: '1' } });
+  assert.match(priceReview(h.render()), /\$6\.42/);
+  submit(h.render()); await tick();
+  assert.equal(attempts[1].expectedTotalCents, 642);
+});
+
+test('offsetting line changes still require review and match by package ID when returned in reverse order', async () => {
+  const second = { ...product, id: 2, name: 'Sealant', presentations: [{ ...product.presentations[0], id: 12 }] };
+  const initial = { ...catalog, products: [product, second], total: 2 };
+  const attempts = [];
+  const h = harness({ role: 'client', props: { initial }, api: { createCustomerMaterialOrder: async body => {
+    attempts.push(body);
+    if (attempts.length === 1) throw priceConflict({
+      lines: [{ presentationId: 12, unitPriceCents: 300 }, { presentationId: 11, unitPriceCents: 600 }],
+      subtotalCents: 1500, taxAmountCents: 105, totalCents: 1605,
+    });
+    throw Object.assign(new Error('Out of stock'), { status: 409 });
+  } } });
+  const add = index => nodes(h.render(), e => e.props?.onClick && text(e) === 'Add to cart')[index].props.onClick();
+  add(0); add(0); add(1);
+  submit(h.render()); await tick();
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].expectedTotalCents, 1605);
+  const review = priceReview(h.render());
+  assert.match(review, /Caulking/);
+  assert.match(review, /Sealant/);
+  submit(h.render()); await tick();
+  assert.notEqual(attempts[1].requestKey, attempts[0].requestKey);
+  assert.equal(attempts[1].expectedTotalCents, 1605);
+  assert.deepEqual(attempts[1].lines, [
+    { presentationId: 11, quantity: 2, expectedUnitPriceCents: 600 },
+    { presentationId: 12, quantity: 1, expectedUnitPriceCents: 300 },
+  ]);
+});
+
+test('customer cart rounds half cents on the subtotal exactly like the server', async () => {
+  const initial = { ...catalog, taxRate: '7.5', products: [{ ...product,
+    presentations: [{ ...product.presentations[0], salePrice: '8.20' }],
+  }] };
+  let submitted;
+  const h = harness({ role: 'client', props: { initial }, api: { createCustomerMaterialOrder: async body => {
+    submitted = body;
+    throw Object.assign(new Error('Out of stock'), { status: 409 });
+  } } });
+  click(h.render(), 'Add to cart');
+  const tree = h.render();
+  assert.match(text(form(tree)), /\$0\.62/);
+  assert.match(text(form(tree)), /\$8\.82/);
+  submit(tree); await tick();
+  assert.equal(submitted.expectedTotalCents, 882);
+  assert.equal(submitted.expectedTaxRate, '7.5');
+});
+
+test('an uncertain order retains the original request through a retry, then a definitive price conflict reopens review', async () => {
+  const attempts = [];
+  const h = harness({ role: 'client', api: { createCustomerMaterialOrder: async body => {
+    attempts.push(body);
+    if (attempts.length === 1) throw new Error('Lost response');
+    throw priceConflict();
+  } } });
+  click(h.render(), 'Add to cart');
+  submit(h.render()); await tick();
+  click(h.render(), 'Retry same order'); await tick();
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(attempts[1], attempts[0]);
+  const tree = h.render();
+  assert.match(priceReview(tree), /\$6\.42/);
+  assert.doesNotMatch(text(tree), /Retry same order/);
+  assert.equal(nodes(tree, e => e.type === 'fieldset')[0].props.disabled, false);
+});
+
+test('invalid price data never replaces a displayed amount or enables acceptance', async () => {
+  const h = harness({ role: 'client', api: { createCustomerMaterialOrder: async () => {
+    throw priceConflict({ lines: [{ presentationId: 999, unitPriceCents: 600 }] });
+  } } });
+  click(h.render(), 'Add to cart');
+  submit(h.render()); await tick();
+  const tree = h.render();
+  assert.match(text(form(tree)), /\$5\.35/);
+  assert.doesNotMatch(text(tree), /Accept and continue to payment/);
+  assert.ok(error(tree));
 });
 
 test('a consumer promoted to staff cannot submit the stale self-checkout', async () => {

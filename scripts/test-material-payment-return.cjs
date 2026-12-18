@@ -43,6 +43,7 @@ function loader({ hooks, api = {}, auth = authenticated() } = {}) {
       if (id === '@/app/api/warehouse.api') return { warehouseRequestKey: () => 'test-key' };
       if (id === '@/components/ui/button') return { Button };
       if (id === '@/components/ui/input') return { Input: () => null };
+      if (id === './material-barcode-camera') return { MaterialBarcodeCamera: () => null };
       if (id === 'lucide-react') return { Loader2: () => null };
       const target = id.startsWith('@/') ? path.resolve(root, id.slice(2)) : path.resolve(path.dirname(filename), id);
       const resolved = ['.ts', '.tsx'].map(extension => target + extension).find(file => fs.existsSync(file));

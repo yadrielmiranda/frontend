@@ -32,7 +32,7 @@ function loader({ hooks, api = {}, auth = authenticated(), session = async () =>
       if (id === 'react') return hooks ? { ...React, ...hooks } : React;
       if (id === 'react/jsx-runtime') return require(id);
       if (id === 'next/link') return { __esModule: true, default: Link };
-      if (id === 'next/navigation') return { redirect: url => { throw new Error(`Redirect ${url}`); }, notFound: () => { throw new Error('Not found'); } };
+      if (id === 'next/navigation') return { useRouter: () => ({ push: url => assert.fail(`Unexpected navigation to ${url}`) }), redirect: url => { throw new Error(`Redirect ${url}`); }, notFound: () => { throw new Error('Not found'); } };
       if (id === '@/lib/session') return { getCurrentUser: session };
       if (id === '@/contexts/AuthContext') return { useAuth: () => auth };
       if (id === '@/app/api/materials.api') return api;
