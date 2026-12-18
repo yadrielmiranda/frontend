@@ -1,10 +1,11 @@
 "use client";
 
-import { hasRefundHistory, refundedBalance } from "@/lib/payment-accounting";
+import { previewCustomPayment } from "@/lib/custom-payment";
+import { usePaymentQuote } from "@/components/payments/use-payment-quote";
 import { firstPaymentExpired, isEstimateExpiredError, paymentExpiryNotice, useFirstPaymentExpired } from "@/lib/first-payment-expiry";
 import { isEstimateBillingAccount } from "@/lib/rbac";
 import { PaymentHistory } from "@/components/payments/payment-history";
-import { FullBalancePrompt, FullBalanceReview, FullBalanceToggle, selectedInstallmentCheckout, useInstallmentSelection } from "@/components/payments/installment-selection";
+import { FullBalancePrompt, FullBalanceReview, FullBalanceToggle, useInstallmentSelection } from "@/components/payments/installment-selection";
 import { PaymentScheduleView } from "@/components/payments/payment-schedule";
 import { CustomPaymentAmount, useCustomPayment } from "@/components/payments/custom-payment-amount";
 import type { PaymentSchedule } from "@/lib/payment-plan";
@@ -15,7 +16,7 @@ import { paymentText, paymentDepositTerms, reviewedBalanceDescription, checkoutE
 import type { EstimateDiscountSummary } from "@/lib/estimate-discount";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { CreditCard, Loader2, ShieldCheck } from "lucide-react";
+import { CreditCard, Loader2, RefreshCw, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 
 import { createCheckoutSession } from "@/app/api/payments.api";
@@ -26,9 +27,7 @@ import { fulfillmentCopy } from "./estimate-fulfillment-copy";
 import type { DeliveryProfileAddress } from "@/app/api/client-delivery.api";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { formatMoney, roundMoney } from "@/lib/formatters";
-import { paidInstallationCredit } from "@/lib/installation-flow";
-import { customerChargeAdditions } from "@/lib/customer-charge-additions";
+import { formatMoney } from "@/lib/formatters";
 import type {
   DealerMode,
   EstimateCustomerChargeSummary,
@@ -41,7 +40,6 @@ import type {
 import { ManualPaymentDialog } from "@/components/payments/manual-payment-dialog";
 import { EstimatePaymentLinkActions } from "@/components/estimates/estimate-payment-link-actions";
 import { CardFeeBreakdown } from "@/components/payments/card-fee-breakdown";
-import { getCardPaymentBreakdown } from "@/lib/card-payment";
 
 type CheckoutPaymentType = PaymentType;
 
@@ -50,9 +48,6 @@ type PaymentAction = {
   sequence?: number;
   title: string;
   description: string;
-  amount: number;
-  requiresCityFeeAcceptance?: boolean;
-  cityFeeAmount?: number;
 };
 
 const DEFAULT_DEPOSIT_NOTICE =
@@ -93,24 +88,21 @@ export function resolveEstimatePaymentAction({
     installationJob && installationJob.status !== "CANCELED"
       ? installationJob
       : null;
-  const additions = customerChargeAdditions(
-    customerChargesSummary ?? installationJob?.customerChargesSummary,
-    dealerMode === "INTERNAL",
-    Boolean(activeJob),
-  );
-  if (!activeJob) materialAmount = roundMoney(materialAmount + additions.custom);
+  const hasCustomCharges = dealerMode === "INTERNAL" &&
+    (customerChargesSummary ?? installationJob?.customerChargesSummary)?.lines.some(line =>
+      line.usedInCustomerQuote && line.origin === "DEALER" && Number(line.customerAmount) > 0);
 
   const payments = [...materialPayments, ...(installationJob?.payments ?? [])];
   const deliveries = order?.deliveries ?? installationJob?.estimate?.order?.deliveries;
   const deliveryInstallation = installationJob ?? order?.estimate?.installationJob ?? order?.estimate?.installationSummary;
   const recovery = payments.find(p => p.type !== 'INSTALLMENT' &&
     !(p.type === 'INSTALLATION_DEPOSIT' && installationJob?.status === 'CANCELED') &&
-    !p.refundReviewPending && hasRefundHistory(p) && refundedBalance(p) > 0 &&
+    !p.refundReviewPending && p.hasReviewedBalance &&
     !(p.type === 'DELIVERY' && deliveries?.some(d => (d.id === p.deliveryId || d.sequence === p.sequence) &&
       requiresInstallationDeliveryReview(d, deliveryInstallation))) &&
     (!paymentSchedule || ['DELIVERY', 'EXTRA'].includes(p.type) || (p.type === 'INSTALLATION_DEPOSIT' && activeJob?.status === 'DEPOSIT_PAYMENT_PENDING')));
   if (recovery) return {
-    type: recovery.type, sequence: recovery.sequence, amount: refundedBalance(recovery),
+    type: recovery.type, sequence: recovery.sequence,
     title: t("Reviewed payment balance"), description: reviewedBalanceDescription(locale, recovery.type),
   };
   if (payments.some(p => p.refundReviewPending && p.type === 'INSTALLATION_DEPOSIT') && activeJob?.status === 'DEPOSIT_PAYMENT_PENDING') return null;
@@ -119,8 +111,7 @@ export function resolveEstimatePaymentAction({
     const next = paymentSchedule.next;
     return next ? {
       type: "INSTALLMENT", sequence: next.sequence, title: paymentRowTitle(locale, next),
-      description: paymentRowDescription(locale, next), amount: Number(next.balance),
-      requiresCityFeeAcceptance: next.kind === "CITY_FEE", cityFeeAmount: Number(next.amount),
+      description: paymentRowDescription(locale, next),
     } : null;
   }
 
@@ -133,7 +124,7 @@ export function resolveEstimatePaymentAction({
       estimateStatus !== "Active" ||
       order ||
       materialPaid ||
-      (materialAmount <= 0 && !(materialAmount === 0 && allowNoCharge))
+      (materialAmount <= 0 && !hasCustomCharges && !(materialAmount === 0 && allowNoCharge))
     ) {
       return null;
     }
@@ -141,10 +132,9 @@ export function resolveEstimatePaymentAction({
     return {
       type: "MATERIAL",
       title: t("Ready to place your order"),
-      description: t(additions.custom > 0
+      description: t(hasCustomCharges
         ? "Pay the material total and additional charges. Your order will be created automatically after payment is confirmed."
         : "Pay the material total. Your order will be created automatically after payment is confirmed."),
-      amount: materialAmount,
     };
   }
 
@@ -153,7 +143,6 @@ export function resolveEstimatePaymentAction({
       type: "INSTALLATION_DEPOSIT",
       title: t("Installation deposit"),
       description: t("This is the next required payment before remeasurement can be scheduled."),
-      amount: manualDiscount ? Math.min(Number(activeJob.depositAmountSnapshot), Number(manualDiscount.installation.total)) : Number(activeJob.depositAmountSnapshot),
     };
   }
 
@@ -166,39 +155,22 @@ export function resolveEstimatePaymentAction({
       type: "PERMIT",
       title: t("Permit Fee"),
       description: t("The installation quote is approved. The Permit Fee is the next required payment."),
-      amount: roundMoney(Number(manualDiscount?.permit.total ?? activeJob.permit.permitFeeSnapshot) + additions.permit),
     };
   }
 
   if (!order && activeJob.status === "MATERIAL_PAYMENT_PENDING") {
-    const cityFee = Number(manualDiscount?.city.total ?? activeJob.permit?.cityFee ?? 0) + additions.city;
-
     return {
       type: "MATERIAL",
       title: t(activeJob.permit ? "Materials + City Fee" : "Material payment"),
       description: t("Payment submits this estimate for administrative order review."),
-      amount: roundMoney(materialAmount + cityFee),
     };
   }
 
   if (order && activeJob.status === "INSTALLATION_PAYMENT_PENDING") {
-    const quote =
-      activeJob.quotes.find((candidate) => candidate.status === "APPROVED") ??
-      activeJob.quotes[0];
-    const balance = roundMoney(
-      Math.max(
-        0,
-        Number(manualDiscount?.installation.total ?? quote?.total ?? 0) + additions.installation + additions.custom - paidInstallationCredit(activeJob),
-      ),
-    );
-
-    if (balance <= 0) return null;
-
     return {
       type: "INSTALLATION",
       title: t("Installation balance"),
       description: t("The remaining installation balance is now available for payment."),
-      amount: balance,
     };
   }
 
@@ -225,7 +197,6 @@ function EstimatePaymentCardContent({
   paymentSchedule,
   dealerMode,
   customerChargesSummary,
-  cardSurchargeFraction = 0,
   canRecordManualPayment = false,
   paymentBlockedReason,
   networkPaymentBlocked = false,
@@ -255,7 +226,6 @@ function EstimatePaymentCardContent({
   paymentSchedule?: PaymentSchedule | null;
   dealerMode?: DealerMode | null;
   customerChargesSummary?: EstimateCustomerChargeSummary | null;
-  cardSurchargeFraction?: number;
   canRecordManualPayment?: boolean;
   paymentBlockedReason?: string;
   networkPaymentBlocked?: boolean;
@@ -282,17 +252,18 @@ function EstimatePaymentCardContent({
   const paymentPool = installationJob && installationJob.status !== "CANCELED"
     ? installationJob.payments : materialPayments;
   const pending = paymentPool.find(p => p.status === "PENDING" && p.stripeSessionId);
-  // The resumed checkout can cover a partial or advance amount, not just schedule.next.
-  const resumeAmount = expired && canPay && pending?.type === "INSTALLMENT"
-    ? selectedInstallmentCheckout(paymentPool, paymentPool.filter(p => p.stripeSessionId === pending.stripeSessionId)
-        .map(p => p.sequence))?.baseAmount
-    : undefined;
+  const canPreview = canPay || (isOwner && isInternalDealer) || canRecordManualPayment;
+  const canceled = estimateStatus === "Canceled" || !!paymentSchedule?.estimateCanceled;
+  const revision = JSON.stringify([estimateStatus, order?.id, installationJob?.status, installationJob?.quotes?.[0]?.version,
+    paymentSchedule?.rows, materialAmount, manualDiscount, customerChargesSummary, fulfillmentState?.data?.revision,
+    paymentPool.map(p => [p.type, p.sequence, p.status, p.baseAmount, p.stripeSessionId, p.updatedAt])]);
+  const resume = usePaymentQuote(!canceled && expired && canPay && pending?.type === "INSTALLMENT"
+    ? { estimateId, type: "INSTALLMENT", resumeSequence: pending.sequence } : null, revision);
+  const resumeAmount = resume.quote?.baseAmount;
   const installments = useInstallmentSelection(paymentSchedule, installationJob?.status !== "DEPOSIT_PAYMENT_PENDING", !expired);
   const custom = useCustomPayment(paymentSchedule, installationJob?.status !== "DEPOSIT_PAYMENT_PENDING"
     && !paymentBlockedReason && !networkPaymentBlocked && (!expired || Boolean(resumeAmount)),
-    resumeAmount == null ? undefined : Number(resumeAmount).toFixed(2));
-  if (estimateStatus === "Canceled" || paymentSchedule?.estimateCanceled) return null;
-
+    resumeAmount);
   const fulfillmentBlocked = fulfillmentBlocksPayment(fulfillmentState);
   const fulfillment = fulfillmentState?.data;
   const scheduleView = <PaymentScheduleView schedule={paymentSchedule} locale={locale} separateDelivery={separateDelivery} />;
@@ -322,25 +293,35 @@ function EstimatePaymentCardContent({
   });
 
   const selectingInstallments = defaultAction?.type === "INSTALLMENT" || installments.isFullBalance || custom.active;
-  const action: PaymentAction | null = custom.active ? {
-    type: "INSTALLMENT" as const,
-    amount: custom.preview.valid ? custom.preview.amount : 0,
+  const selectedAction: PaymentAction | null = custom.active ? {
+    type: "INSTALLMENT",
     title: t("Custom project payment"),
     description: t("Choose an amount to apply toward your project installments."),
-    requiresCityFeeAcceptance: Boolean(custom.preview.cityFeeKey),
-    cityFeeAmount: custom.preview.cityFeeAmount,
   } : installments.isFullBalance ? {
-    type: "INSTALLMENT" as const,
+    type: "INSTALLMENT",
     sequence: installments.selected[0]?.sequence,
-    amount: installments.amount,
     title: t("Full project balance"),
     description: t("Pay all remaining project installments, including payments not yet due."),
-    requiresCityFeeAcceptance: Boolean(installments.cityFeeKey),
-    cityFeeAmount: installments.cityFeeAmount,
   } : defaultAction;
-  const cityKey = custom.active ? custom.preview.cityFeeKey : selectingInstallments ? installments.cityFeeKey : "";
+  const selection = custom.active
+    ? custom.preview.error ? null : { customAmount: custom.preview.amount, expectedBalance: custom.preview.maximum }
+    : installments.isFullBalance ? { payFullBalance: true, expectedBalance: installments.amount }
+    : selectingInstallments ? { sequences: installments.sequences }
+    : { sequence: selectedAction?.sequence };
+  const resuming = expired && canPay && pending?.type === "INSTALLMENT";
+  const preview = usePaymentQuote(canPreview && !canceled && (!expired || !!pending) && !resuming &&
+    selectedAction && selection && (!selectingInstallments || custom.active || installments.sequences.length > 0)
+    ? { estimateId, type: selectedAction.type, ...selection, ...(!canPay ? { manual: true } : {}) } : null, revision);
+  if (canceled) return null;
+  const { quote, error: quoteError, refresh: refreshQuote } = resuming ? resume : preview;
+  const customPreview = previewCustomPayment(paymentSchedule, custom.input, quote);
+  const cityKey = quote?.cityFeeAmount != null ? quote.confirmation : "";
+  const action = selectedAction && {
+    ...selectedAction, amount: Number(quote?.baseAmount ?? 0),
+    requiresCityFeeAcceptance: Boolean(cityKey), cityFeeAmount: Number(quote?.cityFeeAmount ?? 0),
+  };
   const cityFeeAccepted = Boolean(cityKey) && acceptedCityKey === cityKey;
-  const hasSelection = custom.active ? custom.preview.valid : !selectingInstallments || installments.sequences.length > 0;
+  const hasSelection = custom.active ? customPreview.valid : !selectingInstallments || installments.sequences.length > 0;
   const materialPaidBefore = materialPayments.some(payment =>
     (payment.type === "MATERIAL" || payment.type === "INSTALLMENT") && (payment.status === "PAID" || payment.status === "REFUNDED" ||
       Boolean(payment.paidAt || payment.receipts?.length) || Number(payment.netPaidBaseAmount) > 0));
@@ -359,12 +340,13 @@ function EstimatePaymentCardContent({
         onAcknowledged={() => setDeliveryReviewedEstimate(estimateId)} />
     </div>
   );
-  const showPaymentOptions = canPay || (isOwner && isInternalDealer) || canRecordManualPayment;
+  const showPaymentOptions = canPreview;
   const customer = isOwner && ownerRole === "client";
   const expiryNotice = expired && showPaymentOptions && <p id={pending ? undefined : "estimate-payment"} role="status" className="mb-4 scroll-mt-28 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 print:hidden">
     {paymentExpiryNotice(locale, customer, Boolean(pending))}
   </p>;
-  if (!showPaymentOptions || (expired && !pending) || !action || !Number.isFinite(action.amount) || (!custom.active && action.amount <= 0 && !(action.amount === 0 && (paymentSchedule || allowNoCharge || Number(manualDiscount?.discount ?? installationJob?.manualDiscountSummary?.discount) > 0)))) {
+  if (!showPaymentOptions || (expired && !pending) || !action || (quote && !custom.active && action.amount === 0 &&
+      !(paymentSchedule || allowNoCharge || Number(manualDiscount?.discount ?? installationJob?.manualDiscountSummary?.discount) > 0))) {
     // Keep the same keyed address panel mounted when an editable draft acquires its first payable item.
     return <div className="space-y-5">
       {scheduleView}
@@ -383,22 +365,13 @@ function EstimatePaymentCardContent({
   const depositTermsSatisfied =
     depositTermsPreviouslyAccepted || depositTermsAccepted;
   const requiresDepositTerms = action.type === "INSTALLATION_DEPOSIT";
-  const selectedSequences = custom.active ? custom.preview.allocations.map(({ row }) => row.sequence) : installments.sequences;
+  const selectedSequences = quote?.items.map(item => item.sequence) ?? installments.sequences;
   const requiresMaterialAcceptance = ownerRole === "client" && (action.type === "MATERIAL" || (action.type === "INSTALLMENT" && selectedSequences.includes(paymentSchedule?.initialSequence ?? -1)));
-  const activeCheckoutPayment = selectingInstallments
-    ? selectedInstallmentCheckout(paymentPool, selectedSequences, custom.active ? action.amount : installments.amount)
-    : paymentPool.find(payment => payment.type === action.type &&
-        (action.sequence == null || payment.sequence === action.sequence) && payment.status === "PENDING" && payment.stripeSessionId);
-  const checkoutStarted = Boolean(activeCheckoutPayment && (!expired || roundMoney(Number(activeCheckoutPayment.baseAmount)) === roundMoney(action.amount)));
+  const checkoutStarted = !!quote?.checkoutStarted;
   const showCardCheckoutAmounts = canPay;
-  const cardBreakdown = getCardPaymentBreakdown({
-    baseAmount: action.amount,
-    surchargeFraction: cardSurchargeFraction,
-    payment: activeCheckoutPayment,
-  });
 
   const handlePayment = async () => {
-    if (busy || !hasSelection || networkPaymentBlocked || fulfillmentBlocked) return;
+    if (!quote || !canPay || busy || !hasSelection || networkPaymentBlocked || fulfillmentBlocked) return;
     if (expired && !checkoutStarted) return;
     if (requiresDeliveryReview && deliveryReviewedEstimate !== estimateId) return;
     if (paymentBlockedReason) {
@@ -437,10 +410,12 @@ function EstimatePaymentCardContent({
         selectingInstallments && !installments.isFullBalance && !custom.active ? installments.sequences : undefined,
         !custom.active && installments.isFullBalance ? { payFullBalance: true, expectedBalance: installments.amount } : undefined,
         custom.active ? { customAmount: custom.preview.amount, expectedBalance: custom.preview.maximum } : undefined,
-        ...(fulfillmentRevision ? [fulfillmentRevision] as const : [] as const),
+        fulfillmentRevision, quote.confirmation,
       );
       window.location.href = url;
     } catch (error) {
+      refreshQuote();
+      if (isApiError(error) && error.status === 409) router.refresh();
       refreshFulfillmentAfterError(error);
       if (isApiError(error) && typeof error.data === "object" && error.data !== null &&
         "code" in error.data && error.data.code === "CLIENT_DELIVERY_DECISION_REQUIRED") {
@@ -487,23 +462,26 @@ function EstimatePaymentCardContent({
               : t(showCardCheckoutAmounts ? "Payment total" : installments.isFullBalance || custom.active ? "Payment amount" : "Due now")}
           </p>
           <p aria-live="polite" className="text-2xl font-semibold tracking-tight text-slate-950">
-            {formatMoney(
-              showCardCheckoutAmounts
-                ? cardBreakdown.totalAmount
-                : action.amount,
-            )}
+            {quote ? formatMoney(showCardCheckoutAmounts ? Number(quote.totalAmount) : action.amount)
+              : custom.active && custom.preview.error ? formatMoney(0) : "—"}
           </p>
-          {showCardCheckoutAmounts && (
+          {quoteError != null && <p role="alert" className="text-sm text-amber-800">
+            {checkoutErrorText(locale, quoteError)}
+            <button type="button" className="ml-2 p-1 align-middle" onClick={refreshQuote} aria-label={locale === "es" ? "Reintentar" : "Retry"}>
+              <RefreshCw className="h-4 w-4" />
+            </button>
+          </p>}
+          {showCardCheckoutAmounts && quote && (
             <CardFeeBreakdown
               locale={locale}
-              breakdown={cardBreakdown}
+              breakdown={quote}
               className="mt-2 text-left"
             />
           )}
         </div>
       </div>
 
-      {custom.active ? <CustomPaymentAmount locale={locale} input={custom.input} preview={custom.preview} disabled={busy || expired}
+      {custom.active ? <CustomPaymentAmount locale={locale} input={custom.input} preview={customPreview} disabled={busy || expired}
         onChange={value => { custom.setInput(value); setAcceptedCityKey(""); }} />
         : installments.isFullBalance && <FullBalanceReview locale={locale} rows={installments.rows} cityFeePending={paymentSchedule?.cityFeePending} />}
 
@@ -632,7 +610,7 @@ function EstimatePaymentCardContent({
               type="button"
               className="w-full sm:w-auto"
               disabled={
-                busy || !hasSelection || networkPaymentBlocked || fulfillmentBlocked || (expired && !checkoutStarted) ||
+                !quote || busy || !hasSelection || networkPaymentBlocked || fulfillmentBlocked || (expired && !checkoutStarted) ||
                 (requiresDeliveryReview && deliveryReviewedEstimate !== estimateId) ||
                 Boolean(paymentBlockedReason) ||
                 (requiresDepositTerms && !depositTermsSatisfied) ||
@@ -648,12 +626,12 @@ function EstimatePaymentCardContent({
               )}
               {t(busy
                 ? "Opening checkout..."
-                : !hasSelection ? custom.active ? "Enter a valid amount" : "Select a payment"
+                : !hasSelection && (!custom.active || custom.preview.error) ? custom.active ? "Enter a valid amount" : "Select a payment"
                 : (requiresDepositTerms && !depositTermsSatisfied) || (requiresMaterialAcceptance && !materialAccepted)
                   ? "Accept terms to continue"
                   : checkoutStarted
                     ? "Resume payment"
-                    : action.amount === 0 ? action.requiresCityFeeAcceptance ? "Confirm City Fee" : ((action.type === "MATERIAL" || (action.type === "INSTALLMENT" && installments.sequences.includes(paymentSchedule?.initialSequence ?? -1))) ? (installationJob && installationJob.status !== "CANCELED" ? "Submit for order review" : "Confirm order") : "Confirm step") : action.type === "INSTALLMENT" && !custom.active && !installments.isFullBalance ? "Pay next installment" : "Continue to payment")}
+                    : quote && action.amount === 0 ? action.requiresCityFeeAcceptance ? "Confirm City Fee" : ((action.type === "MATERIAL" || (action.type === "INSTALLMENT" && installments.sequences.includes(paymentSchedule?.initialSequence ?? -1))) ? (installationJob && installationJob.status !== "CANCELED" ? "Submit for order review" : "Confirm order") : "Confirm step") : action.type === "INSTALLMENT" && !custom.active && !installments.isFullBalance ? "Pay next installment" : "Continue to payment")}
             </Button>
           </>
         ) : isOwner && isInternalDealer && !custom.active ? (
@@ -680,6 +658,7 @@ function EstimatePaymentCardContent({
             disabled={networkPaymentBlocked || fulfillmentBlocked}
             fulfillmentRevision={fulfillmentRevision}
             onPaymentError={error => {
+              if (isApiError(error) && error.status === 409) refreshQuote();
               if (isEstimateExpiredError(error)) router.refresh();
               else refreshFulfillmentAfterError(error);
             }}

@@ -37,6 +37,8 @@ import type { PaymentMethod, PaymentType } from "@/lib/types";
 import type { CompanyLocale } from "@/components/company/company-content";
 import type { PaymentSchedule, PaymentScheduleRow } from "@/lib/payment-plan";
 import { previewCustomPayment } from "@/lib/custom-payment";
+import { usePaymentQuote } from "@/components/payments/use-payment-quote";
+import { checkoutErrorText } from "@/lib/estimate-payment-language";
 import { isEstimateExpiredError, paymentExpiryNotice } from "@/lib/first-payment-expiry";
 import { CustomPaymentAmount, customPaymentErrorText } from "./custom-payment-amount";
 
@@ -141,7 +143,11 @@ export function ManualPaymentDialog({
   const [cityFeeAccepted, setCityFeeAccepted] = useState(false);
   const [manualCustom, setManualCustom] = useState(customAmount !== undefined);
   const [customInput, setCustomInput] = useState(customAmount?.toFixed(2) ?? "");
-  const custom = previewCustomPayment(paymentSchedule, customInput);
+  const draft = previewCustomPayment(paymentSchedule, customInput);
+  const preview = usePaymentQuote(open && manualCustom && !draft.error
+    ? { estimateId, type: "INSTALLMENT", manual: true, customAmount: draft.amount, expectedBalance: draft.maximum }
+    : null, JSON.stringify([paymentSchedule?.rows, fulfillmentRevision]));
+  const custom = previewCustomPayment(paymentSchedule, customInput, preview.quote);
   const acceptsCityFee = manualCustom ? Boolean(custom.cityFeeKey) : requiresCityFeeAcceptance;
   const acceptedCityAmount = manualCustom ? custom.cityFeeAmount : cityFeeAmount ?? amount;
 
@@ -179,7 +185,10 @@ export function ManualPaymentDialog({
 
   const submit = async () => {
     if (disabled || busy || submitting.current) return;
-    if (manualCustom && !custom.valid) { toast.error(customPaymentErrorText(locale, custom.error!)); return; }
+    if (manualCustom && !custom.valid) {
+      if (custom.error) toast.error(customPaymentErrorText(locale, custom.error));
+      return;
+    }
     if (!validSelection) return;
     if (!reference.trim()) {
       toast.error(spanish ? "Escribe la referencia del cheque, la transferencia o el recibo." : "Enter the check, transfer, or receipt reference.");
@@ -283,6 +292,7 @@ export function ManualPaymentDialog({
               ? "No se pudo verificar el concepto o el importe. Actualiza la página antes de registrar el pago."
               : "The charge or amount could not be verified. Refresh before recording the payment."}</p>}
           </div>}
+          {manualCustom && preview.error != null && <p role="alert" className="text-sm text-amber-800">{checkoutErrorText(locale, preview.error)}</p>}
           {custom.available && customAmount === undefined && <Button type="button" variant="outline" disabled={busy} onClick={() => {
             setManualCustom(!manualCustom); resetConfirmation();
           }}>{manualCustom

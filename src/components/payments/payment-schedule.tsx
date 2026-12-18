@@ -81,7 +81,7 @@ export function PaymentScheduleView({
                 {!termsOnly && (
                   <>
                     <td className="whitespace-nowrap p-2 text-right">
-                      {formatMoney(Number(row.paid) + Number(row.credit))}
+                      {row.paidAndCredited == null ? "—" : formatMoney(row.paidAndCredited)}
                     </td>
                     <td className="whitespace-nowrap p-2 text-right">
                       {formatMoney(Number(row.balance))}

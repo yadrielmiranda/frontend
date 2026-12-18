@@ -36,7 +36,6 @@ function load(relative, mocks = {}) {
     if (id === '@/lib/formatters') return load('lib/formatters.ts');
     if (id === '@/lib/installation-flow') return { hasStartedInstallationPayment: () => false, paidBaseFor: () => 0, canEditInstallationBeforePayment: () => true, titleCase: value => value };
     if (id === '@/lib/installation-additional-service') return {};
-    if (id === '@/lib/card-payment') return load('lib/card-payment.ts', mocks);
     if (id === '@/lib/payment-accounting') return load('lib/payment-accounting.ts', { './formatters': load('lib/formatters.ts') });
     if (id.startsWith('@/app/api/')) return {};
     throw new Error(`Unmocked dependency ${id}`);
@@ -127,7 +126,7 @@ function delivery(type = 'STANDARD', createImpl, extraProps = {}) {
   }, status: { name: type === 'REDELIVERY' ? 'Delivered' : 'Preparing for pickup' }, deliveries: [], fulfillmentMethod: null };
   const h = harness('components/orders/order-delivery-panel.tsx', 'OrderDeliveryPanel', {
     order, installation: ['INSTALLATION_OVERRIDE', 'PRE_DELIVERY'].includes(type) ? { status: 'DEPOSIT_PAYMENT_PENDING' } : null,
-    isOwner: true, isPrivileged: true, isAdmin: true, cardSurchargeFraction: 0.03, canRecordManualPayment: false, paymentTarget: null, ...extraProps,
+    isOwner: true, isPrivileged: true, isAdmin: true, canRecordManualPayment: false, paymentTarget: null, ...extraProps,
   }, { '@/app/api/orders.api': {
     createOrderDelivery(id, payload) { calls.push({ id, payload }); return createImpl ? createImpl() : Promise.reject(new Error('Validation remains on server')); },
   } });
@@ -156,11 +155,13 @@ test('the internal network owner can copy the existing public payment link for a
         estimate: { number: 'EST-17', dealerNetwork: { payerType: 'CUSTOMER', canPay: false } },
         dealerModeSnapshot: 'INTERNAL', deliveries: [charge], extraCharges: [charge] };
       const props = { order, isOwner: true, isPrivileged: false, isAdmin: false,
-        canRecordManualPayment: true, cardSurchargeFraction: 0, installation: null, paymentTarget: {} };
+        canRecordManualPayment: true, installation: null, paymentTarget: {} };
       const panel = harness('components/orders/' + file + '.tsx', component, props);
       const links = () => all(panel.render(), node => node.type === 'EstimatePaymentLinkActions');
       assert.equal(links().length, 1);
-      assert.equal(all(panel.render(), node => node.type === 'Button' && /Pay (delivery|extra charge)/.test(text(node))).length, 0);
+      const section = panel.find(node => node.type === 'OrderPaymentSection');
+      assert.equal(section.props.payLabel, undefined);
+      assert.ok(section.props.manual);
       const copy = harness('components/estimates/estimate-payment-link-actions.tsx', 'EstimatePaymentLinkActions',
         links()[0].props, { '@/app/api/estimates.api': api });
       copy.click('Copy payment link'); await flush();
@@ -385,7 +386,7 @@ function fulfillmentPanel({ selection, method = 'UNDECIDED', status = 'Preparing
   const props = {
     order: { id: 41, idEst: 19, user: { ...oldAddress, role: { name: 'client' } }, estimate: { idUser: 7 }, status: { name: status },
       deliveries, fulfillmentMethod: method, estimateFulfillment: selection },
-    currentUserId: 7, isOwner: true, isPrivileged: false, isAdmin: false, installation: null, locale, cardSurchargeFraction: 0,
+    currentUserId: 7, isOwner: true, isPrivileged: false, isAdmin: false, installation: null, locale,
   };
   const api = load('app/api/orders.api.ts', { './_base': {} });
   const h = harness('components/orders/order-delivery-panel.tsx', 'OrderDeliveryPanel', props, {
@@ -438,6 +439,114 @@ test('a changed or previously dropped delivery requires accepting the server quo
   }
 });
 
+function paymentSection(props, state) {
+  const requests = [], checkouts = [], refreshes = [];
+  const panel = harness('components/orders/order-payment-section.tsx', 'OrderPaymentSection', props, {
+    'react-dom': { createPortal: node => node },
+    '@/app/api/_base': load('app/api/_base.ts'),
+    '@/components/payments/use-payment-quote': { usePaymentQuote: request => {
+      requests.push(request);
+      return { ...state, refresh: () => refreshes.push('preview') };
+    } },
+    '@/app/api/payments.api': { createCheckoutSession: async (...args) => {
+      checkouts.push(args);
+      if (state.checkout) return state.checkout.promise;
+      throw new Error('Payment changed');
+    } },
+  });
+  return { ...panel, requests, checkouts, refreshes };
+}
+
+for (const locale of ['en', 'es']) {
+  for (const [file, component, type] of [
+    ['order-delivery-panel', 'OrderDeliveryPanel', 'DELIVERY'],
+    ['order-extra-charges-panel', 'OrderExtraChargesPanel', 'EXTRA'],
+  ]) {
+    test(type + ' uses only the quoted total, including on retries (' + locale + ')', async () => {
+      const charge = { id: 81, sequence: 2, total: '195.00', type: 'STANDARD', status: 'PAYMENT_DUE', lines: [] };
+      const order = { id: 41, idEst: 19, user: { role: { name: 'dealer' } }, estimate: { idUser: 7 },
+        dealerModeSnapshot: 'EXTERNAL', status: { name: 'Delivered' }, deliveries: [charge], extraCharges: [charge] };
+      const owner = harness('components/orders/' + file + '.tsx', component, {
+        order, locale, isOwner: true, currentUserId: 7, paymentTarget: {},
+      });
+      const props = owner.find(node => node.type === 'OrderPaymentSection').props;
+      assert.match(text(owner.render()), /\$195\.00/);
+      const quote = { confirmation: 'same-selection', baseAmount: '100.50', surchargeAmount: '3.02',
+        surchargePercent: '3.0000', totalAmount: '103.52', checkoutStarted: false };
+      const state = { loading: true, error: null, quote };
+      const h = paymentSection(props, state);
+      const pay = () => h.find(n => n.type === 'Button' && text(n).includes(props.payLabel));
+      assert.equal(pay().props.disabled, true);
+      assert.deepEqual(h.requests[0], { estimateId: 19, type, sequence: 2 });
+      assert.doesNotMatch(text(h.render()), /\$/);
+      await pay().props.onClick();
+      state.loading = false;
+      state.error = new Error('Rate unavailable');
+      assert.equal(pay().props.disabled, true);
+      await pay().props.onClick();
+      assert.deepEqual(h.checkouts, []);
+      h.find(n => n.type === 'Button' && n.props['aria-label'] === (locale === 'es' ? 'Reintentar' : 'Retry')).props.onClick();
+      state.error = null;
+      assert.equal(pay().props.disabled, false);
+      assert.match(text(h.render()), /\$100\.50.*\$103\.52/);
+      assert.equal(h.find(n => n.type === 'CardFeeBreakdown').props.breakdown, quote);
+      const click = pay().props.onClick;
+      await Promise.all([click(), click()]);
+      assert.equal(h.checkouts.length, 1);
+      assert.deepEqual(h.checkouts[0].slice(0, 3), [19, type, 2]);
+      assert.equal(h.checkouts[0][10], 'same-selection');
+      assert.deepEqual(h.refreshes, ['preview', 'preview']);
+      assert.equal(h.errors.length, 1);
+      owner.update({ isOwner: false });
+      assert.equal(all(owner.render(), n => n.type === 'OrderPaymentSection').length, 0);
+    });
+  }
+}
+
+test('order payment previews are scoped to the visible action and manual amounts exclude fees', () => {
+  const h = paymentSection({ estimateId: 17, type: 'EXTRA', sequence: 1, chargeAmount: '110.00', target: null,
+    manual: { label: 'Record extra charge payment' } },
+    { quote: { baseAmount: '100.50', surchargeAmount: '3.02', totalAmount: '103.52' } });
+  assert.equal(h.render(), null);
+  assert.deepEqual(h.requests, [null]);
+  h.update({ target: {} });
+  assert.deepEqual(h.requests.at(-1), { estimateId: 17, type: 'EXTRA', sequence: 1, manual: true });
+  assert.equal(h.find(n => n.type === 'ManualPaymentDialog').props.amount, 100.5);
+  assert.equal(all(h.render(), n => n.type === 'CardFeeBreakdown').length, 0);
+  assert.doesNotMatch(text(h.render()), /103\.52/);
+  h.update({ manual: undefined });
+  assert.equal(h.requests.at(-1), null);
+  assert.match(text(h.render()), /\$110\.00/);
+});
+
+test('a late checkout cannot redirect a different order, but the current selection can still resume', async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { href: '' } } });
+  try {
+    const state = { checkout: deferred(),
+      quote: { baseAmount: '20.00', totalAmount: '20.60', checkoutStarted: true, confirmation: 'first' } };
+    const h = paymentSection({ estimateId: 11, type: 'DELIVERY', sequence: 1, target: {}, busy: false,
+      payLabel: 'Pay delivery', resumeLabel: 'Resume delivery payment', setBusy: () => {} }, state);
+    const first = h.click('Resume delivery payment · $20.60');
+    h.update({ busy: true });
+    const old = state.checkout;
+    state.checkout = deferred();
+    state.quote.confirmation = 'next';
+    h.update({ estimateId: 12, busy: false });
+    const second = h.click('Resume delivery payment · $20.60');
+    h.update({ busy: true });
+    old.resolve({ url: 'https://fixture.invalid/first' });
+    await first;
+    assert.equal(window.location.href, '');
+    state.checkout.resolve({ url: 'https://fixture.invalid/next' });
+    await second;
+    assert.equal(window.location.href, 'https://fixture.invalid/next');
+    assert.equal(h.checkouts[1][10], 'next');
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'window', previous); else delete globalThis.window;
+  }
+});
+
 test('only the billing account can cancel a delivery checkout, without gaining pickup permission', async () => {
   const calls = [];
   function panel(currentUserId, { customer = false, locale = 'en', active = true } = {}) {
@@ -450,17 +559,20 @@ test('only the billing account can cancel a delivery checkout, without gaining p
       deliveries: [charge], fulfillmentMethod: 'COMPANY_DELIVERY' };
     return harness('components/orders/order-delivery-panel.tsx', 'OrderDeliveryPanel', {
       order, locale, currentUserId, isOwner: currentUserId === 7, isPrivileged: currentUserId === 1,
-      isAdmin: currentUserId === 1, canRecordManualPayment: customer || currentUserId === 1, cardSurchargeFraction: 0,
+      isAdmin: currentUserId === 1, canRecordManualPayment: customer || currentUserId === 1, paymentTarget: {},
     }, { '@/app/api/payments.api': { cancelCheckoutSession: async (...args) => { calls.push(args); return { status: 'canceled' }; } } });
   }
   const payer = panel(6);
-  assert.match(text(payer.render()), /Resume delivery payment/);
+  const section = payer.find(node => node.type === 'OrderPaymentSection').props;
+  const checkout = paymentSection(section, { quote: { checkoutStarted: true, confirmation: 'active', baseAmount: '195.00', totalAmount: '200.85' } });
+  assert.match(text(checkout.render()), /Resume delivery payment.*\$200\.85/);
   for (const viewer of [7, 1]) {
     assert.doesNotMatch(text(panel(viewer).render()), /Cancel payment attempt|Change to free pickup/);
   }
   assert.match(text(panel(7, { locale: 'es' }).render()), /El responsable del pago/);
   payer.click('Cancel payment attempt'); await flush();
   assert.deepEqual(calls, [[19, 'DELIVERY', 2]]);
+  assert.notEqual(payer.find(node => node.type === 'OrderPaymentSection').props.revisionKey, section.revisionKey);
   assert.deepEqual(payer.errors, []);
   assert.doesNotMatch(text(payer.render()), /Cancel payment attempt|Change to free pickup/);
   assert.ok(panel(7, { active: false }).button('Change to free pickup'));
@@ -675,7 +787,7 @@ async function extraChargeDraft(locale, preview, run) {
   let id = 0;
   const originalSet = global.setTimeout, originalClear = global.clearTimeout, originalWindow = global.window;
   const h = harness('components/orders/order-extra-charges-panel.tsx', 'OrderExtraChargesPanel',
-    { locale, order, isPrivileged: true, isOwner: false, cardSurchargeFraction: 0 },
+    { locale, order, isPrivileged: true, isOwner: false },
     { '@/app/api/_base': load('app/api/_base.ts'), '@/app/api/orders.api': api });
   const edit = (placeholder, value, index = 0) => {
     const field = all(h.render(), node => node.props?.placeholder === placeholder)[index];
@@ -818,7 +930,7 @@ for (const locale of ['en', 'es']) {
 test('an order owner without staff privileges cannot open extra charge creation or start a preview', () => {
   const order = { id: 4, estimate: {}, status: { name: 'Delivered' }, extraCharges: [] };
   const h = harness('components/orders/order-extra-charges-panel.tsx', 'OrderExtraChargesPanel',
-    { order, isPrivileged: false, isOwner: true, cardSurchargeFraction: 0 });
+    { order, isPrivileged: false, isOwner: true });
   assert.equal(h.render(), null);
   h.update({ isPrivileged: true, order: { ...order, status: { name: 'Ready to pick up' } } });
   assert.equal(h.render(), null);
@@ -836,7 +948,7 @@ function extraChargePanel(locale, reply) {
     return reply(base, charge, options.body);
   } } });
   const h = harness('components/orders/order-extra-charges-panel.tsx', 'OrderExtraChargesPanel',
-    { locale, order, isOwner: true, cardSurchargeFraction: 0 }, {
+    { locale, order, isOwner: true }, {
       '@/app/api/_base': base, '@/app/api/orders.api': api,
       'next/navigation': { useRouter: () => ({ refresh: () => refreshes.push(order.id) }) },
     });

@@ -1,6 +1,5 @@
-import type { CardPaymentBreakdown } from "@/lib/card-payment";
+import type { PaymentQuote } from "@/app/api/payments.api";
 import type { CompanyLocale } from "@/components/company/company-content";
-import { formatCardFeePercent } from "@/lib/card-payment";
 import { formatMoney } from "@/lib/formatters";
 
 export function CardFeeBreakdown({
@@ -8,11 +7,11 @@ export function CardFeeBreakdown({
   className = "",
   locale = "en",
 }: {
-  breakdown: CardPaymentBreakdown;
+  breakdown: PaymentQuote;
   className?: string;
   locale?: CompanyLocale;
 }) {
-  if (breakdown.surchargeAmount <= 0) return null;
+  if (Number(breakdown.surchargeAmount) <= 0) return null;
   const spanish = locale === "es";
 
   return (
@@ -28,7 +27,7 @@ export function CardFeeBreakdown({
       <div className="mt-1 flex items-center justify-between gap-4">
         <span>
           {spanish ? "Comisión de procesamiento" : "Processing fee"} (
-          {formatCardFeePercent(breakdown.surchargePercent)}% ×{" "}
+          {new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 }).format(Number(breakdown.surchargePercent))}% ×{" "}
           {formatMoney(breakdown.baseAmount)})
         </span>
         <span className="font-medium text-slate-800">

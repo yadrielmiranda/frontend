@@ -1,11 +1,11 @@
-/* Real allocation helper, payment components, handlers and API wrappers with
+/* Real quote presentation, payment components, handlers and API wrappers with
  * simulated React lifecycle and I/O. No browser, Stripe, network or database.
  * Run: node scripts/test-custom-payments.cjs */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
-const { fixture: publicFixture } = require('./test-public-payment-card.cjs');
+const { fixture: publicFixture, mockPaymentQuote } = require('./test-public-payment-card.cjs');
 global.fetch = () => { throw new Error('Network forbidden in payment tests'); };
 for (const name of ['node:http', 'node:https']) require(name).request = require(name).get = global.fetch;
 global.window = { location: { href: '' } };
@@ -35,6 +35,9 @@ function load(relative, mocks = {}, cache = new Map()) {
   return exported;
 }
 const { previewCustomPayment } = load('lib/custom-payment.ts');
+function quotedPayment(plan, input) {
+  return previewCustomPayment(plan, input, mockPaymentQuote({ type: 'INSTALLMENT', customAmount: Number(input) }, { schedule: plan }));
+}
 const baseApi = load('app/api/_base.ts');
 const row = (sequence, milestone, balance, status = 'UPCOMING', extra = {}) => ({ sequence, milestone,
   title: `Payment ${sequence}`, description: '', amount: balance, paid: '0', credit: '0', balance, status, ...extra });
@@ -55,9 +58,10 @@ function fixture(kind, overrides = {}, firstCheckoutError) {
   const defaults = kind === 'manual' ? { estimateId: 17, type: 'INSTALLMENT', sequences: [1], amount: 5320.64, paymentSchedule: schedule() }
     : { estimateId: 17, estimateOwnerId: 2, currentUserId: 2, ownerRole: 'dealer', estimateStatus: 'Active',
       order: null, materialPayments: [], installationJob: null, materialAmount: 10641.27, paymentSchedule: schedule(),
-      dealerMode: 'EXTERNAL', cardSurchargeFraction: .03, canRecordManualPayment: true };
+      dealerMode: 'EXTERNAL', serverSurchargePercent: 3, canRecordManualPayment: true };
   let props = { ...defaults, ...overrides };
   let portalLocale = 'en';
+  let lastPreview = null, previewRefreshes = 0;
   const mocks = {
     'react/jsx-runtime': { jsx, jsxs: jsx },
     react: {
@@ -78,6 +82,14 @@ function fixture(kind, overrides = {}, firstCheckoutError) {
     '@/components/payments/payment-history': { PaymentHistory: 'History' },
     '@/components/payments/payment-schedule': { PaymentScheduleView: 'Schedule' },
     '@/components/payments/card-fee-breakdown': { CardFeeBreakdown: 'CardBreakdown' },
+    '@/components/payments/use-payment-quote': { usePaymentQuote(request) {
+      const quote = !request ? null : 'serverQuote' in props ? props.serverQuote : mockPaymentQuote(
+        request.type === 'INSTALLATION' && !request.sequence ? { ...request, sequence: props.installationJob.quotes[0].version } : request,
+        { schedule: props.paymentSchedule, surchargePercent: props.serverSurchargePercent, checkouts: props.serverCheckouts,
+          amount: props.serverAmount ?? (request.type === 'INSTALLATION_DEPOSIT' ? props.installationJob.depositAmountSnapshot : props.materialAmount) });
+      if (request) lastPreview = { request, quote };
+      return { quote, loading: false, error: null, refresh() { previewRefreshes++; } };
+    } },
     '@/components/estimates/estimate-payment-link-actions': { EstimatePaymentLinkActions: 'PaymentLink' },
     './client-delivery-review': { ClientDeliveryReview: 'DeliveryReview' },
     '@/app/api/_base': baseApi,
@@ -127,6 +139,7 @@ function fixture(kind, overrides = {}, firstCheckoutError) {
   const open = () => render().props.onOpenChange(true);
   if (kind === 'manual') open();
   return { render, all, text, button, input, requests, notices, routes, props, open, refreshes: () => refreshes,
+    preview: () => lastPreview, previewRefreshes: () => previewRefreshes,
     history() { return all(module.EstimatePaymentCard(props), node => node.type === 'History')[0]; },
     setLanguage(locale) { portalLocale = locale; },
     update(next) { props = { ...props, ...next }; },
@@ -170,10 +183,14 @@ test('expired estimates allow resuming an open installment only for its saved am
     const materialPayments = baseAmount === '10641.27'
       ? [{ ...payment, baseAmount: '5320.64' }, { ...payment, sequence: 2, baseAmount: '5320.63' }]
       : [payment];
-    const f = fixture('authenticated', { firstPaymentExpiresAt: '2020-01-01T00:00:00Z', materialPayments });
+    const serverCheckouts = [{ items: materialPayments.map(({ type, sequence }) => ({ type, sequence })),
+      baseAmount, surchargePercent: '0.0000', surchargeAmount: '0.00', totalAmount: baseAmount }];
+    const f = fixture('authenticated', { firstPaymentExpiresAt: '2020-01-01T00:00:00Z', materialPayments, serverCheckouts });
     assert.equal(f.all(f.render(), n => n.type === 'Button' || n.type?.name === 'ManualPaymentDialog').length, 1);
     assert.equal(f.button('Resume payment').props.disabled, false);
     f.button('Resume payment').props.onClick(); await flush();
+    assert.deepEqual(f.preview().request, { estimateId: 17, type: 'INSTALLMENT', resumeSequence: 1 });
+    assert.equal(f.requests[0][10], f.preview().quote.confirmation);
     if (baseAmount === '5320.64') assert.deepEqual(f.requests[0][6], [1]);
     else assert.deepEqual(f.requests[0][8], { customAmount: Number(baseAmount), expectedBalance: 10641.27 });
     f.close();
@@ -210,7 +227,8 @@ test('a parent can check out the due installment on a child order while a custom
   assert.equal(button.props.disabled, false);
   assert.equal(parent.all(parent.render(), node => node.props?.id === 'estimate-payment').length, 1);
   button.props.onClick(); await flush();
-  assert.deepEqual(parent.requests, [[17, 'INSTALLMENT', undefined, undefined, undefined, undefined, [2], undefined, undefined]]);
+  assert.deepEqual(parent.requests, [[17, 'INSTALLMENT', undefined, undefined, undefined, undefined, [2], undefined, undefined,
+    undefined, parent.preview().quote.confirmation]]);
   parent.close();
 
   const full = fixture('portal', { ...props, currentUserId: 7, dealerNetwork: { billingAccountId: 7, payerType: 'ACCOUNT_OWNER', canPay: true } });
@@ -231,32 +249,41 @@ test('a parent can check out the due installment on a child order while a custom
 });
 
 test('8000 pays 5320.64 first and 2679.36 next, leaving 2641.27', () => {
-  const preview = previewCustomPayment(schedule(), '8000'); assert.equal(preview.valid, true);
+  const preview = quotedPayment(schedule(), '8000'); assert.equal(preview.valid, true);
   assert.deepEqual(preview.allocations.map(item => [item.row.sequence, item.amount, item.remaining]), [[1, 5320.64, 0], [2, 2679.36, 2641.27]]);
 });
 test('a second payment applies to the remaining balance without counting the first receipt twice', () => {
   const next = schedule([row(1, 'ORDER', '0', 'PAID'), row(2, 'RELEASE', '2641.27')]);
   next.fullBalance.sequences = [2]; // Already-confirmed installments are not eligible again.
-  assert.deepEqual(previewCustomPayment(next, '1000').allocations.map(item => [item.row.sequence, item.amount, item.remaining]), [[2, 1000, 1641.27]]);
-  assert.equal(previewCustomPayment(next, '2641.28').valid, false);
+  assert.deepEqual(quotedPayment(next, '1000').allocations.map(item => [item.row.sequence, item.amount, item.remaining]), [[2, 1000, 1641.27]]);
+  assert.ok(previewCustomPayment(next, '2641.28').error);
 });
 test('allocation follows milestone then sequence and only approved schedule sequences', () => {
   const plan = schedule([row(2, 'RELEASE', '20'), row(101, 'ORDER', '5'), row(1, 'ORDER', '10'), row(102, 'RELEASE', '30')]);
   plan.rows.push(row(999, 'ORDER', '100')); // not in fullBalance: no allocation
-  assert.deepEqual(previewCustomPayment(plan, '40').allocations.map(item => [item.row.sequence, item.amount]), [[1, 10], [101, 5], [2, 20], [102, 5]]);
+  assert.deepEqual(quotedPayment(plan, '40').allocations.map(item => [item.row.sequence, item.amount]), [[1, 10], [101, 5], [2, 20], [102, 5]]);
+});
+test('custom previews keep the server allocation and reject missing, stale or ineligible items', () => {
+  const plan = schedule();
+  const quote = { baseAmount: '10.00', items: [{ type: 'INSTALLMENT', sequence: 2, baseAmount: '10.00', remaining: '82.75' }] };
+  assert.deepEqual(previewCustomPayment(plan, '10', quote).allocations, [{ row: plan.rows[1], amount: 10, remaining: 82.75 }]);
+  assert.equal(previewCustomPayment(plan, '10').valid, false);
+  assert.equal(previewCustomPayment(plan, '11', quote).valid, false);
+  plan.fullBalance.sequences = [1];
+  assert.equal(previewCustomPayment(plan, '10', quote).valid, false);
 });
 test('positive cents are permitted; invalid precision, excess amounts and unavailable balances are blocked', () => {
-  assert.equal(previewCustomPayment(schedule(), '0.01').valid, true);
-  assert.equal(previewCustomPayment(schedule(), '.50').amount, .5);
-  for (const amount of ['', '0', '-5', '8000.001', 'NaN', 'Infinity', '1e3', '10641.28']) assert.equal(previewCustomPayment(schedule(), amount).valid, false, amount);
+  assert.equal(quotedPayment(schedule(), '0.01').valid, true);
+  assert.equal(quotedPayment(schedule(), '.50').amount, .5);
+  for (const amount of ['', '0', '-5', '8000.001', 'NaN', 'Infinity', '1e3', '10641.28']) assert.ok(previewCustomPayment(schedule(), amount).error, amount);
   for (const block of [{ fullBalance: null }, { materialRevisionPending: true }, { refundReviewPending: true }, { estimateCanceled: true }])
     assert.equal(previewCustomPayment({ ...schedule(), ...block }, '1').available, false);
 });
 test('City Fee acceptance is required only when the chronological allocation reaches it', () => {
   const plan = schedule([row(1, 'ORDER', '100', 'DUE'), row(3, 'RELEASE', '10', 'DUE', { kind: 'CITY_FEE' })]);
-  assert.equal(previewCustomPayment(plan, '100').cityFeeKey, '');
-  assert.equal(previewCustomPayment(plan, '101').cityFeeAmount, 10);
-  assert.notEqual(previewCustomPayment(plan, '101').cityFeeKey, '');
+  assert.equal(quotedPayment(plan, '100').cityFeeKey, '');
+  assert.equal(quotedPayment(plan, '101').cityFeeAmount, 10);
+  assert.notEqual(quotedPayment(plan, '101').cityFeeKey, '');
 });
 function customPublic() {
   const f = publicFixture(); const plan = schedule();
@@ -266,12 +293,13 @@ function customPublic() {
   f.context.fullBalance = { amount: '10691.27', items: f.context.payments.map(({ type, sequence }) => ({ type, sequence })) };
   return f;
 }
-test('public UI previews custom allocations and sends only amount plus approved project balance', async () => {
+test('public UI previews custom allocations and sends amount, project balance and quote confirmation', async () => {
   const f = customPublic(); f.button('Pay another amount').props.onClick(); f.customInput('8000');
   assert.match(f.text(f.render()), /\$5320.64.*\$2679.36.*\$2641.27/);
   f.button('Continue to payment').props.onClick(); await flush();
   assert.equal(f.checkout()[4], undefined); assert.equal(f.checkout()[5], undefined); assert.equal(f.checkout()[6], undefined);
   assert.deepEqual(f.checkout()[7], { customAmount: 8000, expectedBalance: 10641.27 });
+  assert.match(f.checkout()[9], /^[0-9a-f]{64}$/);
 });
 test('public custom payment retains required signature and rejects above-balance input', () => {
   const f = customPublic(); f.button('Pay another amount').props.onClick(); f.customInput('8000');
@@ -296,7 +324,7 @@ test('authenticated default pays only the next installment even when several row
 test('a locked delivery after a partial payment only changes the schedule labels', () => {
   const plan = schedule([row(1, 'ORDER', '1000.00', 'DUE', { paid: '100.00', balance: '900.00' })]);
   const f = fixture('portal', { paymentSchedule: plan, materialPayments: [{ type: 'INSTALLMENT', status: 'PAID' }],
-    cardSurchargeFraction: 0, separateDelivery: true });
+    serverSurchargePercent: 0, separateDelivery: true });
   const view = f.all(f.render(), node => node.type === 'Schedule')[0];
   assert.equal(view.props.separateDelivery, true);
   assert.deepEqual(view.props.schedule, plan);
@@ -307,7 +335,7 @@ test('portal language updates the next payment, keeps checked material terms and
   const title = 'Place order · 100% material';
   const description = 'Required to place the order with the manufacturer.';
   const plan = schedule([row(1, 'ORDER', '931.05', 'DUE', { title, description })]);
-  const props = { ownerRole: 'client', clientOwner: true, materialAmount: 931.05, hasSavedProfileAddress: true, cardSurchargeFraction: 0, paymentSchedule: plan };
+  const props = { ownerRole: 'client', clientOwner: true, materialAmount: 931.05, hasSavedProfileAddress: true, serverSurchargePercent: 0, paymentSchedule: plan };
   const requests = [];
   for (const startInSpanish of [false, true]) {
     const f = fixture('portal', props);
@@ -330,9 +358,11 @@ test('portal language updates the next payment, keeps checked material terms and
     const pay = f.button(startInSpanish ? 'Pay next installment' : 'Pagar la próxima cuota');
     assert.equal(pay.props.disabled, false);
     pay.props.onClick(); await flush();
-    assert.equal(f.requests.length, 1); requests.push(f.requests[0]); f.close();
+    assert.equal(f.requests.length, 1); assert.equal(f.requests[0][10], f.preview().quote.confirmation);
+    requests.push(f.requests[0]); f.close();
   }
-  assert.deepEqual(requests[0], [17, 'INSTALLMENT', undefined, undefined, true, undefined, [1], undefined, undefined]);
+  assert.deepEqual(requests[0], [17, 'INSTALLMENT', undefined, undefined, true, undefined, [1], undefined, undefined,
+    undefined, mockPaymentQuote({ sequences: [1] }, { schedule: plan }).confirmation]);
   assert.deepEqual(requests[1], requests[0]);
   assert.equal(plan.next.title, title); assert.equal(plan.next.description, description);
 });
@@ -340,7 +370,7 @@ test('Spanish payment selection keeps custom schedule text, entered amounts, and
   const title = 'Entry from office / cuota especial';
   const description = 'Detalle escrito by operator';
   const plan = schedule([row(1, 'ORDER', '931.05', 'DUE', { title, description })]);
-  const f = fixture('portal', { paymentSchedule: plan, cardSurchargeFraction: 0 });
+  const f = fixture('portal', { paymentSchedule: plan, serverSurchargePercent: 0 });
   f.setLanguage('es');
   for (const label of [title, description, '$931.05']) assert.ok(f.text(f.render()).includes(label), label);
   f.button('Pagar otro importe').props.onClick(); f.input('Importe que deseas pagar', '100.45');
@@ -374,16 +404,40 @@ test('authenticated full balance sends all project installments through its exis
   assert.deepEqual(f.requests[0][7], { payFullBalance: true, expectedBalance: 10641.27 }); f.close();
 });
 test('a pending checkout for a larger selection is not mistaken for the next installment', () => {
-  const f = fixture('authenticated', { materialPayments: [1, 2].map(sequence => ({ type: 'INSTALLMENT', sequence,
+  const serverCheckouts = [{ items: [1, 2].map(sequence => ({ type: 'INSTALLMENT', sequence })),
+    baseAmount: '10641.27', totalAmount: '10641.27', surchargePercent: '0.0000', surchargeAmount: '0.00' }];
+  const f = fixture('authenticated', { serverCheckouts, materialPayments: [1, 2].map(sequence => ({ type: 'INSTALLMENT', sequence,
     status: 'PENDING', stripeSessionId: 'pending-full', baseAmount: sequence === 1 ? '5320.64' : '5320.63', surchargeAmount: '0', amount: '5320.64' })) });
   assert.ok(f.button('Pay next installment')); f.close();
 });
 test('authenticated checkout sends custom principal separately from its card fee', async () => {
   const f = fixture('authenticated'); f.button('Pay another amount').props.onClick(); f.input('Custom payment amount', '8000');
   assert.match(f.text(f.render()), /\$8240.00/); f.button('Continue to payment').props.onClick(); await flush();
+  assert.deepEqual(f.preview().request, { estimateId: 17, type: 'INSTALLMENT', customAmount: 8000, expectedBalance: 10641.27 });
+  assert.equal(f.requests[0][10], f.preview().quote.confirmation);
   assert.equal(f.requests[0][1], 'INSTALLMENT'); assert.equal(f.requests[0][2], undefined);
   assert.equal(f.requests[0][6], undefined); assert.equal(f.requests[0][7], undefined);
   assert.deepEqual(f.requests[0][8], { customAmount: 8000, expectedBalance: 10641.27 }); f.close();
+});
+test('authenticated payments require a quote, display its saved fee and refresh after a conflict without retrying checkout', async () => {
+  const error = new baseApi.ApiError('Payment changed', 409, { code: 'PAYMENT_QUOTE_CHANGED' });
+  const f = fixture('authenticated', { serverQuote: null }, error);
+  const button = f.button('Pay next installment');
+  assert.equal(button.props.disabled, true);
+  button.props.onClick(); await flush();
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.all(f.render(), node => node.type?.name === 'ManualPaymentDialog').length, 0);
+  const serverQuote = { ...mockPaymentQuote({ sequences: [1] }, { schedule: schedule() }), checkoutStarted: true,
+    surchargePercent: '1.5000', surchargeAmount: '79.81', totalAmount: '5400.45', confirmation: 'b'.repeat(64) };
+  f.update({ serverQuote });
+  assert.match(f.text(f.render()), /Payment total\$5400\.45/);
+  assert.deepEqual(f.all(f.render(), node => node.type === 'CardBreakdown')[0].props.breakdown, serverQuote);
+  f.button('Resume payment').props.onClick(); await flush();
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.requests[0][10], serverQuote.confirmation);
+  assert.equal(f.previewRefreshes(), 1);
+  assert.equal(f.refreshes(), 1);
+  f.close();
 });
 test('authenticated advance payments remain available when nothing is currently due', () => {
   const f = fixture('authenticated', { paymentSchedule: schedule([row(1, 'ORDER', '100')]) });
@@ -481,7 +535,7 @@ test('the staff address reminder appears only for a client owner missing a profi
 });
 test('an initial zero balance covered by credit still preserves its confirmation and material acceptance', () => {
   const plan = schedule([row(1, 'ORDER', '0', 'DUE', { amount: '100', credit: '100' }), row(2, 'RELEASE', '100')]);
-  assert.deepEqual(previewCustomPayment(plan, '1').allocations.map(item => [item.row.sequence, item.amount]), [[1, 0], [2, 1]]);
+  assert.deepEqual(quotedPayment(plan, '1').allocations.map(item => [item.row.sequence, item.amount]), [[1, 0], [2, 1]]);
   const f = fixture('authenticated', { ownerRole: 'client', paymentSchedule: plan });
   f.button('Pay another amount').props.onClick(); f.input('Custom payment amount', '1');
   assert.equal(f.button('Accept terms to continue').props.disabled, true); f.close();
@@ -489,7 +543,7 @@ test('an initial zero balance covered by credit still preserves its confirmation
 test('a credit-covered initial row marked PAID but still awaiting confirmation remains in custom allocation', () => {
   const plan = schedule([row(1, 'ORDER', '0', 'PAID', { amount: '100', credit: '100' }), row(2, 'RELEASE', '100')]);
   plan.next = plan.rows[0];
-  assert.deepEqual(previewCustomPayment(plan, '1').allocations.map(item => [item.row.sequence, item.amount]), [[1, 0], [2, 1]]);
+  assert.deepEqual(quotedPayment(plan, '1').allocations.map(item => [item.row.sequence, item.amount]), [[1, 0], [2, 1]]);
   const f = fixture('authenticated', { ownerRole: 'client', paymentSchedule: plan });
   f.button('Pay another amount').props.onClick(); f.input('Custom payment amount', '1');
   assert.equal(f.button('Accept terms to continue').props.disabled, true); f.close();
@@ -662,12 +716,27 @@ test('manual full balance verifies every allocation even when their combined amo
 
 test('manual payment accepts a reviewed custom amount without marking entire selected installments paid', async () => {
   const f = fixture('manual'); f.button('Pay another amount').props.onClick(); f.input('Custom payment amount', '8000'); f.verified();
+  assert.deepEqual(f.preview().request, { estimateId: 17, type: 'INSTALLMENT', manual: true, customAmount: 8000, expectedBalance: 10641.27 });
   assert.equal(f.button('Mark paid').props.disabled, false); f.button('Mark paid').props.onClick(); await flush();
   assert.equal(f.requests[0].customAmount, 8000); assert.equal(f.requests[0].expectedBalance, 10641.27);
   assert.equal(f.requests[0].confirmedAmountCents, 800000);
   assert.deepEqual(f.requests[0].confirmedItems, [{ sequence: 1, amountCents: 532064 }, { sequence: 2, amountCents: 267936 }]);
   assert.equal(f.requests[0].sequences, undefined); assert.equal(f.requests[0].sequence, undefined);
   assert.equal(f.requests[0].payFullBalance, undefined); assert.equal(f.requests[0].type, 'INSTALLMENT'); f.close();
+});
+test('manual verification is tied to the allocations returned by the server even if the requested total stays the same', async () => {
+  const f = fixture('manual', { amount: 8000, customAmount: 8000, sequences: undefined });
+  f.verified();
+  const serverQuote = { ...f.preview().quote, confirmation: 'c'.repeat(64), items: [
+    { type: 'INSTALLMENT', sequence: 1, baseAmount: '5300.00', remaining: '0.00' },
+    { type: 'INSTALLMENT', sequence: 2, baseAmount: '2700.00', remaining: '2641.27' },
+  ] };
+  f.update({ serverQuote });
+  assert.equal(boxes(f).at(-1).props.checked, false);
+  assert.equal(f.button('Mark paid').props.disabled, true);
+  f.verified(); await markPaid(f);
+  assert.deepEqual(f.requests[0].confirmedItems, [{ sequence: 1, amountCents: 530000 }, { sequence: 2, amountCents: 270000 }]);
+  f.close();
 });
 test('manual custom mode inherited from the card cannot fall back to a mismatched default amount', () => {
   const f = fixture('manual', { amount: 8000, customAmount: 8000, sequences: undefined });
@@ -716,11 +785,12 @@ test('legacy installation checks the approved quote version and keeps the origin
   const job = { status: 'INSTALLATION_PAYMENT_PENDING',
     payments: [{ type: 'INSTALLATION_DEPOSIT', status: 'PAID', baseAmount: '250' }],
     quotes: [{ version: 4, total: '709.07', status: 'APPROVED' }] };
-  const card = fixture('authenticated', { paymentSchedule: null, estimateStatus: 'Ordered', order: { id: 18 }, installationJob: job });
+  const card = fixture('authenticated', { paymentSchedule: null, estimateStatus: 'Ordered', order: { id: 18 }, installationJob: job,
+    serverAmount: '459.07' });
   for (const sequence of [undefined, 2]) {
-    if (sequence) card.update({ installationJob: { ...job, payments: [...job.payments, {
+    if (sequence) card.update({ serverAmount: '49.99', installationJob: { ...job, payments: [...job.payments, {
       type: 'INSTALLATION', sequence, status: 'PAID', originalBaseAmount: '200', netPaidBaseAmount: '150.01',
-      refundedAmount: '49.99', refundReviewPending: false,
+      refundedAmount: '49.99', refundReviewPending: false, hasReviewedBalance: true,
     }] } });
     const props = manualProps(card);
     assert.equal(props.installationQuoteVersion, 4);
@@ -741,6 +811,7 @@ test('fixed manual charges confirm cents for their own concept and sequence with
   for (const [type, sequence] of [['MATERIAL'], ['PERMIT'], ['DELIVERY', 3], ['EXTRA', 4]]) {
     const f = fixture('manual', { type, sequence, amount: 100.10 + 0.20, sequences: undefined, paymentSchedule: null });
     f.verified(); await markPaid(f);
+    assert.equal(f.preview(), null);
     const [request] = f.requests;
     assert.equal(request.type, type);
     assert.equal(request.sequence, sequence);
@@ -752,16 +823,35 @@ test('fixed manual charges confirm cents for their own concept and sequence with
     f.close();
   }
 });
+test('preview requests use the correct uncached endpoint and keep the public token out of the body', async () => {
+  const calls = [];
+  const api = load('app/api/payments.api.ts', { './_base': { apiFetch: async (url, request) => { calls.push([url, request]); return {}; } } });
+  const custom = { customAmount: 8000, expectedBalance: 10641.27 };
+  const manual = { estimateId: 17, type: 'INSTALLMENT', manual: true, ...custom };
+  await api.previewPayment(manual);
+  await api.previewPayment({ token: 'test/only', ...custom });
+  for (const [, request] of calls) {
+    assert.equal(request.method, 'POST');
+    assert.equal(request.cache, 'no-store');
+  }
+  assert.equal(calls[0][0], '/api/payments/preview');
+  assert.deepEqual(calls[0][1].body, manual);
+  assert.equal(calls[1][0], '/api/payments/public/test%2Fonly/preview');
+  assert.equal(calls[1][1].suppressAuthEvent, true);
+  assert.deepEqual(calls[1][1].body, custom);
+});
 test('API wrappers carry the new request through authenticated, public and manual paths', async () => {
   const calls = []; const api = load('app/api/payments.api.ts', { './_base': { apiFetch: async (url, request) => { calls.push([url, request.body]); return {}; } } });
   const custom = { customAmount: 8000, expectedBalance: 10641.27 };
-  await api.createCheckoutSession(17, 'INSTALLMENT', undefined, undefined, undefined, undefined, undefined, undefined, custom);
-  await api.createPublicCheckoutSession('test', undefined, undefined, undefined, undefined, undefined, undefined, custom);
+  const cardConfirmation = 'a'.repeat(64);
+  await api.createCheckoutSession(17, 'INSTALLMENT', undefined, undefined, undefined, undefined, undefined, undefined, custom, undefined, cardConfirmation);
+  await api.createPublicCheckoutSession('test', undefined, undefined, undefined, undefined, undefined, undefined, custom, undefined, cardConfirmation);
   const confirmation = { confirmedAmountCents: 800000,
     confirmedItems: [{ sequence: 1, amountCents: 532064 }, { sequence: 2, amountCents: 267936 }] };
   await api.recordManualPayment({ estimateId: 17, type: 'INSTALLMENT', method: 'CHECK', fundsVerified: true, reference: 'test', ...custom, ...confirmation });
   for (const [url, body] of calls) {
     const manual = url === '/api/payments/manual';
+    assert.equal(body.confirmation, manual ? undefined : cardConfirmation);
     assert.equal(body.confirmedAmountCents, manual ? confirmation.confirmedAmountCents : undefined);
     assert.deepEqual(body.confirmedItems, manual ? confirmation.confirmedItems : undefined);
   }

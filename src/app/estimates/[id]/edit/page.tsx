@@ -95,9 +95,6 @@ export default async function EditEstimatePage({
 
   const salesTaxParam = parameters.find((p) => p.key === "SALES_TAX");
   const taxRate = salesTaxParam ? salesTaxParam.value : 0;
-  const cardSurchargeFraction = Number(
-    parameters.find((p) => p.key === "CARD_SURCHARGE_PERCENT")?.value ?? 0,
-  );
 
   return (
     <EstimateEditorShell number={estimate.number}
@@ -112,7 +109,6 @@ export default async function EditEstimatePage({
         isPrivileged={isPrivileged}
         readOnly={baseReadOnly}
         taxRate={taxRate}
-        cardSurchargeFraction={cardSurchargeFraction}
         productsWithBrands={productsWithBrands}
         systemsWithConfigs={systemsWithConfigs}
         frameColors={allFrameColors}

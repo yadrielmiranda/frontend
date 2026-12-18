@@ -154,7 +154,8 @@ const paymentMocks = {
   '@/components/payments/custom-payment-amount': {}, '@/app/api/payments.api': {},
   '@/app/api/_base': {}, './client-delivery-review': {},
   '@/components/payments/manual-payment-dialog': {}, '@/components/estimates/estimate-payment-link-actions': {},
-  '@/components/payments/card-fee-breakdown': {}, '@/lib/card-payment': {},
+  '@/components/payments/card-fee-breakdown': {}, '@/components/payments/use-payment-quote': {},
+  '@/lib/custom-payment': load('lib/custom-payment.ts'),
 };
 const resolvePayment = load('components/estimates/estimate-payment-card.tsx', paymentMocks).resolveEstimatePaymentAction;
 const reportEstimate = { ...financialProps.installationJob.estimate, user: { role: { name: 'dealer' } },
@@ -166,18 +167,21 @@ const test = (name, run) => tests.push({ name, run });
 
 test('reviewed refunds skip only installation deliveries without a current charge and installation', () => {
   const payment = { id: 53, sequence: 1, type: 'DELIVERY', deliveryId: 44, status: 'REFUNDED', baseAmount: 125,
-    originalBaseAmount: 125, netPaidBaseAmount: 0, refundedAmount: 125, refundCreditAmount: 35 };
+    originalBaseAmount: 125, netPaidBaseAmount: 0, refundedAmount: 125, refundCreditAmount: 35, hasReviewedBalance: true };
   const delivery = { id: 44, sequence: 1, type: 'INSTALLATION_OVERRIDE', status: 'PAYMENT_DUE' };
   const active = { status: 'SCHEDULED' };
   const resolve = (item, job, other = []) => resolvePayment({ estimateStatus: 'Ordered', materialAmount: 0,
     order: { deliveries: [item], estimate: { installationJob: job } }, installationJob: null, materialPayments: [payment, ...other] });
-  assert.equal(resolve(delivery, active).amount, 90);
+  assert.equal(resolve(delivery, active).type, 'DELIVERY');
+  assert.equal('amount' in resolve(delivery, active), false);
+  assert.equal(resolvePayment({ estimateStatus: 'Ordered', order: { deliveries: [delivery], estimate: { installationJob: active } },
+    materialPayments: [{ ...payment, hasReviewedBalance: false }] }), null);
   assert.equal(resolve({ ...delivery, status: 'CANCELED' }, active), null);
   assert.equal(resolve({ ...delivery, canceledAt: '2027-02-02' }, active), null);
   for (const job of [null, { status: 'CANCELED' }, { ...active, canceledAt: '2027-02-02' }]) {
     assert.equal(resolve(delivery, job), null);
     assert.equal(resolve(delivery, job, [{ ...payment, type: 'EXTRA' }]).type, 'EXTRA');
-    for (const type of ['STANDARD', 'PRE_DELIVERY', 'REDELIVERY']) assert.equal(resolve({ ...delivery, type }, job).amount, 90);
+    for (const type of ['STANDARD', 'PRE_DELIVERY', 'REDELIVERY']) assert.equal(resolve({ ...delivery, type }, job).type, 'DELIVERY');
   }
 });
 
@@ -249,6 +253,9 @@ test('payment status labels separate the plan total, paid amount and remaining b
   assert.match(text(expand(PaymentScheduleView({ schedule }))), /Project total\s*\$1000\.00Paid\s*\$100\.00Balance\s*\$900\.00/);
   assert.match(render('en'), /Payment Plan Total\s*\$1000\.00Paid\s*\$100\.00Remaining Balance\s*\$900\.00/);
   assert.match(render('es'), /Total del plan de pagos\s*\$1000\.00Pagado\s*\$100\.00Saldo pendiente\s*\$900\.00/);
+  schedule.rows.push({ sequence: 1, amount: '1000.00', title: 'Order', description: '', milestone: 'ORDER', status: 'DUE',
+    paidAndCredited: '100.00', balance: '900.00' });
+  assert.match(render('en'), /\$1000\.00\$100\.00\$900\.00/);
 });
 
 test('internal dealer only offers percentage/amount and always includes calculated charges', async () => {
@@ -420,23 +427,28 @@ test('canceled installation shows only the net deposit paid for remeasurement, o
   }
 });
 test('after cancellation a deposit refund cannot replace the material payment, including after a zero-dollar confirmation', () => {
-  const deposit = { type: 'INSTALLATION_DEPOSIT', status: 'PAID', baseAmount: 250, netPaidBaseAmount: 200, refundedAmount: 50 };
+  const deposit = { type: 'INSTALLATION_DEPOSIT', status: 'PAID', baseAmount: 250, netPaidBaseAmount: 200, refundedAmount: 50, hasReviewedBalance: true };
   const props = { estimateStatus: 'Active', materialAmount: 1000, order: null, materialPayments: [deposit],
     installationJob: { ...financialProps.installationJob, status: 'CANCELED', payments: [deposit] } };
-  assert.deepEqual([resolvePayment(props).type, resolvePayment(props).amount], ['MATERIAL', 1000]);
+  assert.equal(resolvePayment(props).type, 'MATERIAL');
   const action = resolvePayment({ ...props, estimateStatus: 'Pending order review',
     materialPayments: [deposit, { type: 'INSTALLMENT', status: 'PAID', sequence: 1, baseAmount: 0 }],
     paymentSchedule: { installationCanceled: true, next: { sequence: 1, status: 'DUE', amount: '500', balance: '500' } } });
-  assert.deepEqual([action.type, action.sequence, action.amount], ['INSTALLMENT', 1, 500]);
+  assert.deepEqual([action.type, action.sequence], ['INSTALLMENT', 1]);
 });
-test('internal installation balance includes installation additions and custom charges, excluding permit and city additions', () => {
+test('legacy deposit and remaining installation principal use the server summary without adding charges a second time', () => {
   const charges = { ...summary, lines: [...summary.lines,
     { ...line, source: 'PERMIT', sourceKey: 'PERMIT', customerAmount: '200', systemAmount: '100' },
     { ...line, source: 'CITY_FEE', sourceKey: 'CITY_FEE', customerAmount: '100', systemAmount: '50' }] };
   const result = text(expand(Financial({ ...financialProps, manualDiscount: discount,
     customerChargesSummary: charges,
-    installationJob: { ...financialProps.installationJob, status: 'INSTALLATION_PAYMENT_PENDING' } })));
-  assert.match(result, /Remaining installation balance\$1250\.00/);
+    installationJob: { ...financialProps.installationJob, status: 'INSTALLATION_PAYMENT_PENDING',
+      legacyPaymentSummary: { depositCredited: '100.00', installationBalance: '1150.00' } } })));
+  assert.match(result, /Remaining installation balance\$1150\.00/);
+  assert.match(result, /Installation deposit paid · credited\$100\.00/);
+  const deposit = text(expand(Financial({ ...financialProps, installationJob: { ...financialProps.installationJob,
+    legacyPaymentSummary: { depositCredited: '0.00', depositDue: '89.50' } } })));
+  assert.match(deposit, /Installation deposit due now\$89\.50/);
 });
 test('internal customer and comparison reports include additions and base discount', () => {
   const estimate = { ...reportEstimate, manualDiscountSummary: discount };
@@ -451,21 +463,24 @@ test('external estimate retains company cost independently from customer charges
   assert.match(result, /Customer Project Total\$2550\.00Your Project Cost\$1900\.00/);
   assert.match(result, /Services total\$900\.00\$1350\.00/);
 });
-test('legacy payments include internal additions in their corresponding payment only', () => {
+test('legacy actions select the corresponding server charge without adding dealer amounts locally', () => {
   const charges = { ...summary, lines: [...summary.lines,
     { ...line, source: 'PERMIT', sourceKey: 'PERMIT', customerAmount: '200', systemAmount: '100' },
     { ...line, source: 'CITY_FEE', sourceKey: 'CITY_FEE', customerAmount: '100', systemAmount: '50' }] };
   const props = { estimateStatus: 'Active', order: null, materialPayments: [], materialAmount: 1200,
     dealerMode: 'INTERNAL', customerChargesSummary: charges, installationJob: null };
-  assert.equal(resolvePayment(props).amount, 1350);
+  assert.equal(resolvePayment(props).type, 'MATERIAL');
+  assert.match(resolvePayment(props).description, /additional charges/);
+  assert.equal('amount' in resolvePayment(props), false);
   const job = { ...financialProps.installationJob, permit: { permitFeeSnapshot: 100, cityFee: 50 } };
-  assert.equal(resolvePayment({ ...props, installationJob: job }).amount, 100, 'deposit remains unchanged');
-  assert.equal(resolvePayment({ ...props, installationJob: { ...job, status: 'PERMIT_PAYMENT_PENDING' } }).amount, 200);
-  assert.equal(resolvePayment({ ...props, installationJob: { ...job, status: 'MATERIAL_PAYMENT_PENDING' } }).amount, 1300);
+  assert.equal(resolvePayment({ ...props, installationJob: job }).type, 'INSTALLATION_DEPOSIT');
+  assert.equal(resolvePayment({ ...props, installationJob: { ...job, status: 'PERMIT_PAYMENT_PENDING' } }).type, 'PERMIT');
+  assert.equal(resolvePayment({ ...props, installationJob: { ...job, status: 'MATERIAL_PAYMENT_PENDING' } }).type, 'MATERIAL');
   assert.equal(resolvePayment({ ...props, manualDiscount: discount, order: { id: 2 },
-    installationJob: { ...job, status: 'INSTALLATION_PAYMENT_PENDING' } }).amount, 1250);
-  assert.equal(resolvePayment({ ...props, dealerMode: 'EXTERNAL' }).amount, 1200);
-  assert.equal(resolvePayment({ ...props, paymentSchedule: { next: { sequence: 1, balance: '600', amount: '600' } } }).amount, 600, 'schedule already includes additions');
+    installationJob: { ...job, status: 'INSTALLATION_PAYMENT_PENDING' } }).type, 'INSTALLATION');
+  assert.doesNotMatch(resolvePayment({ ...props, dealerMode: 'EXTERNAL' }).description, /additional charges/);
+  const scheduled = resolvePayment({ ...props, paymentSchedule: { next: { sequence: 1, balance: '600', amount: '600' } } });
+  assert.deepEqual([scheduled.type, scheduled.sequence], ['INSTALLMENT', 1]);
 });
 test('initial loads block edits and superseded reads cannot replace current charges', async () => {
   const first = deferred(), second = deferred(), busy = [];

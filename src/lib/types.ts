@@ -412,6 +412,7 @@ export type PaymentMethod =
 export type PaymentPayerType = "ACCOUNT_OWNER" | "CUSTOMER";
 
 export interface EstimatePayment {
+  hasReviewedBalance?: boolean;
   netPaidBaseAmount?: string | number | null;
   originalBaseAmount?: string | number | null;
   refundedAmount?: string | number;
@@ -910,6 +911,7 @@ export interface InstallationJob {
   installationAddressConfirmedAt?: string | null;
   revisionComparison?: InstallationRevisionComparison | null;
   paymentSchedule?: import("./payment-plan").PaymentSchedule | null;
+  legacyPaymentSummary?: { depositCredited: string; depositDue?: string; installationBalance?: string };
   manualDiscountSummary?: import("./estimate-discount").EstimateDiscountSummary | null;
   id: number;
   estimateId: number;

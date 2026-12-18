@@ -20,9 +20,8 @@ import type {
   InstallationQuote,
 } from "@/lib/types";
 import { formatMoney, roundMoney } from "@/lib/formatters";
-import { netInstallationDeposit, paidBaseFor, paidInstallationCredit } from "@/lib/installation-flow";
+import { netInstallationDeposit } from "@/lib/installation-flow";
 import { additionalServiceTotals } from "@/lib/installation-service-totals";
-import { customerChargeAdditions } from "@/lib/customer-charge-additions";
 import { canSetCustomerOnEstimate } from "@/lib/rbac";
 import { DealerProfitSummary } from "./dealer-profit-summary";
 import { DealerEarningsSummaryCard } from "./dealer-earnings-summary";
@@ -413,13 +412,8 @@ export function EstimateFinancialSummary({
     installationStatus === "CANCELED"
       ? netInstallationDeposit(installationJob ?? { payments: savedMaterials?.payments ?? [] })
       : 0;
-  const depositPaid = activeJob
-    ? paidBaseFor(activeJob, "INSTALLATION_DEPOSIT")
-    : 0;
-  const internalAdditions = customerChargeAdditions(customerChargesSummary, isDealerEstimate && dealerMode === "INTERNAL", Boolean(activeJob));
-  const installationBalance = activeJob
-    ? roundMoney(Math.max(0, quoteTotal + internalAdditions.installation + internalAdditions.custom - paidInstallationCredit(activeJob)))
-    : 0;
+  const legacyPayments = activeJob?.legacyPaymentSummary;
+  const depositPaid = Number(legacyPayments?.depositCredited ?? 0);
   const serviceDiscount = hasInstallation
     ? numberValue(manualDiscount?.installation.discount) +
       numberValue(manualDiscount?.permit.discount) +
@@ -820,9 +814,7 @@ export function EstimateFinancialSummary({
             {activeJob.status === "DEPOSIT_PAYMENT_PENDING" ? (
               <SummaryRow
                 label={t("Installation deposit due now")}
-                value={formatMoney(
-                  manualDiscount ? Math.min(numberValue(activeJob.depositAmountSnapshot), numberValue(manualDiscount.installation.total)) : numberValue(activeJob.depositAmountSnapshot),
-                )}
+                value={legacyPayments?.depositDue == null ? "—" : formatMoney(legacyPayments.depositDue)}
                 strong
               />
             ) : (
@@ -841,7 +833,7 @@ export function EstimateFinancialSummary({
             {activeJob.status === "INSTALLATION_PAYMENT_PENDING" && (
               <SummaryRow
                 label={t("Remaining installation balance")}
-                value={formatMoney(installationBalance)}
+                value={legacyPayments?.installationBalance == null ? "—" : formatMoney(legacyPayments.installationBalance)}
                 strong
               />
             )}

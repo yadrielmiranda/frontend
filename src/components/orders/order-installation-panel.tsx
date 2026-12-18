@@ -3,11 +3,10 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { CalendarDays, CreditCard } from "lucide-react";
+import { CalendarDays } from "lucide-react";
 import { toast } from "sonner";
 import type { CompanyLocale } from "@/components/company/company-content";
 import type { InstallationJob, OrderWithRelations } from "@/lib/types";
-import { createCheckoutSession } from "@/app/api/payments.api";
 import { isApiError } from "@/app/api/_base";
 import {
   decideInstallationQuoteAsCustomer,
@@ -16,17 +15,12 @@ import {
 import { InstallationQuoteSummary } from "@/components/estimates/installation-quote-summary";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { formatMoney } from "@/lib/formatters";
-import { ManualPaymentDialog } from "@/components/payments/manual-payment-dialog";
 import { EstimatePaymentLinkActions } from "@/components/estimates/estimate-payment-link-actions";
-import { isInstallationCanceled, paidInstallationCredit, schedulableAppointmentType } from "@/lib/installation-flow";
-import { customerChargeAdditions } from "@/lib/customer-charge-additions";
-import { CardFeeBreakdown } from "@/components/payments/card-fee-breakdown";
-import { getCardPaymentBreakdown } from "@/lib/card-payment";
+import { isInstallationCanceled, schedulableAppointmentType } from "@/lib/installation-flow";
 import { estimateActionError, isCanceledQuoteError, isUpdatedQuoteError } from "@/lib/estimate-action-language";
 import { useQuoteReview } from "@/lib/use-quote-review";
 import { summaryText } from "@/lib/estimate-financial-language";
-import { checkoutErrorText, paymentText } from "@/lib/estimate-payment-language";
+import { paymentText } from "@/lib/estimate-payment-language";
 import { OrderPaymentSection } from "./order-payment-section";
 
 export function OrderInstallationPanel({
@@ -34,7 +28,6 @@ export function OrderInstallationPanel({
   order,
   initialJob,
   isOwner,
-  cardSurchargeFraction,
   canRecordManualPayment,
   locale = "en",
 }: {
@@ -42,7 +35,6 @@ export function OrderInstallationPanel({
   order: OrderWithRelations;
   initialJob: InstallationJob;
   isOwner: boolean;
-  cardSurchargeFraction: number;
   canRecordManualPayment: boolean;
   locale?: CompanyLocale;
 }) {
@@ -58,40 +50,12 @@ export function OrderInstallationPanel({
   const latestQuote = job.quotes[0];
   const canceled = isInstallationCanceled(job);
   const review = useQuoteReview(canceled ? null : job, locale);
-  const additions = customerChargeAdditions(job.customerChargesSummary ?? order.estimate.customerChargesSummary, order.dealerModeSnapshot === "INTERNAL");
-  const installationBalance = Math.max(
-    0,
-    Number(job.manualDiscountSummary?.installation.total ?? latestQuote?.total ?? 0) + additions.installation + additions.custom - paidInstallationCredit(job),
-  );
   const proposedAppointment = job.appointments.find(
     (appointment) =>
       appointment.type === "INSTALLATION" && appointment.status === "PROPOSED" &&
       appointment.id !== staleAppointmentId &&
       schedulableAppointmentType(job, order.estimate.status?.name) === appointment.type,
   );
-  const activeInstallationCheckout = job.payments.find(
-    (payment) =>
-      payment.type === "INSTALLATION" &&
-      payment.status === "PENDING" &&
-      Boolean(payment.stripeSessionId),
-  );
-  const installationCardBreakdown = getCardPaymentBreakdown({
-    baseAmount: installationBalance,
-    surchargeFraction: cardSurchargeFraction,
-    payment: activeInstallationCheckout,
-  });
-
-  const payInstallation = async () => {
-    setBusy(true);
-    try {
-      const { url } = await createCheckoutSession(order.idEst, "INSTALLATION");
-      window.location.href = url;
-    } catch (error) {
-      toast.error(checkoutErrorText(locale, error));
-      setBusy(false);
-    }
-  };
-
   const respond = async (response: "ACCEPT" | "REQUEST_RESCHEDULE") => {
     if (!proposedAppointment) return;
     setBusy(true);
@@ -201,41 +165,24 @@ export function OrderInstallationPanel({
       )}
 
       {!canceled && !job.paymentSchedule && job.status === "INSTALLATION_PAYMENT_PENDING" &&
-        (canPay || (canRecordManualPayment && installationBalance > 0)) && (
+        (canPay || canRecordManualPayment) && (
           <OrderPaymentSection
             target={paymentTarget}
             locale={locale}
             title={paymentText(locale, "Installation balance")}
-            amount={installationBalance}
+            estimateId={order.idEst}
+            type="INSTALLATION"
+            revisionKey={JSON.stringify([job.updatedAt, latestQuote?.version, job.payments.map(p => [p.status, p.updatedAt])])}
+            busy={busy}
+            setBusy={setBusy}
+            payLabel={canPay && order.dealerModeSnapshot !== "INTERNAL"
+              ? (spanish ? "Pagar saldo de instalación" : "Pay installation balance") : undefined}
+            manual={canRecordManualPayment ? {
+              label: spanish ? "Registrar pago de instalación" : "Record installation payment",
+              installationQuoteVersion: latestQuote?.status === "APPROVED" ? latestQuote.version : undefined,
+              onRecorded: () => router.refresh(),
+            } : undefined}
           >
-            {canPay &&
-              order.dealerModeSnapshot !== "INTERNAL" &&
-              !job.paymentSchedule && job.status === "INSTALLATION_PAYMENT_PENDING" && (
-                <div className="mt-4 space-y-2">
-                  <div className="ml-auto max-w-md rounded-lg border p-3 text-sm">
-                    <div className="flex items-center justify-between gap-3 font-semibold">
-                      <span>{paymentText(locale, "Payment total")}</span>
-                      <span>
-                        {formatMoney(installationCardBreakdown.totalAmount)}
-                      </span>
-                    </div>
-                    <CardFeeBreakdown
-                      locale={locale}
-                      breakdown={installationCardBreakdown}
-                      className="mt-2"
-                    />
-                  </div>
-                  <Button
-                    className="w-full"
-                    disabled={busy}
-                    onClick={payInstallation}
-                  >
-                    <CreditCard className="mr-2 h-4 w-4" /> {spanish ? "Pagar saldo de instalación" : "Pay installation balance"} ·{" "}
-                    {formatMoney(installationCardBreakdown.totalAmount)}
-                  </Button>
-                </div>
-              )}
-
             {canPay &&
               order.dealerModeSnapshot === "INTERNAL" &&
               !job.paymentSchedule && job.status === "INSTALLATION_PAYMENT_PENDING" && (
@@ -247,22 +194,6 @@ export function OrderInstallationPanel({
                     estimateNumber={order.estimate.number}
                     showShare
                     size="sm"
-                  />
-                </div>
-              )}
-
-            {canRecordManualPayment &&
-              !job.paymentSchedule && job.status === "INSTALLATION_PAYMENT_PENDING" &&
-              installationBalance > 0 && (
-                <div className="mt-4 flex justify-end">
-                  <ManualPaymentDialog
-                    locale={locale}
-                    estimateId={order.idEst}
-                    type="INSTALLATION"
-                    installationQuoteVersion={latestQuote?.status === "APPROVED" ? latestQuote.version : undefined}
-                    amount={installationBalance}
-                    label={spanish ? "Registrar pago de instalación" : "Record installation payment"}
-                    onRecorded={() => router.refresh()}
                   />
                 </div>
               )}

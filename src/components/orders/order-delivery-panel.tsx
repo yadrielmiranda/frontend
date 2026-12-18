@@ -4,7 +4,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   CalendarDays,
-  CreditCard,
   Factory,
   MapPin,
   PackageCheck,
@@ -17,7 +16,6 @@ import { isApiError } from "@/app/api/_base";
 import type { CompanyLocale } from "@/components/company/company-content";
 import { deliveryError, deliveryStatusEs, deliveryText } from "@/lib/order-delivery-language";
 import { hasDeliveryInstallation, requiresInstallationDeliveryReview } from "@/lib/estimate-fulfillment-policy";
-import { checkoutErrorText } from "@/lib/estimate-payment-language";
 import type {
   DeliveryType,
   InstallationAddress,
@@ -36,10 +34,7 @@ import {
   selectOrderFactoryPickup,
   selectOrderPickup,
 } from "@/app/api/orders.api";
-import {
-  cancelCheckoutSession,
-  createCheckoutSession,
-} from "@/app/api/payments.api";
+import { cancelCheckoutSession } from "@/app/api/payments.api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -51,10 +46,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { formatMoney } from "@/lib/formatters";
 import { titleCase } from "@/lib/installation-flow";
-import { ManualPaymentDialog } from "@/components/payments/manual-payment-dialog";
 import { EstimatePaymentLinkActions } from "@/components/estimates/estimate-payment-link-actions";
-import { CardFeeBreakdown } from "@/components/payments/card-fee-breakdown";
-import { getCardPaymentBreakdown } from "@/lib/card-payment";
 import { paidPrincipal } from "@/lib/payment-accounting";
 import { isEstimateBillingAccount } from "@/lib/rbac";
 import { OrderPaymentSection } from "./order-payment-section";
@@ -82,7 +74,6 @@ export function OrderDeliveryPanel({
   isOwner,
   isPrivileged,
   isAdmin,
-  cardSurchargeFraction,
   canRecordManualPayment,
 }: {
   locale?: CompanyLocale;
@@ -93,7 +84,6 @@ export function OrderDeliveryPanel({
   isOwner: boolean;
   isPrivileged: boolean;
   isAdmin: boolean;
-  cardSurchargeFraction: number;
   canRecordManualPayment: boolean;
 }) {
   const t = deliveryText.bind(null, locale);
@@ -306,22 +296,6 @@ export function OrderDeliveryPanel({
     } finally {
       requestInFlight.current = false;
       if (mounted.current) setBusy(false);
-    }
-  };
-
-  const payDelivery = async (delivery: OrderDelivery) => {
-    if (requiresInstallationDeliveryReview(delivery, installation)) return;
-    setBusy(true);
-    try {
-      const { url } = await createCheckoutSession(
-        order.idEst,
-        "DELIVERY",
-        delivery.sequence,
-      );
-      window.location.href = url;
-    } catch (error) {
-      toast.error(checkoutErrorText(locale, error));
-      setBusy(false);
     }
   };
 
@@ -820,12 +794,6 @@ export function OrderDeliveryPanel({
             !delivery.paidAt &&
             delivery.payment?.status !== "PAID" &&
             delivery.payment?.status !== "REFUNDED";
-          const cardBreakdown = getCardPaymentBreakdown({
-            baseAmount: Number(delivery.total),
-            surchargeFraction: cardSurchargeFraction,
-            payment: delivery.payment,
-          });
-
           return (
             <div key={delivery.id} className="rounded-lg border p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -925,38 +893,28 @@ export function OrderDeliveryPanel({
                   target={paymentTarget}
                   title={`${t(deliveryName(delivery.type))} #${delivery.sequence}`}
                   description={[delivery.destinationStreet, delivery.destinationAddressLine2, delivery.destinationCity, `${delivery.destinationState} ${delivery.destinationPostalCode}`].filter(Boolean).join(", ")}
-                  amount={Number(delivery.total)}
+                  estimateId={order.idEst}
+                  type="DELIVERY"
+                  sequence={delivery.sequence}
+                  revisionKey={JSON.stringify([delivery.updatedAt, delivery.total, delivery.payment?.status, delivery.payment?.updatedAt])}
+                  chargeAmount={delivery.total}
+                  busy={busy}
+                  setBusy={setBusy}
+                  payLabel={canPay && order.dealerModeSnapshot !== "INTERNAL" ? t("Pay delivery") : undefined}
+                  resumeLabel={t("Resume delivery payment")}
+                  manual={canRecordManualPayment ? {
+                    label: t("Record delivery payment"),
+                    onRecorded: (payment) => {
+                      replaceDelivery({
+                        ...delivery,
+                        status: "READY_TO_SCHEDULE",
+                        paidAt: payment.paidAt ?? new Date().toISOString(),
+                        payment,
+                      });
+                      router.refresh();
+                    },
+                  } : undefined}
                 >
-                  {canPay &&
-                    order.dealerModeSnapshot !== "INTERNAL" &&
-                    delivery.status === "PAYMENT_DUE" && (
-                      <div className="mt-4 space-y-2">
-                        <div className="ml-auto max-w-md rounded-lg border p-3 text-sm">
-                          <div className="flex items-center justify-between gap-3 font-semibold">
-                            <span>{t("Payment total")}</span>
-                            <span>{formatMoney(cardBreakdown.totalAmount)}</span>
-                          </div>
-                          <CardFeeBreakdown
-                            locale={locale}
-                            breakdown={cardBreakdown}
-                            className="mt-2"
-                          />
-                        </div>
-                        <Button
-                          className="w-full"
-                          disabled={busy}
-                          onClick={() => void payDelivery(delivery)}
-                        >
-                          <CreditCard className="h-4 w-4" />{" "}
-                          {activeCheckout
-                            ? t("Resume delivery payment")
-                            : t("Pay delivery")}
-                          {" · "}
-                          {formatMoney(cardBreakdown.totalAmount)}
-                        </Button>
-                      </div>
-                    )}
-
                   {canSharePaymentLink &&
                     delivery.status === "PAYMENT_DUE" && (
                       <div className="mt-4 space-y-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
@@ -970,28 +928,6 @@ export function OrderDeliveryPanel({
                         />
                       </div>
                     )}
-
-                  {canRecordManualPayment && delivery.status === "PAYMENT_DUE" && (
-                    <div className="mt-4 flex justify-end">
-                      <ManualPaymentDialog
-                        locale={locale}
-                        estimateId={order.idEst}
-                        type="DELIVERY"
-                        sequence={delivery.sequence}
-                        amount={Number(delivery.total)}
-                        label={t("Record delivery payment")}
-                        onRecorded={(payment) => {
-                          replaceDelivery({
-                            ...delivery,
-                            status: "READY_TO_SCHEDULE",
-                            paidAt: payment.paidAt ?? new Date().toISOString(),
-                            payment,
-                          });
-                          router.refresh();
-                        }}
-                      />
-                    </div>
-                  )}
                 </OrderPaymentSection>
               )}
 

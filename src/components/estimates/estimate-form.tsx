@@ -200,7 +200,6 @@ export function EstimateForm({
   isPrivileged = false,
   readOnly: initialReadOnly = false,
   taxRate: defaultTaxRate,
-  cardSurchargeFraction = 0,
   productsWithBrands,
   systemsWithConfigs,
   frameColors,
@@ -1542,9 +1541,15 @@ export function EstimateForm({
     state: getValues("customerState") ?? "",
     postalCode: getValues("customerPostalCode") ?? "",
   } : ownerAddress;
+  // Legacy payment status is returned with the job. Refresh it after a saved
+  // discount or service charge even if the material total stayed the same.
+  const legacyPaymentKey = financialInstallation?.legacyPaymentSummary
+    ? JSON.stringify([discountData.summary?.installation.total, customerChargesSummary?.lines])
+    : undefined;
   const installationRefreshKey = useMemo(
     () =>
       JSON.stringify({
+        legacyPaymentKey,
         pieces: (watchedPieces ?? []).map((piece) => ({
           id: piece?.id,
           idSyst: piece?.idSyst,
@@ -1581,7 +1586,7 @@ export function EstimateForm({
           customerDiscountAmount: promotionEstimate?.customerDiscountAmount,
         },
       }),
-    [watchedPieces, summary.totalPayable, promotionEstimate],
+    [watchedPieces, summary.totalPayable, promotionEstimate, legacyPaymentKey],
   );
 
   return (
@@ -1922,7 +1927,6 @@ export function EstimateForm({
                 : summary.totalPayable
             }
             dealerMode={dealerMode}
-            cardSurchargeFraction={cardSurchargeFraction}
             beforePayment={saveEstimateHeader}
             paymentBlockedReason={
               customerChargesBusy ? (spanish ? "Actualizando los cargos del cliente y los totales de pago…" : "Updating customer charges and payment totals…")

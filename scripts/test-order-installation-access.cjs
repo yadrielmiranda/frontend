@@ -17,7 +17,10 @@ const mocks = {
   '@/app/api/orders.api': { getOrder: id => readOrder(id) },
   '@/app/api/_base': { isApiError: error => Boolean(error.status) },
   '@/app/api/installations.api': { getEstimateInstallation: id => readInstallation(id) },
-  '@/app/api/global-parameters.api': { getGlobalParameters: async () => [] },
+  '@/app/api/global-parameters.api': { getGlobalParameters: () => assert.fail('The order must not fetch global card rates') },
+  '@/components/payments/use-payment-quote': { usePaymentQuote: request => ({
+    quote: null, loading: Boolean(request), error: null, refresh() {},
+  }) },
   '@/components/estimates/estimate-payment-card': { EstimatePaymentCard: props => {
     paymentProps = props;
     const { EstimatePaymentCard } = load(path.join(root, 'components/estimates/estimate-payment-card.tsx'));
@@ -77,6 +80,7 @@ async function main() {
     assert.match(html, /href="\/estimates\/37"/);
     assert.doesNotMatch(html, /\/installations\/|Calculate delivery|Calcular entrega|Choose how to receive/);
     assert.equal(paymentProps.installationJob, null);
+    assert.equal('cardSurchargeFraction' in paymentProps, false);
     assert.equal(paymentProps.paymentSchedule, schedule);
     assert.equal(paymentProps.canRecordManualPayment, false);
   }

@@ -156,7 +156,7 @@ export function PaymentHistory({ estimateId, reviewPending = false, locale = "en
           <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="font-medium">{t(statusLabel(refund.status))} · {formatMoney(Number(refund.amount))}</p><p className="mt-1 text-xs text-muted-foreground">{date(refund.createdAt)} · {t(refund.reviewedAt ? "Balance reviewed" : active(refund.status) ? "Balance under review" : "No funds deducted")}</p></div>
             {data.canReview && active(refund.status) && !refund.reviewedAt && <Button type="button" variant="outline" size="sm" onClick={() => selectRefund(refund)}>{t("Review balance")}</Button>}
           </div>
-          {refund.reviewedAt && <p className="mt-2 text-muted-foreground">{t("Approved reduction:")} {formatMoney(refund.allocations.reduce((sum, a) => sum + Number(a.creditAmount), 0))}{refund.note ? ` · ${refund.note}` : ""}</p>}
+          {refund.reviewedAt && <p className="mt-2 text-muted-foreground">{t("Approved reduction:")} {formatMoney(refund.approvedReduction)}{refund.note ? ` · ${refund.note}` : ""}</p>}
         </div>)}
       </>}
     </div>}

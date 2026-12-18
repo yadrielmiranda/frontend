@@ -379,12 +379,31 @@ for (const locale of ["en", "es"]) {
     const approved = { ...quote, status: "APPROVED", total: "1250.00", needsRecalculation: false };
     initialJob.quotes = [approved];
     const render = quoteRenderer("order", initialJob, {});
-    const manual = updates => render(updates).find(node => node?.type === "ManualPaymentDialog")?.props;
+    let baseAmount = "1000.00";
+    const { OrderPaymentSection } = load(path.join(root, "components/orders/order-payment-section.tsx"), {
+      "react-dom": { createPortal: node => node },
+      react: { useRef: current => ({ current }), useEffect() {} },
+      "next/navigation": { useRouter: () => ({}) },
+      sonner: {}, "@/app/api/payments.api": {}, "@/app/api/_base": {},
+      "@/components/payments/use-payment-quote": {
+        usePaymentQuote: request => {
+          assert.equal(request.type, "INSTALLATION");
+          assert.equal(request.estimateId, 12);
+          return { quote: { baseAmount, totalAmount: baseAmount } };
+        },
+      },
+    });
+    const manual = updates => {
+      const section = render(updates).find(node => node?.type === "OrderPaymentSection");
+      return section && descendants(OrderPaymentSection({ ...section.props, target: {} }))
+        .find(node => node?.type === "ManualPaymentDialog")?.props;
+    };
     assert.equal(manual({ canRecordManualPayment: false }), undefined);
     const current = manual({ canRecordManualPayment: true });
     assert.equal(current.type, "INSTALLATION");
     assert.equal(current.amount, 1000);
     assert.equal(current.installationQuoteVersion, 2);
+    baseAmount = "1300.00";
     const revised = manual({ initialJob: { ...initialJob, quotes: [{ ...approved, version: 3, total: "1550.00" }, approved] } });
     assert.equal(revised.installationQuoteVersion, 3);
     assert.equal(revised.amount, 1300);

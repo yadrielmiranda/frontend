@@ -13,6 +13,68 @@ const tests = [];
 const test = (name, run) => tests.push({ name, run });
 const jsx = (type, props) => ({ type, props });
 const clone = value => JSON.parse(JSON.stringify(value));
+
+function publicProjectBalance(context) {
+  const full = context.schedule?.fullBalance;
+  if (!full?.sequences.length) return null;
+  const options = full.sequences.map(seq => context.payments?.find(p => p.type === 'INSTALLMENT' && p.sequence === seq));
+  return options.every(Boolean) && options.reduce((sum, row) => sum + Math.round(Number(row.baseAmount) * 100), 0)
+    === Math.round(Number(full.amount) * 100) ? full : null;
+}
+
+// Simulated server response for isolated public, authenticated and manual UI tests.
+function mockPaymentQuote(request, { schedule, payments = [], checkouts = [], surchargePercent = 0, amount } = {}) {
+  if (!request) return null;
+  const cents = value => Math.round(Number(value) * 100);
+  const usd = value => (value / 100).toFixed(2);
+  if (request.resumeSequence != null) {
+    const group = checkouts.find(group => group.items.every(item => item.type === 'INSTALLMENT') &&
+      group.items.some(item => item.sequence === request.resumeSequence));
+    if (!group) return null;
+    request = group.items.length === 1 && cents(group.baseAmount) === cents(schedule?.next?.balance)
+      ? { items: group.items } : { customAmount: Number(group.baseAmount) };
+  }
+  const custom = request.customAmount != null;
+  const type = request.type ?? 'INSTALLMENT';
+  const full = schedule?.fullBalance;
+  let selection = request.items;
+  if (custom || request.payFullBalance) {
+    if (!full || (custom && (request.customAmount <= 0 || cents(request.customAmount) > cents(full.amount)))) return null;
+    const order = ['ORDER', 'RELEASE', 'INSTALL', 'COMPLETE'];
+    selection = schedule.rows.filter(row => full.sequences.includes(row.sequence))
+      .sort((a, b) => order.indexOf(a.milestone) - order.indexOf(b.milestone) || a.sequence - b.sequence)
+      .map(row => ({ type: 'INSTALLMENT', sequence: row.sequence }));
+  }
+  selection ??= (request.sequences ?? [request.sequence ?? (type === 'INSTALLMENT' ? schedule?.next?.sequence : 1)])
+    .map(sequence => ({ type, sequence }));
+  const same = (a, b) => a.type === b.type && a.sequence === b.sequence;
+  let left = custom ? cents(request.customAmount) : Infinity;
+  const items = [];
+  for (const selected of selection) {
+    if (!left) break;
+    const option = payments.find(p => same(p, selected));
+    const row = selected.type === 'INSTALLMENT' ? schedule?.rows.find(r => r.sequence === selected.sequence) : null;
+    const balance = cents(option?.baseAmount ?? row?.balance ?? amount);
+    if (!Number.isSafeInteger(balance) || !selected.sequence) return null;
+    const apply = Math.min(left, balance);
+    const city = option?.requiresCityFeeAcceptance ? option.cityFeeAmount : row?.kind === 'CITY_FEE' ? row.amount : undefined;
+    items.push({ type: selected.type, sequence: selected.sequence, baseAmount: usd(apply), remaining: usd(balance - apply),
+      ...(city != null ? { cityFeeAmount: usd(cents(city)) } : {}) });
+    left -= apply;
+  }
+  if (!items.length || (custom && left)) return null;
+  const base = items.reduce((sum, item) => sum + cents(item.baseAmount), 0);
+  const saved = !request.manual && checkouts.find(group => cents(group.baseAmount) === base &&
+    group.items.length === items.length && group.items.every(item => items.some(row => same(item, row))));
+  const rate = Number(request.manual ? 0 : saved?.surchargePercent ?? surchargePercent);
+  const fee = saved ? cents(saved.surchargeAmount ?? 0) : Math.round(base * rate / 100);
+  const cities = items.filter(item => item.cityFeeAmount != null);
+  const quote = { items, baseAmount: usd(base), surchargePercent: rate.toFixed(4), surchargeAmount: usd(fee),
+    totalAmount: saved?.totalAmount ?? usd(base + fee), checkoutStarted: Boolean(saved),
+    ...(cities.length ? { cityFeeAmount: usd(cities.reduce((sum, item) => sum + cents(item.cityFeeAmount), 0)) } : {}) };
+  return { ...quote, confirmation: require('node:crypto').createHash('sha256').update(JSON.stringify(quote)).digest('hex') };
+}
+
 function fixture(legacy = false) {
   let locale = 'en';
   let state = [], index = 0, checkout = null;
@@ -32,6 +94,13 @@ function fixture(legacy = false) {
       fullBalance: { amount: '255.59', sequences: rows.map(row => row.sequence) }, total: '255.59', paid: '0', balance: '255.59' };
     context.payments.forEach((item, index) => { item.description = rows[index].description; });
   }
+  let quoteState, lastRequest, checkoutError;
+  const quoteFor = request => mockPaymentQuote(request, {
+    schedule: context.schedule, payments: context.payments ?? (context.payment ? [context.payment] : []),
+    checkouts: context.checkouts,
+  });
+  const withQuote = payment => payment && ({ ...payment, quote: payment.quote === undefined
+    ? quoteFor({ items: [{ type: payment.type, sequence: payment.sequence }] }) : payment.quote });
   const mocks = {
     'react/jsx-runtime': { jsx, jsxs: jsx },
     react: { useState(initial) { const slot = index++; if (!(slot in state)) state[slot] = initial;
@@ -44,18 +113,26 @@ function fixture(legacy = false) {
       } },
     'next/navigation': { useRouter: () => ({ refresh() {} }) },
     'lucide-react': { CheckCircle2: 'Icon', CreditCard: 'Icon', Loader2: 'Icon', ShieldCheck: 'Icon' },
-    sonner: { toast: { error(message) { throw new Error(message); } } },
+    sonner: { toast: { error(message) { if (!checkoutError) throw new Error(message); } } },
     '@/components/promotions/promotion-banner': { usePromotionExpired: () => false },
     '@/contexts/PortalLanguageContext': { usePortalLanguage: () => ({ locale }) },
     './estimate-fulfillment-summary': { EstimateFulfillmentSummary: 'FulfillmentSummary' },
-    '@/lib/card-payment': { getCardPaymentBreakdown: ({ baseAmount }) => ({ totalAmount: baseAmount, surchargeAmount: 0 }) },
+    '@/components/payments/use-payment-quote': { usePaymentQuote(request) {
+      lastRequest = request;
+      return { quote: quoteFor(request), loading: false, error: null, refresh() {}, ...quoteState };
+    } },
     '@/components/payments/payment-schedule': { PaymentScheduleView: 'Schedule' },
-    '@/app/api/payments.api': { createPublicCheckoutSession: async (...args) => { checkout = args; return { url: '/test-checkout' }; } },
+    '@/app/api/payments.api': { createPublicCheckoutSession: async (...args) => {
+      checkout = args;
+      if (checkoutError) throw checkoutError;
+      return { url: '/test-checkout' };
+    } },
     '@/components/ui/button': { Button: 'Button' }, '@/components/ui/checkbox': { Checkbox: 'Checkbox' },
     '@/components/ui/input': { Input: 'Input' },
     '@/lib/formatters': { formatMoney: value => `$${Number(value).toFixed(2)}` },
   };
-  for (const relative of ['lib/first-payment-expiry.ts', 'lib/custom-payment.ts', 'lib/payment-plan-language.ts', 'components/payments/custom-payment-amount.tsx']) {
+  for (const relative of ['lib/first-payment-expiry.ts', 'lib/custom-payment.ts', 'lib/payment-plan-language.ts',
+    'lib/estimate-payment-language.ts', 'components/payments/custom-payment-amount.tsx']) {
     const filename = path.resolve(__dirname, '../src', relative);
     const exported = {};
     const compiled = ts.transpileModule(fs.readFileSync(filename, 'utf8'), { fileName: filename, compilerOptions: {
@@ -71,7 +148,9 @@ function fixture(legacy = false) {
     do {
       assert.ok(renders++ < 10, 'Effects settle without a render loop');
       index = 0; effectIndex = 0; pendingEffects = []; dirty = false;
-      node = exported.PublicEstimatePaymentCard({ token: 'test', agreementId: 'agreement', context });
+      node = exported.PublicEstimatePaymentCard({ token: 'test', agreementId: 'agreement',
+        context: { projectFullBalance: publicProjectBalance(context), ...context,
+          payments: context.payments?.map(withQuote), payment: withQuote(context.payment) } });
       pendingEffects.forEach(effect => effect());
     } while (dirty);
     return node;
@@ -86,11 +165,79 @@ function fixture(legacy = false) {
   const checkboxes = () => all(render(), n => n.type === 'Checkbox' && n.props['aria-label']?.startsWith('Pay '));
   const toggle = (label, value) => { const box = checkboxes().find(n => n.props['aria-label'] === `Pay ${label}`); assert.ok(box); assert.equal(Boolean(box.props.disabled), false); box.props.onCheckedChange(value); };
   return { render, text, button, checkboxes, toggle, context, all,
+    setQuoteState(value) { quoteState = value; }, quoteRequest: () => lastRequest,
+    setCheckoutError(value) { checkoutError = value; },
     setLanguage(value) { locale = value; },
     customInput(value) { const input = all(render(), node => node.type === 'Input' && node.props['aria-label'] === 'Custom payment amount')[0]; assert.ok(input); input.props.onChange({ target: { value } }); },
     update(next) { context = next; }, checkout: () => checkout };
 }
 const flush = async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); };
+
+test('payment quote hook debounces custom amounts, discards stale results, retries and resets', async () => {
+  const filename = path.resolve(__dirname, '../src/components/payments/use-payment-quote.ts');
+  const compiled = ts.transpileModule(fs.readFileSync(filename, 'utf8'), {
+    fileName: filename, compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  let index, deps, cleanup, timer;
+  const state = [], calls = [];
+  const react = {
+    useState(initial) {
+      const i = index++;
+      if (!(i in state)) state[i] = initial;
+      return [state[i], next => { state[i] = typeof next === 'function' ? next(state[i]) : next; }];
+    },
+    useEffect(effect, next) {
+      if (!deps || deps.some((value, i) => !Object.is(value, next[i]))) {
+        cleanup?.(); cleanup = effect(); deps = next;
+      }
+    },
+  };
+  const mocks = { react, '@/app/api/payments.api': {
+    previewPayment: input => new Promise((resolve, reject) => calls.push({ input, resolve, reject })),
+  } };
+  const exported = {};
+  new Function('require', 'exports', 'setTimeout', 'clearTimeout', compiled)(name => mocks[name], exported,
+    (fire, delay) => { assert.ok(!timer); return timer = { fire, delay }; },
+    id => { if (id === timer) timer = null; });
+  const render = (input, revision) => { index = 0; return exported.usePaymentQuote(input, revision); };
+  const advance = delay => {
+    assert.equal(timer.delay, delay);
+    const { fire } = timer; timer = null; void fire();
+  };
+  const custom = { token: 'public-test', customAmount: 40, expectedBalance: 150 };
+  const privateRequest = { estimateId: 1, type: 'INSTALLMENT', sequences: [1] };
+  assert.equal(render(null).loading, false);
+  assert.equal(render({ ...custom, customAmount: 4 }).loading, true);
+  assert.equal(render(custom).quote, null);
+  assert.equal(calls.length, 0);
+  advance(300);
+  assert.deepEqual(calls[0].input, custom);
+  assert.equal(render(privateRequest).loading, true);
+  advance(0);
+  assert.deepEqual(calls[1].input, privateRequest);
+  const current = mockPaymentQuote(privateRequest, { amount: 50 });
+  calls[1].resolve(current); await flush();
+  calls[0].resolve(mockPaymentQuote(privateRequest, { amount: 40 })); await flush();
+  assert.equal(render({ ...privateRequest }).quote, current);
+  assert.equal(render(privateRequest, 'new').quote, null);
+  advance(0);
+  const error = new Error('Preview unavailable');
+  calls[2].reject(error); await flush();
+  const failed = render(privateRequest, 'new');
+  assert.equal(failed.error, error); assert.equal(failed.quote, null);
+  failed.refresh(); assert.equal(render(privateRequest, 'new').loading, true);
+  advance(0); calls[3].resolve(current); await flush();
+  assert.equal(render(privateRequest, 'new').quote, current);
+  const malformed = { ...current, totalAmount: 'NaN' };
+  assert.equal(render(privateRequest, 'invalid').loading, true);
+  advance(0); calls[4].resolve(malformed); await flush();
+  assert.equal(render(privateRequest, 'invalid').quote, null);
+  assert.ok(render(privateRequest, 'invalid').error);
+  assert.equal(render(null).quote, null);
+  assert.equal(render(privateRequest, 'new').quote, null);
+  cleanup?.();
+  assert.equal(timer, null);
+});
 const acceptances = f => f.all(f.render(), n => n.type === 'Checkbox' && !n.props['aria-label']);
 function addIndependent(f, type = 'EXTRA', title = 'Separate extra') {
   const item = { ...f.context.payments[0], type, sequence: 1, title, description: 'Independent charge description', baseAmount: '20.00' };
@@ -103,6 +250,82 @@ test('default shows only schedule.next title, description and amount without ins
   assert.equal(f.checkboxes().length, 0); assert.match(text, /Next paymentAdditional initial paymentDescription for Additional initial payment/);
   assert.match(text, /Payment total\$98.26/); assert.doesNotMatch(text, /Original release|Additional release/);
   assert.equal(f.button('Pay next installment').props.disabled, false);
+});
+test('the public card renders the server cent and submits its confirmation without using a local fee formula', async () => {
+  const f = fixture();
+  const item = { type: 'INSTALLMENT', sequence: 101 };
+  const quote = { items: [{ ...item, baseAmount: '100.50', remaining: '0.00' }],
+    baseAmount: '100.50', surchargePercent: '3.0000', surchargeAmount: '3.02', totalAmount: '103.52',
+    confirmation: 'a'.repeat(64), checkoutStarted: false };
+  Object.assign(f.context.payments[0], { ...quote, quote });
+  f.context.schedule.next.balance = '100.50';
+  const text = f.text(f.render());
+  assert.match(text, /Payment total\$103\.52/);
+  assert.match(text, /\$100\.50.*\$3\.02/);
+  assert.ok(!f.quoteRequest());
+  f.button('Pay next installment').props.onClick(); await flush();
+  assert.deepEqual(f.checkout()[6], { items: [item], expectedBalance: 100.5 });
+  assert.equal(f.checkout()[9], quote.confirmation);
+});
+test('a stale public quote is replaced even if the agreement retains its original context', async () => {
+  const f = fixture();
+  f.setCheckoutError({ status: 409, code: 'PAYMENT_QUOTE_CHANGED' });
+  await f.button('Pay next installment').props.onClick();
+  const quote = { items: [{ type: 'INSTALLMENT', sequence: 101, baseAmount: '98.26', remaining: '0.00' }],
+    baseAmount: '98.26', surchargePercent: '3.0000', surchargeAmount: '2.95', totalAmount: '101.21',
+    confirmation: 'b'.repeat(64), checkoutStarted: false };
+  f.setQuoteState({ quote });
+  assert.match(f.text(f.render()), /Payment total\$101\.21/);
+  assert.equal(f.quoteRequest().token, 'test');
+  f.setCheckoutError(null);
+  await f.button('Pay next installment').props.onClick();
+  assert.equal(f.checkout()[9], quote.confirmation);
+});
+test('a public payment option without an embedded quote requests just the authorized token and selection', async () => {
+  const f = fixture();
+  f.context.payments[0].quote = null;
+  const expected = { items: [{ type: 'INSTALLMENT', sequence: 101 }], expectedBalance: 98.26 };
+  f.button('Pay next installment').props.onClick(); await flush();
+  assert.deepEqual(f.quoteRequest(), { token: 'test', ...expected });
+  assert.deepEqual(f.checkout()[6], expected);
+  assert.equal(f.checkout()[9], mockPaymentQuote(expected, f.context).confirmation);
+});
+test('no late, partial or failed public preview can fall back to an unconfirmed total', async () => {
+  const f = fixture();
+  f.button('Pay full balance').props.onClick();
+  assert.match(f.text(f.render()), /Payment total\$255\.59/);
+  for (const state of [{ loading: true }, { error: new Error('Preview unavailable') }]) {
+    f.setQuoteState({ quote: null, ...state });
+    const rendered = f.render();
+    assert.doesNotMatch(f.text(rendered), /Payment total\$/);
+    const button = f.all(rendered, node => node.type === 'Button').at(-1);
+    assert.equal(button.props.disabled, true);
+    button.props.onClick(); await flush();
+    assert.equal(f.checkout(), null);
+  }
+});
+test('a custom quote uses the server allocation, total, and confirmation for this amount', async () => {
+  const f = fixture();
+  const request = { token: 'test', customAmount: 150, expectedBalance: 255.59 };
+  const quote = mockPaymentQuote(request, { ...f.context, surchargePercent: 3 });
+  f.setQuoteState({ quote });
+  f.button('Pay another amount').props.onClick();
+  f.customInput('150');
+  const text = f.text(f.render());
+  assert.match(text, /Payment total\$154\.50/);
+  assert.match(text, /\$98\.26.*\$51\.74.*\$7\.33/);
+  assert.deepEqual(f.quoteRequest(), request);
+  f.button('Continue to payment').props.onClick(); await flush();
+  assert.equal(f.checkout()[9], quote.confirmation);
+  assert.deepEqual(f.checkout()[7], { customAmount: 150, expectedBalance: 255.59 });
+});
+test('a public checkout in progress keeps the saved processing fee and total', async () => {
+  const f = fixture();
+  f.context.checkouts = [{ items: [{ type: 'INSTALLMENT', sequence: 101 }], baseAmount: '98.26',
+    surchargePercent: '3.0000', surchargeAmount: '2.95', totalAmount: '101.21' }];
+  assert.match(f.text(f.render()), /Payment total\$101\.21/);
+  f.button('Resume payment').props.onClick(); await flush();
+  assert.equal(f.checkout()[9], mockPaymentQuote(f.checkout()[6], f.context).confirmation);
 });
 test('several due rows still pay only schedule.next rather than the first option or all due rows', async () => {
   const f = fixture(); f.context.payments[1].advanceOnly = false;
@@ -124,6 +347,8 @@ test('full project sends the protected approved balance, excluding public delive
   f.button('Pay full balance').props.onClick(); f.button('Continue to payment').props.onClick(); await flush();
   assert.equal(f.checkout()[4], undefined); assert.equal(f.checkout()[5], undefined); assert.equal(f.checkout()[6], undefined);
   assert.deepEqual(f.checkout()[7], { customAmount: 255.59, expectedBalance: 255.59 });
+  assert.deepEqual(f.quoteRequest(), { token: 'test', customAmount: 255.59, expectedBalance: 255.59 });
+  assert.equal(f.checkout()[9], mockPaymentQuote(f.quoteRequest(), f.context).confirmation);
 });
 test('missing project options do not produce an incomplete full balance review', () => {
   const f = fixture(); f.context.payments.pop();
@@ -271,11 +496,15 @@ test('new public links require a dealer fulfillment choice while existing links 
 
 test('public delivery summary uses the supplied saved charge without changing installment balances', () => {
   const f = fixture(); f.context.fulfillment = { choice: 'DELIVERY', deliveryTotal: '100.00', revision: 'delivery-r1' };
+  f.context.projectTotalWithDelivery = '355.59';
   const summary = f.all(f.render(), node => node.type === 'FulfillmentSummary')[0];
   assert.equal(f.all(f.render(), node => node.type === 'Schedule')[0].props.separateDelivery, true);
   assert.deepEqual(summary.props.selection, f.context.fulfillment);
   assert.match(f.text(f.render()), /Payment today\$98\.26/);
   assert.match(f.text(f.render()), /Project total including delivery\$355\.59/);
+  f.context.projectTotalWithDelivery = '355.60';
+  assert.match(f.text(f.render()), /Project total including delivery\$355\.60/);
+  f.context.projectTotalWithDelivery = '355.59';
   f.setLanguage('es'); assert.match(f.text(f.render()), /Pago de hoy\$98\.26/);
   assert.match(f.text(f.render()), /Total del proyecto con entrega\$355\.59/);
 });
@@ -306,6 +535,18 @@ test('expired first payments show the update notice in both languages and never 
   assert.equal(f.button('Pay next installment').props.disabled, false);
   assert.equal(f.checkout(), null);
 });
+test('a failed preview of a pending partial payment can retry after expiration without losing the session', () => {
+  const f = fixture();
+  f.context.firstPaymentExpiresAt = '2020-01-01T00:00:00Z';
+  f.context.checkouts = [{ items: [{ type: 'INSTALLMENT', sequence: 101 }], baseAmount: '40.00', totalAmount: '40.00', surchargeAmount: '0' }];
+  let attempts = 0;
+  f.setQuoteState({ quote: null, error: new Error('Preview unavailable'), refresh() { attempts++; f.setQuoteState(undefined); } });
+  const tree = f.render();
+  assert.equal(f.all(tree, n => n.type === 'Button').length, 0);
+  f.all(tree, n => n.props?.['aria-label'] === 'Retry')[0].props.onClick();
+  assert.equal(attempts, 1);
+  assert.equal(f.button('Resume payment').props.disabled, false);
+});
 test('after expiration only the exact public checkout can resume, including a partial amount', async () => {
   for (const baseAmount of ['98.26', '40.00', '255.59']) {
     const f = fixture();
@@ -330,7 +571,7 @@ test('the public deposit keeps its own terms and signature exemption when resume
   f.button('Resume payment').props.onClick(); await flush();
   assert.equal(f.checkout()[1], true);
 });
-module.exports = { fixture };
+module.exports = { fixture, mockPaymentQuote };
 if (require.main === module) (async () => {
   global.window = { location: { href: '' } };
   global.fetch = () => { throw new Error('Network forbidden in public payment tests'); };

@@ -3,10 +3,10 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { CompanyLocale } from "@/components/company/company-content";
-import { formatMoney, roundMoney } from "@/lib/formatters";
+import { formatMoney } from "@/lib/formatters";
 import type { PaymentSchedule, PaymentScheduleRow } from "@/lib/payment-plan";
 import { paymentRowTitle } from "@/lib/payment-plan-language";
-import type { EstimatePayment } from "@/lib/types";
+
 
 export function useInstallmentSelection(schedule: PaymentSchedule | null | undefined, enabled: boolean, allowFullBalance = true) {
   const allRows = enabled && schedule ? schedule.rows : [];
@@ -18,16 +18,12 @@ export function useInstallmentSelection(schedule: PaymentSchedule | null | undef
   const isFullBalance = Boolean(fullBalance) && fullBalanceKey === key;
   const rows = isFullBalance ? fullRows : dueRows;
   const sequences = rows.map(row => row.sequence);
-  const selected = rows;
-  const cities = selected.filter(row => row.kind === "CITY_FEE");
   return {
-    rows, dueRows, selected, sequences, isFullBalance,
+    rows, dueRows, selected: rows, sequences, isFullBalance,
     canPayFullBalance: Boolean(fullBalance),
     offerFullBalance: Boolean(fullBalance && Number(fullBalance.amount) > 0),
     setFullBalance: (value: boolean) => setFullBalanceKey(value ? key : null),
-    amount: selected.reduce((sum, row) => sum + Math.round(Number(row.balance) * 100), 0) / 100,
-    cityFeeAmount: cities.reduce((sum, row) => sum + Math.round(Number(row.amount) * 100), 0) / 100,
-    cityFeeKey: cities.length ? JSON.stringify(cities.map(row => [row.sequence, row.amount, row.balance])) : "",
+    amount: Number(isFullBalance ? fullBalance?.amount : schedule?.next?.balance ?? 0),
   };
 }
 
@@ -85,20 +81,4 @@ export function FullBalanceToggle({ selected, onChange, disabled, locale = "en" 
     ? (locale === "es" ? "Volver al próximo pago" : "Back to next payment")
     : (locale === "es" ? "Pagar el saldo total" : "Pay full balance");
   return <Button type="button" variant={selected ? "ghost" : "outline"} className="w-full sm:mr-auto sm:w-auto" disabled={disabled} onClick={onChange}>{label}</Button>;
-}
-
-/** Reanuda solamente la misma selección; nunca muestra el total de otra sesión. */
-export function selectedInstallmentCheckout(payments: EstimatePayment[], sequences: number[], expectedAmount?: number): EstimatePayment | undefined {
-  const first = payments.find(p => p.type === "INSTALLMENT" && p.status === "PENDING" && p.stripeSessionId && sequences.includes(p.sequence));
-  if (!first) return undefined;
-  const group = payments.filter(p => p.stripeSessionId === first.stripeSessionId);
-  if (group.length !== sequences.length || group.some(p => p.status !== "PENDING" || p.type !== "INSTALLMENT" || !sequences.includes(p.sequence))) return undefined;
-  const baseAmount = roundMoney(group.reduce((sum, p) => sum + Number(p.baseAmount), 0));
-  if (expectedAmount !== undefined && baseAmount !== roundMoney(expectedAmount)) return undefined;
-  return {
-    ...first,
-    baseAmount: baseAmount.toFixed(2),
-    surchargeAmount: roundMoney(group.reduce((sum, p) => sum + Number(p.surchargeAmount), 0)).toFixed(2),
-    amount: roundMoney(group.reduce((sum, p) => sum + Number(p.amount), 0)).toFixed(2),
-  };
 }

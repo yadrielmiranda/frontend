@@ -33,7 +33,6 @@ export function OrderDetails({
   isDealer,
   canEdit,
   canViewFinancials,
-  cardSurchargeFraction,
   canRecordManualPayment,
 }: {
   order: OrderWithRelations;
@@ -46,7 +45,6 @@ export function OrderDetails({
   isDealer: boolean;
   canEdit: boolean;
   canViewFinancials: boolean;
-  cardSurchargeFraction: number;
   canRecordManualPayment: boolean;
 }) {
   const { locale } = usePortalLanguage();
@@ -165,7 +163,6 @@ export function OrderDetails({
               order={order}
               initialJob={installation}
               isOwner={isOwner}
-              cardSurchargeFraction={cardSurchargeFraction}
               canRecordManualPayment={canRecordManualPayment}
             />
           ) : (
@@ -191,7 +188,6 @@ export function OrderDetails({
         isOwner={isOwner}
         isPrivileged={isPrivileged}
         isAdmin={isAdmin}
-        cardSurchargeFraction={cardSurchargeFraction}
         canRecordManualPayment={canRecordManualPayment}
       />
 
@@ -202,7 +198,6 @@ export function OrderDetails({
           order={order}
           isOwner={isOwner}
           isPrivileged={isPrivileged}
-          cardSurchargeFraction={cardSurchargeFraction}
           canRecordManualPayment={canRecordManualPayment}
         />
       )}
@@ -314,7 +309,7 @@ export function OrderDetails({
         estimateStatus="Ordered" order={order} materialPayments={order.estimate.payments ?? []}
         installationJob={installation} currentUserId={currentUserId} dealerNetwork={order.estimate.dealerNetwork}
         materialAmount={0} dealerMode={order.dealerModeSnapshot} paymentSchedule={order.paymentSchedule}
-        cardSurchargeFraction={cardSurchargeFraction} canRecordManualPayment={canRecordManualPayment}
+        canRecordManualPayment={canRecordManualPayment}
       />}
       <div id="order-additional-payments" ref={setPaymentTarget} className="scroll-mt-28 space-y-6 empty:hidden" />
     </div>

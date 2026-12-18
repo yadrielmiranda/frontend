@@ -26,6 +26,7 @@ export type PaymentScheduleRow = {
   amount: string;
   paid: string;
   credit: string;
+  paidAndCredited?: string;
   balance: string;
   status: "PAID" | "DUE" | "UPCOMING" | "CREDIT" | "REVIEW";
 };

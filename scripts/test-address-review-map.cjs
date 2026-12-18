@@ -162,7 +162,7 @@ function delivery(type, review, create) {
     status: { name: type === 'REDELIVERY' ? 'Delivered' : 'Preparing for pickup' }, deliveries: [], fulfillmentMethod: null };
   const h = harness('components/orders/order-delivery-panel.tsx', 'OrderDeliveryPanel', {
     order, installation: ['PRE_DELIVERY', 'INSTALLATION_OVERRIDE'].includes(type) ? { status: 'DEPOSIT_PAYMENT_PENDING' } : null,
-    isOwner: true, isPrivileged: true, isAdmin: true, cardSurchargeFraction: 0.03, canRecordManualPayment: false, paymentTarget: null,
+    isOwner: true, isPrivileged: true, isAdmin: true, canRecordManualPayment: false, paymentTarget: null,
   }, { '@/app/api/address-confirmations.api': { reviewAddress: (purpose, address) => {
     reviews.push({ purpose, address }); return review ? review(address) : Promise.resolve({ status: 'VALIDATED', address });
   } }, '@/app/api/orders.api': { createOrderDelivery: (id, payload) => { calls.push({ id, payload });
@@ -221,7 +221,7 @@ test('a failed pickup interrupts address checking and permits retry without acce
     const order = { id: 11, idEst: 10, user: { ...entered, role: { name: 'client' } }, estimate: {},
       status: { name: 'Preparing for pickup' }, deliveries: [], fulfillmentMethod: null };
     const h = harness('components/orders/order-delivery-panel.tsx', 'OrderDeliveryPanel', {
-      order, installation: null, isOwner: true, isPrivileged: true, isAdmin: true, cardSurchargeFraction: 0,
+      order, installation: null, isOwner: true, isPrivileged: true, isAdmin: true,
       canRecordManualPayment: false, paymentTarget: null,
     }, {
       '@/app/api/address-confirmations.api': { reviewAddress: (_, address) => ++reviewCalls === 1

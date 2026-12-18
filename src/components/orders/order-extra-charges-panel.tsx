@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { CreditCard, Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import type { OrderExtraCharge, OrderWithRelations } from "@/lib/types";
 import { isApiError } from "@/app/api/_base";
@@ -12,7 +12,6 @@ import {
   previewOrderExtraChargeSubtotals,
   respondOrderExtraCharge,
 } from "@/app/api/orders.api";
-import { createCheckoutSession } from "@/app/api/payments.api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -20,12 +19,8 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { formatMoney } from "@/lib/formatters";
 import type { CompanyLocale } from "@/components/company/company-content";
-import { checkoutErrorText, paymentText } from "@/lib/estimate-payment-language";
 import { titleCase } from "@/lib/installation-flow";
-import { ManualPaymentDialog } from "@/components/payments/manual-payment-dialog";
 import { EstimatePaymentLinkActions } from "@/components/estimates/estimate-payment-link-actions";
-import { CardFeeBreakdown } from "@/components/payments/card-fee-breakdown";
-import { getCardPaymentBreakdown } from "@/lib/card-payment";
 import { OrderPaymentSection } from "./order-payment-section";
 
 type DraftLine = {
@@ -143,7 +138,6 @@ export function OrderExtraChargesPanel({
   order,
   isOwner,
   isPrivileged,
-  cardSurchargeFraction,
   canRecordManualPayment,
 }: {
   locale?: CompanyLocale;
@@ -151,7 +145,6 @@ export function OrderExtraChargesPanel({
   order: OrderWithRelations;
   isOwner: boolean;
   isPrivileged: boolean;
-  cardSurchargeFraction: number;
   canRecordManualPayment: boolean;
 }) {
   const spanish = locale === "es";
@@ -252,21 +245,6 @@ export function OrderExtraChargesPanel({
     }
   };
 
-  const pay = async (charge: OrderExtraCharge) => {
-    setBusy(true);
-    try {
-      const { url } = await createCheckoutSession(
-        order.idEst,
-        "EXTRA",
-        charge.sequence,
-      );
-      window.location.href = url;
-    } catch (error) {
-      toast.error(checkoutErrorText(locale, error));
-      setBusy(false);
-    }
-  };
-
   if (charges.length === 0 && (!showForm || !canCreate)) {
     if (!canCreate) return null;
     return (
@@ -297,12 +275,6 @@ export function OrderExtraChargesPanel({
       <div className="mt-4 space-y-4">
         {charges.map((charge) => {
           const stale = charge.status === "PENDING_CUSTOMER_APPROVAL" && closedIds.has(charge.id);
-          const cardBreakdown = getCardPaymentBreakdown({
-            baseAmount: Number(charge.total),
-            surchargeFraction: cardSurchargeFraction,
-            payment: charge.payment,
-          });
-
           return (
             <div key={charge.id} className="rounded-lg border p-4">
               <div className="flex items-center justify-between gap-3">
@@ -381,34 +353,27 @@ export function OrderExtraChargesPanel({
                   target={paymentTarget}
                   title={`${chargeLabel} #${charge.sequence}`}
                   description={charge.lines.map((line) => line.description).join(" · ")}
-                  amount={Number(charge.total)}
+                  estimateId={order.idEst}
+                  type="EXTRA"
+                  sequence={charge.sequence}
+                  revisionKey={JSON.stringify([charge.updatedAt, charge.total, charge.payment?.status, charge.payment?.updatedAt])}
+                  chargeAmount={charge.total}
+                  busy={busy}
+                  setBusy={setBusy}
+                  payLabel={canPay && order.dealerModeSnapshot !== "INTERNAL"
+                    ? (spanish ? "Pagar cargo adicional" : "Pay extra charge") : undefined}
+                  manual={canRecordManualPayment ? {
+                    label: spanish ? "Registrar pago del cargo adicional" : "Record extra charge payment",
+                    onRecorded: () => {
+                      setCharges((current) =>
+                        current.map((item) =>
+                          item.id === charge.id ? { ...item, status: "PAID" } : item,
+                        ),
+                      );
+                      router.refresh();
+                    },
+                  } : undefined}
                 >
-                  {canPay &&
-                    order.dealerModeSnapshot !== "INTERNAL" &&
-                    charge.status === "PAYMENT_DUE" && (
-                      <div className="mt-4 space-y-2">
-                        <div className="ml-auto max-w-md rounded-lg border p-3 text-sm">
-                          <div className="flex items-center justify-between gap-3 font-semibold">
-                            <span>{paymentText(locale, "Payment total")}</span>
-                            <span>{formatMoney(cardBreakdown.totalAmount)}</span>
-                          </div>
-                          <CardFeeBreakdown
-                            locale={locale}
-                            breakdown={cardBreakdown}
-                            className="mt-2"
-                          />
-                        </div>
-                        <Button
-                          className="w-full"
-                          disabled={busy}
-                          onClick={() => pay(charge)}
-                        >
-                          <CreditCard className="mr-2 h-4 w-4" /> {spanish ? "Pagar cargo adicional" : "Pay extra charge"} ·{" "}
-                          {formatMoney(cardBreakdown.totalAmount)}
-                        </Button>
-                      </div>
-                    )}
-
                   {canSharePaymentLink &&
                     charge.status === "PAYMENT_DUE" && (
                       <div className="mt-4 space-y-3 rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
@@ -422,29 +387,6 @@ export function OrderExtraChargesPanel({
                         />
                       </div>
                     )}
-
-                  {canRecordManualPayment && charge.status === "PAYMENT_DUE" && (
-                    <div className="mt-4 flex justify-end">
-                      <ManualPaymentDialog
-                        locale={locale}
-                        estimateId={order.idEst}
-                        type="EXTRA"
-                        sequence={charge.sequence}
-                        amount={Number(charge.total)}
-                        label={spanish ? "Registrar pago del cargo adicional" : "Record extra charge payment"}
-                        onRecorded={() => {
-                          setCharges((current) =>
-                            current.map((item) =>
-                              item.id === charge.id
-                                ? { ...item, status: "PAID" }
-                                : item,
-                            ),
-                          );
-                          router.refresh();
-                        }}
-                      />
-                    </div>
-                  )}
                 </OrderPaymentSection>
               )}
             </div>
