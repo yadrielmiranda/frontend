@@ -659,6 +659,172 @@ test('schedule and complete refresh once on conflict, keep other dates, and neve
   }
 });
 
+// Exercise the actual order form and API wrappers with a controllable debounce.
+async function extraChargeDraft(locale, preview, run) {
+  const es = locale === 'es';
+  const order = { id: 4, estimate: {}, status: { name: 'Delivered' }, extraCharges: [] };
+  const requests = [], drafts = [];
+  const api = load('app/api/orders.api.ts', { './_base': { apiFetch: async (url, options) => {
+    requests.push([url, options.method, options.body]);
+    if (url === '/api/orders/extra-charges/preview-subtotals') return preview(options.body.lines);
+    assert.equal(url, '/api/orders/4/extra-charges');
+    drafts.push(options.body);
+    return { id: 31, sequence: 1, status: 'PENDING_CUSTOMER_APPROVAL', lines: [], total: '1.36' };
+  } } });
+  const timers = new Map();
+  let id = 0;
+  const originalSet = global.setTimeout, originalClear = global.clearTimeout, originalWindow = global.window;
+  const h = harness('components/orders/order-extra-charges-panel.tsx', 'OrderExtraChargesPanel',
+    { locale, order, isPrivileged: true, isOwner: false, cardSurchargeFraction: 0 },
+    { '@/app/api/_base': load('app/api/_base.ts'), '@/app/api/orders.api': api });
+  const edit = (placeholder, value, index = 0) => {
+    const field = all(h.render(), node => node.props?.placeholder === placeholder)[index];
+    assert.ok(field, 'Missing ' + placeholder);
+    field.props.onChange({ target: { value } });
+    h.render();
+  };
+  const send = es ? 'Enviar para aprobación' : 'Send for approval';
+  try {
+    global.setTimeout = (callback, delay) => { timers.set(++id, { callback, delay }); return id; };
+    global.clearTimeout = key => timers.delete(key);
+    global.window = { setTimeout: global.setTimeout, clearTimeout: global.clearTimeout };
+    h.click(es ? 'Agregar cargo adicional' : 'Add extra charge');
+    await run({
+      ...h, requests, drafts, edit,
+      describe: (value, i) => edit(es ? 'Descripción' : 'Description', value, i),
+      amounts: (qty, price, i) => { edit(es ? 'Cantidad' : 'Qty', qty, i); edit(es ? 'Precio unitario' : 'Unit price', price, i); },
+      add: () => h.click(es ? 'Agregar concepto' : 'Add line'),
+      send: () => h.click(send), disabled: () => h.button(send).props.disabled,
+      async advance() {
+        h.render();
+        for (const [key, timer] of [...timers]) {
+          assert.equal(timer.delay, 300);
+          timers.delete(key);
+          timer.callback();
+        }
+        await flush();
+        h.render();
+      },
+    });
+  } finally {
+    h.unmount();
+    global.setTimeout = originalSet; global.clearTimeout = originalClear;
+    if (originalWindow === undefined) delete global.window; else global.window = originalWindow;
+  }
+}
+
+for (const locale of ['en', 'es']) {
+  const es = locale === 'es';
+  test(`extra charge batches valid amounts and sends only the original inputs for approval (${locale})`, async () => {
+    await extraChargeDraft(locale, () => ({ lines: [{ subtotal: '1.35' }, { subtotal: '0.01' }] }), async h => {
+      h.amounts('1.12500', '1.200');
+      h.add(); h.amounts('0.0001', '50.00', 1);
+      assert.equal(h.requests.length, 0);
+      await h.advance();
+      assert.deepEqual(h.requests, [['/api/orders/extra-charges/preview-subtotals', 'POST', { lines: [
+        { quantity: 1.125, unitPrice: 1.2 }, { quantity: 0.0001, unitPrice: 50 },
+      ] }]]);
+      assert.equal(h.disabled(), true, 'Descriptions are still required for approval');
+      assert.match(text(h.render()), es ? /Subtotal antes de impuestos/ : /Subtotal before tax/);
+      assert.match(text(h.render()), /\$1\.35/);
+      assert.match(text(h.render()), /\$0\.01/);
+      h.describe('  Labor  '); h.describe('Part', 1);
+      h.find(node => node.type === 'Checkbox').props.onCheckedChange(true);
+      h.edit(es ? 'Notas opcionales' : 'Optional notes', '  Extra work  ');
+      await h.advance();
+      assert.equal(h.requests.length, 1);
+      assert.equal(h.disabled(), false);
+      await h.send();
+      assert.deepEqual(h.requests[1], ['/api/orders/4/extra-charges', 'POST', { lines: [
+        { description: 'Labor', quantity: 1.125, unitPrice: 1.2, taxable: true },
+        { description: 'Part', quantity: 0.0001, unitPrice: 50, taxable: false },
+      ], notes: 'Extra work' }]);
+      assert.equal(h.successes.length, 1);
+      assert.deepEqual(h.errors, []);
+    });
+  });
+
+  test(`extra charge blocks excess precision and storage limits before preview or approval (${locale})`, async () => {
+    await extraChargeDraft(locale, () => ({ lines: [{ subtotal: '5.00' }] }), async h => {
+      h.describe('Work');
+      for (const [qty, price] of [['3', '1.005'], ['1.00005', '1000'], ['0', '5'], ['1', '0'],
+        ['0.00001', '1'], ['1', '0.009'], ['1', '1.00000000000000001'],
+        ['1.00000000000000001', '1'], ['100000000', '1'], ['1', '10000000000']]) {
+        h.amounts(qty, price);
+        await h.advance();
+        assert.equal(h.disabled(), true, `Invalid ${qty} × ${price}`);
+        assert.match(text(h.render()), es ? /hasta [24] decimales/ : /up to [24] decimal places/);
+        await h.send();
+      }
+      assert.deepEqual(h.requests, []);
+      h.add(); h.describe('Part', 1); h.amounts('1', '5', 1);
+      await h.advance();
+      assert.deepEqual(h.requests, [['/api/orders/extra-charges/preview-subtotals', 'POST',
+        { lines: [{ quantity: 1, unitPrice: 5 }] }]]);
+      assert.match(text(h.render()), /\$5\.00/);
+      assert.equal(h.disabled(), true);
+    });
+  });
+
+  test(`extra charge respects zero and overflow results for individual lines, even in a positive group (${locale})`, async () => {
+    await extraChargeDraft(locale, lines => ({ lines: [{ subtotal: '12.00' },
+      lines[1].quantity === 0.0001 ? { error: 'ZERO_SUBTOTAL' } : { error: 'AMOUNT_TOO_LARGE' }] }), async h => {
+      h.describe('Work'); h.amounts('2', '6');
+      h.add(); h.describe('Part', 1); h.amounts('0.0001', '0.01', 1);
+      await h.advance();
+      assert.match(text(h.render()), /\$12\.00/);
+      assert.match(text(h.render()), es ? /al menos \$0\.01/ : /at least \$0\.01/);
+      assert.equal(h.disabled(), true);
+      await h.send();
+      h.amounts('99999999.9999', '9999999999.99', 1);
+      await h.advance();
+      assert.match(text(h.render()), es ? /supera el máximo/ : /exceeds the/);
+      assert.equal(h.disabled(), true);
+      await h.send();
+      assert.equal(h.requests.length, 2);
+      assert.deepEqual(h.requests[1][2].lines[1], { quantity: 99999999.9999, unitPrice: 9999999999.99 });
+      assert.deepEqual(h.drafts, []);
+    });
+  });
+
+  test(`extra charge ignores obsolete previews and allows server validation when disconnected (${locale})`, async () => {
+    const first = deferred();
+    await extraChargeDraft(locale, ([line]) => {
+      if (line.unitPrice === 1) return first.promise;
+      if (line.unitPrice === 2) return { lines: [{ subtotal: '2.00' }] };
+      throw new Error('Preview unavailable');
+    }, async h => {
+      h.describe('Part'); h.amounts('1', '1');
+      await h.advance();
+      assert.doesNotMatch(text(h.render()), /\$1\.00/);
+      assert.equal(h.disabled(), true);
+      assert.match(text(h.render()), es ? /Calculando subtotales/ : /Calculating subtotals/);
+      h.amounts('1', '2'); await h.advance();
+      first.resolve({ lines: [{ error: 'ZERO_SUBTOTAL' }] }); await flush();
+      assert.match(text(h.render()), /\$2\.00/);
+      assert.equal(h.disabled(), false);
+      h.amounts('1', '3'); await h.advance();
+      assert.doesNotMatch(text(h.render()), /\$2\.00/);
+      assert.match(text(h.render()), es ? /Vista previa no disponible/ : /Preview unavailable/);
+      assert.equal(h.disabled(), false);
+      await h.send();
+      assert.equal(h.requests.length, 4);
+      assert.equal(h.drafts.length, 1);
+      assert.equal(h.drafts[0].lines[0].unitPrice, 3);
+    });
+  });
+}
+
+test('an order owner without staff privileges cannot open extra charge creation or start a preview', () => {
+  const order = { id: 4, estimate: {}, status: { name: 'Delivered' }, extraCharges: [] };
+  const h = harness('components/orders/order-extra-charges-panel.tsx', 'OrderExtraChargesPanel',
+    { order, isPrivileged: false, isOwner: true, cardSurchargeFraction: 0 });
+  assert.equal(h.render(), null);
+  h.update({ isPrivileged: true, order: { ...order, status: { name: 'Ready to pick up' } } });
+  assert.equal(h.render(), null);
+  h.unmount();
+});
+
 function extraChargePanel(locale, reply) {
   const charge = { id: 31, sequence: 1, status: 'PENDING_CUSTOMER_APPROVAL', total: '80.00', lines: [] };
   const order = { id: 4, estimate: {}, status: { name: 'Delivered' }, dealerModeSnapshot: 'EXTERNAL',

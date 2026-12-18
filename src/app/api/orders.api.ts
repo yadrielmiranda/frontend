@@ -55,6 +55,20 @@ export type CreateOrderExtraChargeInput = {
   }>;
 };
 
+export type ExtraChargeLinePreview =
+  | { subtotal: string }
+  | { error: "ZERO_SUBTOTAL" | "AMOUNT_TOO_LARGE" };
+
+export function previewOrderExtraChargeSubtotals(
+  lines: Array<{ quantity: number; unitPrice: number }>,
+) {
+  return apiFetch<{ lines: ExtraChargeLinePreview[] }>("/api/orders/extra-charges/preview-subtotals", {
+    method: "POST",
+    body: { lines },
+    timeoutMs: 5000,
+  });
+}
+
 export function createOrderExtraCharge(
   orderId: number,
   data: CreateOrderExtraChargeInput,

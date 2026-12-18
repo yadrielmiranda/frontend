@@ -8,6 +8,8 @@ import type { OrderExtraCharge, OrderWithRelations } from "@/lib/types";
 import { isApiError } from "@/app/api/_base";
 import {
   createOrderExtraCharge,
+  type ExtraChargeLinePreview,
+  previewOrderExtraChargeSubtotals,
   respondOrderExtraCharge,
 } from "@/app/api/orders.api";
 import { createCheckoutSession } from "@/app/api/payments.api";
@@ -50,6 +52,9 @@ const chargeErrorsEs = new Map([
   ["Installation must be paid before creating extra charges.", "Debes pagar la instalación antes de crear cargos adicionales."],
   ["Sales tax must be stored as a decimal fraction between 0 and 1.", "El impuesto sobre las ventas debe configurarse como una fracción decimal entre 0 y 1."],
   ["Every extra-charge line requires a description.", "Escribe una descripción para cada concepto del cargo adicional."],
+  ["Each extra-charge line must have a subtotal of at least $0.01.", "Cada concepto debe tener un subtotal de al menos $0.01."],
+  ["Extra-charge subtotal exceeds the maximum amount.", "El subtotal del concepto supera el importe máximo."],
+  ["Extra-charge total including tax must be between $0.01 and $9,999,999,999.99.", "El total con impuestos debe estar entre $0.01 y $9,999,999,999.99."],
   ["Extra charge not found.", "No se encontró el cargo adicional."],
 ]);
 
@@ -65,6 +70,72 @@ const emptyLine = (id: number): DraftLine => ({
   unitPrice: "",
   taxable: false,
 });
+
+function validAmount(value: string, min: number, max: number, places: number) {
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value)) return false;
+  const fraction = value.split(".")[1] ?? "";
+  return Number(value) >= min && Number(value) <= max && fraction.replace(/0+$/, "").length <= places;
+}
+
+function lineSubtotal(result: ExtraChargeLinePreview, spanish: boolean) {
+  if ("subtotal" in result) {
+    return (
+      <p className="text-foreground">
+        {spanish ? "Subtotal antes de impuestos" : "Subtotal before tax"} <strong>{formatMoney(result.subtotal)}</strong>
+      </p>
+    );
+  }
+  return result.error === "ZERO_SUBTOTAL"
+    ? (spanish ? "El subtotal debe ser de al menos $0.01." : "Subtotal must be at least $0.01.")
+    : (spanish ? "El subtotal supera el máximo de $9,999,999,999.99." : "Subtotal exceeds the $9,999,999,999.99 limit.");
+}
+
+function useChargePreview(lines: DraftLine[], enabled: boolean) {
+  const [preview, setPreview] = useState<{
+    key: string;
+    results: Record<number, ExtraChargeLinePreview> | null;
+  } | null>(null);
+  const rows = lines.map(line => ({
+    ...line,
+    validQuantity: validAmount(line.quantity, 0.0001, 99_999_999.9999, 4),
+    validPrice: validAmount(line.unitPrice, 0.01, 9_999_999_999.99, 2),
+  }));
+  // Only amounts affect the pre-tax preview. Editing descriptions or notes needs no request.
+  const amounts = rows.filter(row => row.validQuantity && row.validPrice)
+    .map(row => ({ id: row.id, quantity: Number(row.quantity), unitPrice: Number(row.unitPrice) }));
+  const key = enabled && amounts.length ? JSON.stringify(amounts) : "";
+  useEffect(() => {
+    if (!key) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      const inputs: typeof amounts = JSON.parse(key);
+      try {
+        const response = await previewOrderExtraChargeSubtotals(
+          inputs.map(({ quantity, unitPrice }) => ({ quantity, unitPrice })),
+        );
+        if (!active) return;
+        if (response.lines.length !== inputs.length) {
+          setPreview({ key, results: null });
+          return;
+        }
+        const results = Object.fromEntries(inputs.map(({ id }, index) => [id, response.lines[index]]));
+        setPreview({ key, results });
+      } catch {
+        // Creation independently validates every line even if the preview is unavailable.
+        if (active) setPreview({ key, results: null });
+      }
+    }, 300);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [key]);
+  const current = preview?.key === key ? preview.results : undefined;
+  const pending = Boolean(key) && current === undefined;
+  const invalid = rows.some(row => !row.validQuantity || !row.validPrice || !row.description.trim()) ||
+    Object.values(current ?? {}).some(result => "error" in result);
+  return { rows, results: current, pending, invalid };
+}
 
 export function OrderExtraChargesPanel({
   locale = "en",
@@ -101,6 +172,13 @@ export function OrderExtraChargesPanel({
   const responding = useRef(false);
   // A late refresh can still contain pending rows for charges already answered.
   const [closedIds, setClosedIds] = useState<Set<number>>(() => new Set());
+  const canCreate =
+    isPrivileged &&
+    ["Delivered", "Installation in progress", "Installed"].includes(
+      order.status.name,
+    );
+  const { rows, results, pending, invalid } = useChargePreview(lines, showForm && canCreate);
+  const canSubmit = canCreate && showForm && !busy && !pending && !invalid;
 
   const replaceCharge = (updated: OrderExtraCharge) => {
     setCharges((current) =>
@@ -109,26 +187,13 @@ export function OrderExtraChargesPanel({
   };
 
   const createCharge = async () => {
+    if (!canSubmit) return;
     const payload = lines.map((line) => ({
       description: line.description.trim(),
       quantity: Number(line.quantity),
       unitPrice: Number(line.unitPrice),
       taxable: line.taxable,
     }));
-    if (
-      payload.some(
-        (line) =>
-          !line.description ||
-          !Number.isFinite(line.quantity) ||
-          line.quantity <= 0 ||
-          !Number.isFinite(line.unitPrice) ||
-          line.unitPrice <= 0,
-      )
-    ) {
-      toast.error(spanish ? "Completa cada concepto con una descripción, una cantidad y un precio válidos." : "Complete every extra-charge line with valid values.");
-      return;
-    }
-
     setBusy(true);
     try {
       const created = await createOrderExtraCharge(order.id, {
@@ -202,13 +267,7 @@ export function OrderExtraChargesPanel({
     }
   };
 
-  const canCreate =
-    isPrivileged &&
-    ["Delivered", "Installation in progress", "Installed"].includes(
-      order.status.name,
-    );
-
-  if (charges.length === 0 && !showForm) {
+  if (charges.length === 0 && (!showForm || !canCreate)) {
     if (!canCreate) return null;
     return (
       <div className="flex justify-end">
@@ -392,9 +451,9 @@ export function OrderExtraChargesPanel({
           );
         })}
 
-        {showForm && (
-          <div className="space-y-3 rounded-lg border border-dashed p-4">
-            {lines.map((line) => (
+        {showForm && canCreate && (
+          <fieldset disabled={busy} className="min-w-0 space-y-3 rounded-lg border border-dashed p-4">
+            {rows.map((line) => (
               <div
                 key={line.id}
                 className="grid gap-2 md:grid-cols-[1fr_100px_130px_auto_auto]"
@@ -415,6 +474,9 @@ export function OrderExtraChargesPanel({
                 <Input
                   type="number"
                   min="0.0001"
+                  max="99999999.9999"
+                  aria-label={spanish ? "Cantidad" : "Quantity"}
+                  aria-invalid={!!line.quantity && !line.validQuantity}
                   step="0.0001"
                   value={line.quantity}
                   onChange={(event) =>
@@ -431,6 +493,9 @@ export function OrderExtraChargesPanel({
                 <Input
                   type="number"
                   min="0.01"
+                  max="9999999999.99"
+                  aria-label={spanish ? "Precio unitario" : "Unit price"}
+                  aria-invalid={!!line.unitPrice && !line.validPrice}
                   step="0.01"
                   value={line.unitPrice}
                   onChange={(event) =>
@@ -472,8 +537,23 @@ export function OrderExtraChargesPanel({
                 >
                   <Trash2 className="h-4 w-4" />
                 </Button>
+                <div className="col-span-full text-right text-sm text-destructive empty:hidden" aria-live="polite">
+                  {line.quantity && !line.validQuantity && (
+                    <p>{spanish ? "Cantidad entre 0.0001 y 99,999,999.9999, con hasta 4 decimales." : "Quantity must be 0.0001 to 99,999,999.9999 with up to 4 decimal places."}</p>
+                  )}
+                  {line.unitPrice && !line.validPrice && (
+                    <p>{spanish ? "Precio unitario entre $0.01 y $9,999,999,999.99, con hasta 2 decimales." : "Unit price must be $0.01 to $9,999,999,999.99 with up to 2 decimal places."}</p>
+                  )}
+                  {results?.[line.id] && lineSubtotal(results[line.id], spanish)}
+                </div>
               </div>
             ))}
+            {pending && <p role="status" className="text-right text-sm text-muted-foreground">{spanish ? "Calculando subtotales…" : "Calculating subtotals…"}</p>}
+            {results === null && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {spanish ? "Vista previa no disponible. Se validarán los importes al enviar." : "Preview unavailable. Amounts will be validated on submission."}
+              </p>
+            )}
             <Button
               size="sm"
               variant="outline"
@@ -497,11 +577,11 @@ export function OrderExtraChargesPanel({
               >
                 {spanish ? "Cancelar" : "Cancel"}
               </Button>
-              <Button disabled={busy} onClick={createCharge}>
+              <Button disabled={!canSubmit} onClick={createCharge}>
                 {spanish ? "Enviar para aprobación" : "Send for approval"}
               </Button>
             </div>
-          </div>
+          </fieldset>
         )}
       </div>
     </div>
