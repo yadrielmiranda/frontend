@@ -2,7 +2,7 @@
 
 import { MaterialRevisionAccess } from "@/components/estimates/material-revisions/material-revision-access";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { isApiError } from "@/app/api/_base";
@@ -958,6 +958,8 @@ export function InstallationDetailClient({
   const [startsAt, setStartsAt] = useState("");
   const [endsAt, setEndsAt] = useState("");
   const [appointmentNote, setAppointmentNote] = useState("");
+  const [replaceAppointmentId, setReplaceAppointmentId] = useState<number | null>(null);
+  const proposingAppointment = useRef(false);
   const [appointmentResponseNotes, setAppointmentResponseNotes] = useState<
     Record<number, string>
   >({});
@@ -1149,6 +1151,19 @@ export function InstallationDetailClient({
   const rescheduleRequested = activeAppointmentsForType.some(
     (appointment) => appointment.status === "RESCHEDULE_REQUESTED",
   );
+  const replaceableAppointment = admin && appointmentType === "REMEASUREMENT" &&
+    job.status === "MEASUREMENT_SCHEDULING" && activeAppointmentsForType.length === 1 &&
+    blockingAppointment?.status === "PROPOSED" ? blockingAppointment : null;
+  const replacingAppointment = replaceAppointmentId !== null && replaceableAppointment?.id === replaceAppointmentId;
+  const resetAppointmentDraft = useCallback(() => {
+    setReplaceAppointmentId(null);
+    setStartsAt("");
+    setEndsAt("");
+    setAppointmentNote("");
+  }, []);
+  useEffect(() => {
+    resetAppointmentDraft();
+  }, [job.id, appointmentType, blockingAppointment?.id, blockingAppointment?.status, resetAppointmentDraft]);
   const installationOrder = job.estimate.order;
   const orderReadyToStartInstallation = Boolean(
     installationOrder &&
@@ -1211,6 +1226,33 @@ export function InstallationDetailClient({
   const refreshAppointments = () => {
     setAppointmentsStale(true);
     router.refresh();
+  };
+
+  const submitAppointment = async () => {
+    if (busy || proposingAppointment.current || !privileged || !appointmentType || !startsAt ||
+        (blockingAppointment && !replacingAppointment)) return;
+    proposingAppointment.current = true;
+    try {
+      await run(
+        async () => {
+          const updated = await proposeInstallationAppointment(job.id, {
+            type: appointmentType,
+            ...(replacingAppointment && { replaceAppointmentId }),
+            startsAt: new Date(startsAt).toISOString(),
+            endsAt: endsAt ? new Date(endsAt).toISOString() : undefined,
+            note: appointmentNote || undefined,
+          });
+          resetAppointmentDraft();
+          return updated;
+        },
+        appointmentType === "REMEASUREMENT"
+          ? t("Remeasurement date proposed.", "Se propuso una fecha para la nueva medición.")
+          : t("Installation date proposed.", "Se propuso una fecha para la instalación."),
+        refreshAppointments,
+      );
+    } finally {
+      proposingAppointment.current = false;
+    }
   };
 
   const respondToAppointment = async (
@@ -2204,27 +2246,41 @@ export function InstallationDetailClient({
               ))}
               {privileged &&
                 appointmentType &&
-                blockingAppointment && (
+                blockingAppointment && !replacingAppointment && (
                   <div className="rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground">
                     <p className="font-medium text-foreground">
                       {blockingAppointment.status === "PROPOSED"
                         ? t("A date is already awaiting the project owner response.", "Hay una fecha propuesta pendiente de respuesta del titular del proyecto.")
                         : t("The current appointment has been accepted.", "El titular aceptó la cita actual.")}
                     </p>
-                    <p className="mt-1">
-                      {t("A new date can only be proposed after the project owner requests rescheduling.", "Podrás proponer otra fecha cuando el titular solicite cambiar la cita.")}
-                    </p>
+                    {replaceableAppointment ? (
+                      <Button type="button" className="mt-3 w-full" variant="outline" disabled={busy}
+                        onClick={() => setReplaceAppointmentId(replaceableAppointment.id)}>
+                        <CalendarDays className="mr-2 h-4 w-4" />
+                        {t("Propose another date", "Proponer otra fecha")}
+                      </Button>
+                    ) : (
+                      <p className="mt-1">
+                        {t("A new date can only be proposed after the project owner requests rescheduling.", "Podrás proponer otra fecha cuando el titular solicite cambiar la cita.")}
+                      </p>
+                    )}
                   </div>
                 )}
               {privileged &&
-                appointmentType && !blockingAppointment &&
+                appointmentType && (!blockingAppointment || replacingAppointment) &&
                 (appointmentType !== "INSTALLATION" ||
                   job.installationPaymentReadiness?.schedule) && (
                 <>
+                  {replacingAppointment && (
+                    <p className="rounded-md border bg-muted/40 p-3 text-sm">
+                      {t("Sending this proposal will replace the pending date. The project owner must confirm the new date.",
+                        "Al enviar esta propuesta, la fecha pendiente quedará sustituida. El titular del proyecto deberá confirmar la nueva fecha.")}
+                    </p>
+                  )}
                   <Label htmlFor="installation-appointment-start">
                     {t(
-                      `${rescheduleRequested ? "New proposed" : "Proposed"} ${appointmentType === "REMEASUREMENT" ? "remeasurement" : "installation"} start`,
-                      `${rescheduleRequested ? "Nueva fecha y hora" : "Fecha y hora"} de inicio para la ${appointmentType === "REMEASUREMENT" ? "nueva medición" : "instalación"}`,
+                      `${rescheduleRequested || replacingAppointment ? "New proposed" : "Proposed"} ${appointmentType === "REMEASUREMENT" ? "remeasurement" : "installation"} start`,
+                      `${rescheduleRequested || replacingAppointment ? "Nueva fecha y hora" : "Fecha y hora"} de inicio para la ${appointmentType === "REMEASUREMENT" ? "nueva medición" : "instalación"}`,
                     )}
                   </Label>
                   <Input
@@ -2246,32 +2302,23 @@ export function InstallationDetailClient({
                     placeholder={t("Appointment note", "Nota de la cita")}
                   />
                   <Button
+                    type="button"
                     className="w-full"
                     disabled={busy || !startsAt}
-                    onClick={() =>
-                      run(
-                        () =>
-                          proposeInstallationAppointment(job.id, {
-                            type: appointmentType,
-                            startsAt: new Date(startsAt).toISOString(),
-                            endsAt: endsAt
-                              ? new Date(endsAt).toISOString()
-                              : undefined,
-                            note: appointmentNote || undefined,
-                          }),
-                        appointmentType === "REMEASUREMENT"
-                          ? t("Remeasurement date proposed.", "Se propuso una fecha para la nueva medición.")
-                          : t("Installation date proposed.", "Se propuso una fecha para la instalación."),
-                        refreshAppointments,
-                      )
-                    }
+                    onClick={submitAppointment}
                   >
                     <CalendarDays className="mr-2 h-4 w-4" />
-                    {t(
+                    {replacingAppointment ? t("Send new proposal", "Enviar nueva propuesta") : t(
                       `Propose ${rescheduleRequested ? "new " : ""}${appointmentType === "REMEASUREMENT" ? "remeasurement" : "installation"} date`,
                       `Proponer ${rescheduleRequested ? "otra fecha" : "fecha"} para la ${appointmentType === "REMEASUREMENT" ? "nueva medición" : "instalación"}`,
                     )}
                   </Button>
+                  {replacingAppointment && (
+                    <Button type="button" className="w-full" variant="outline" disabled={busy}
+                      onClick={resetAppointmentDraft}>
+                      {t("Keep pending date", "Mantener fecha pendiente")}
+                    </Button>
+                  )}
                 </>
               )}
               {privileged && !installationCanceled &&

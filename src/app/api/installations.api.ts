@@ -447,6 +447,7 @@ export const proposeInstallationAppointment = (
   jobId: number,
   data: {
     type: InstallationAppointmentType;
+    replaceAppointmentId?: number;
     startsAt: string;
     endsAt?: string;
     note?: string;

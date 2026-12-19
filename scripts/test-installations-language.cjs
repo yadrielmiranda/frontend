@@ -678,6 +678,100 @@ for (const locale of ["en", "es"]) {
     assert.ok(!response(render({ initialJob: { ...activeJob, status: "SCHEDULING" }, userId: 4, userRole: "client" })));
   });
 
+  const dateButton = (nodes, label) => nodes.find(n => n?.type === "Button" && descendants(n).includes(label));
+  const replaceDate = nodes => dateButton(nodes, es ? "Proponer otra fecha" : "Propose another date");
+  const sendDate = nodes => dateButton(nodes, es ? "Enviar nueva propuesta" : "Send new proposal");
+  const nextDate = "2099-03-03T10:00";
+  const changedAppointment = { ...proposed, id: 22, startsAt: new Date(nextDate).toISOString(), note: "Tuesday" };
+  const changedJob = { ...activeJob, appointments: [changedAppointment, { ...proposed, status: "SUPERSEDED" }] };
+
+  test(locale + " only an admin can replace a pending remeasurement, without altering other scheduling options", () => {
+    const render = detailRenderer({ userId: 2, userRole: "admin", initialJob: activeJob, locale }, {});
+    assert.ok(replaceDate(render()));
+    for (const userRole of ["operator", "dealer", "client", "technician"]) {
+      assert.ok(!replaceDate(render({ userRole })));
+    }
+    for (const initialJob of [
+      canceledJob, { ...activeJob, canceledAt: "2026-01-09" },
+      { ...activeJob, estimate: { ...activeJob.estimate, status: { name: "Canceled" } } },
+      { ...activeJob, status: "MEASUREMENT_SCHEDULED" }, { ...activeJob, status: "COMPLETED" },
+      { ...activeJob, appointments: [{ ...proposed, status: "ACCEPTED" }] },
+      { ...activeJob, appointments: [proposed, changedAppointment] },
+      { ...activeJob, status: "SCHEDULING", appointments: [{ ...proposed, type: "INSTALLATION" }] },
+    ]) {
+      const nodes = render({ userRole: "admin", initialJob });
+      assert.ok(!replaceDate(nodes) && !start(nodes) && !sendDate(nodes));
+    }
+    for (const userRole of ["admin", "operator"]) {
+      const nodes = render({ userRole, initialJob: { ...activeJob, appointments: [{ ...proposed, status: "RESCHEDULE_REQUESTED" }] } });
+      assert.ok(start(nodes) && !replaceDate(nodes));
+    }
+  });
+
+  test(locale + " admin can discard a draft or send one replacement and the owner can respond only to the new date", async () => {
+    const proposals = [], responses = [];
+    const render = detailRenderer({ initialJob: activeJob, userRole: "admin", userId: 2, locale }, {
+      async proposeInstallationAppointment(...args) { proposals.push(args); return changedJob; },
+      async respondInstallationAppointment(...args) { responses.push(args); return changedJob; },
+    });
+    const note = nodes => nodes.find(n => n?.props?.placeholder === (es ? "Nota de la cita" : "Appointment note"));
+    const end = nodes => nodes.find(n => n?.props?.id === "installation-appointment-end");
+    replaceDate(render()).props.onClick();
+    assert.equal(sendDate(render()).props.disabled, true);
+    start(render()).props.onChange({ target: { value: nextDate } });
+    note(render()).props.onChange({ target: { value: "Discard" } });
+    dateButton(render(), es ? "Mantener fecha pendiente" : "Keep pending date").props.onClick();
+    assert.ok(replaceDate(render()) && !start(render()));
+    assert.equal(proposals.length, 0);
+    replaceDate(render()).props.onClick();
+    assert.equal(start(render()).props.value, "");
+    assert.equal(note(render()).props.value, "");
+    start(render()).props.onChange({ target: { value: nextDate } });
+    end(render()).props.onChange({ target: { value: "2099-03-03T11:00" } });
+    note(render()).props.onChange({ target: { value: changedAppointment.note } });
+    const send = sendDate(render());
+    await Promise.all([send.props.onClick(), send.props.onClick()]);
+    assert.deepEqual(proposals, [[activeJob.id, {
+      type: "REMEASUREMENT", replaceAppointmentId: proposed.id, startsAt: changedAppointment.startsAt,
+      endsAt: new Date("2099-03-03T11:00").toISOString(), note: changedAppointment.note,
+    }]]);
+    const history = render();
+    assert.ok(!start(history) && !response(history) && replaceDate(history));
+    assert.ok(history.includes(es ? "Sustituida" : "Superseded"));
+    assert.ok(history.includes(proposed.note) && history.includes(changedAppointment.note));
+    const ownerView = render({ userRole: "client", userId: 4 });
+    const accept = ownerView.filter(n => n?.type === "Button" && n.props.children === (es ? "Aceptar la fecha" : "Accept schedule"));
+    assert.equal(accept.length, 1);
+    await accept[0].props.onClick();
+    assert.deepEqual(responses, [[changedAppointment.id, "ACCEPT", undefined]]);
+  });
+
+  test(locale + " a stale edit cannot override the owner's acceptance or another admin's proposal", async () => {
+    const errors = [];
+    let posts = 0, refreshes = 0;
+    const render = detailRenderer({ initialJob: activeJob, userId: 2, userRole: "admin", locale }, {
+      async proposeInstallationAppointment() {
+        posts++;
+        throw conflict("This appointment proposal is no longer awaiting a response.");
+      },
+    }, { refresh: () => refreshes++, onError: message => errors.push(message) });
+    replaceDate(render()).props.onClick();
+    start(render()).props.onChange({ target: { value: nextDate } });
+    await sendDate(render()).props.onClick();
+    assert.equal(posts, 1);
+    assert.equal(refreshes, 1);
+    assert.match(errors[0], es ? /pendiente de respuesta/ : /no longer awaiting/);
+    assert.ok(!sendDate(render()) && !replaceDate(render()));
+    const accepted = { ...activeJob, status: "MEASUREMENT_SCHEDULED", appointments: [{ ...proposed, status: "ACCEPTED" }] };
+    assert.ok(!replaceDate(render({ initialJob: accepted })));
+    replaceDate(render({ initialJob: activeJob })).props.onClick();
+    start(render()).props.onChange({ target: { value: nextDate } });
+    assert.ok(!sendDate(render({ initialJob: changedJob })));
+    replaceDate(render()).props.onClick();
+    assert.equal(start(render()).props.value, "");
+    assert.equal(posts, 1);
+  });
+
   test(locale + " refreshes stale proposals and responses once without repeating the action", async () => {
     for (const propose of [false, true]) {
       const errors = [];
