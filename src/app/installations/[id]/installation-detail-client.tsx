@@ -2010,7 +2010,10 @@ export function InstallationDetailClient({
                         </DialogDescription>
                       </DialogHeader>
                       <p className="text-sm">
-                        {t("The deposit and accepted measurements stay in place. Review the updated estimate and request a new contract signature if required.", "Se conservan el depósito y las medidas aceptadas. Revisa la cotización actualizada y solicita una nueva firma del contrato si corresponde.")}
+                        {latest?.status === "APPROVED"
+                          ? t("The deposit and accepted measurements stay in place.", "Se conservan el depósito y las medidas aceptadas.")
+                          : t("The deposit and any recorded measurements stay in place.", "Se conservan el depósito y las medidas que ya se hayan registrado.")}{" "}
+                        {t("Review the updated estimate and request a new contract signature if required.", "Revisa la cotización actualizada y solicita una nueva firma del contrato si corresponde.")}
                       </p>
                       <div className="space-y-2">
                         <Label htmlFor="permit-change-reason">{t("Reason for change (required)", "Motivo del cambio (obligatorio)")}</Label>

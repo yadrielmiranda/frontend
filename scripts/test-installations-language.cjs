@@ -188,6 +188,8 @@ for (const locale of ["en", "es"]) {
     quotes: [{ ...quote, status: "PENDING_CUSTOMER_APPROVAL" }] };
   const decisionButton = (nodes, approve = true) => nodes.find(node => node?.type === "Button" &&
     node.props.children === (approve ? (es ? "Aprobar" : "Approve") : (es ? "Rechazar" : "Reject")));
+  const comment = nodes => nodes.find(n => n?.type === "Textarea" &&
+    /Approval or rejection comment|Comentario sobre la aprobación|Optional response|Respuesta opcional|Optional comment|Comentario opcional/.test(n.props.placeholder));
   const closedQuote = "This installation was canceled. Its quote and measurements are read-only.";
   const updatedQuote = "This quote has been updated since you opened it. Please review the latest version before approving or rejecting it.";
   const readOnly = es ? /cotización y las medidas son solo de consulta/ : /quote and measurements are read-only/;
@@ -463,8 +465,6 @@ for (const locale of ["en", "es"]) {
 
   test(locale + " every quote decision is bound to the visible revision and never retries a stale response", async () => {
     for (const view of ["admin", "owner", "estimate", "order"]) {
-      const comment = nodes => nodes.find(n => n?.type === "Textarea" &&
-        /Approval or rejection comment|Comentario sobre la aprobación|Optional response|Respuesta opcional|Optional comment|Comentario opcional/.test(n.props.placeholder));
       const revisionDialog = nodes => nodes.find(n => n?.type === "EstimateRevisionDialog");
       const original = { ...pendingFor(view), revisions: [{ id: 17, quoteId: quote.id, items: [], status: "PENDING_CUSTOMER_APPROVAL" }] };
       let current = { ...original, quoteReviewToken: null };
@@ -583,13 +583,76 @@ for (const locale of ["en", "es"]) {
 
   test(locale + " limits the permit responsibility action to eligible administrators with a current quote", () => {
     const render = detailRenderer({ initialJob: permitJob, userId: 1, userRole: "admin", locale }, {});
-    assert.ok(changePermit(render()));
+    assert.match(text(descendants(changePermit(render()))), es ? /medidas aceptadas/ : /accepted measurements/);
     for (const userRole of ["operator", "dealer", "client", "technician"]) {
       assert.equal(changePermit(render({ userRole })), undefined);
     }
     for (const patch of [{ canChangePermitResponsibility: false }, { canChangePermitResponsibility: undefined },
       { quotes: [] }, { status: "CANCELED" }, { canceledAt: "2026-12-17" }]) {
       assert.equal(changePermit(render({ userRole: "admin", initialJob: { ...permitJob, ...patch } })), undefined);
+    }
+  });
+
+  test(locale + " allows an eligible admin to change permit responsibility while scheduling or recording measurements", async () => {
+    const calls = [];
+    let job;
+    const render = detailRenderer({ userId: 1, userRole: "admin", locale }, {
+      async changePermitResponsibility(...args) {
+        calls.push(args);
+        return { ...job, permit: args[1].permitRequested ? permitJob.permit : null };
+      },
+    });
+    for (const [status, quoteStatus, appointmentStatus] of [
+      ["MEASUREMENT_SCHEDULING", "SUPERSEDED", "PROPOSED"],
+      ["MEASUREMENT_SCHEDULED", "SUPERSEDED", "ACCEPTED"],
+      ["MEASUREMENT_PENDING", "DRAFT"],
+      ["QUOTE_DRAFT", "DRAFT"],
+    ]) {
+      const permitRequested = quoteStatus === "DRAFT";
+      job = {
+        ...permitJob, status, permit: permitRequested ? null : permitJob.permit,
+        quotes: [{ ...quote, status: quoteStatus, needsRecalculation: false }],
+        appointments: appointmentStatus ? [{ ...proposed, status: appointmentStatus }] : [],
+        measurements: appointmentStatus ? [{ id: 21, status: "PENDING" }] : [],
+      };
+      assert.ok(!changePermit(render({ initialJob: { ...job, canChangePermitResponsibility: false } })));
+      assert.ok(!changePermit(render({ initialJob: job, userRole: "operator" })));
+      const dialog = changePermit(render({ userRole: "admin" }));
+      assert.match(text(descendants(dialog)), es ? /medidas que ya se hayan registrado/ : /any recorded measurements/);
+      dialog.props.onOpenChange(true);
+      permitReason(render()).props.onChange({ target: { value: "Owner request" } });
+      await confirmPermit(render()).props.onClick();
+      assert.deepEqual(calls.splice(0), [[job.id, { expectedQuoteId: quote.id, permitRequested, reason: "Owner request" }]]);
+      const updated = render();
+      assert.ok(updated.includes(flow.installationStageLabel(job, locale)));
+      if (appointmentStatus) assert.ok(updated.includes(proposed.note));
+      assert.equal(Boolean(savePermit(updated)), permitRequested);
+    }
+  });
+
+  test(locale + " requires the updated review token after a permit change during admin or customer approval", async () => {
+    for (const view of ["admin", "owner"]) {
+      const current = { ...permitJob, ...pendingFor(view), permit: permitJob.permit };
+      const updated = { ...current, permit: null, quoteReviewToken: "review-2" };
+      const requests = [];
+      const api = load(path.join(root, "app/api/installations.api.ts"), {
+        "./_base": { apiFetch: async (url, options) => { requests.push([url, options]); return updated; } },
+      });
+      const admin = quoteRenderer("admin", current, api);
+      const reviewer = view === "admin" ? admin : quoteRenderer("owner", current, api);
+      comment(reviewer()).props.onChange({ target: { value: "Old comment" } });
+      changePermit(admin()).props.onOpenChange(true);
+      permitReason(admin()).props.onChange({ target: { value: "Owner request" } });
+      await confirmPermit(admin()).props.onClick();
+      assert.deepEqual(requests, [["/api/installations/7/permit-responsibility", {
+        method: "PATCH", body: { permitRequested: false, expectedQuoteId: quote.id, reason: "Owner request" },
+      }]]);
+      const fresh = view === "admin" ? reviewer() : reviewer({ initialJob: updated });
+      assert.match(text(fresh), reviewMessage);
+      assert.equal(comment(fresh).props.value, "");
+      await decisionButton(fresh).props.onClick();
+      assert.deepEqual(requests[1], ["/api/installations/7/" + (view === "admin" ? "admin-decision" : "customer-decision"),
+        { method: "POST", body: { decision: "APPROVED", reviewToken: "review-2", comment: undefined } }]);
     }
   });
 
