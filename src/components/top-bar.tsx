@@ -19,6 +19,7 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { UserDropdown } from "@/components/user-dropdown";
+import { MyBalanceIndicator } from "@/components/my-balance-indicator";
 import { SettingsMenuItems } from "./settings-menu-items";
 import { Menu, FileText, ShoppingBag, ShoppingCart, Settings, Hammer, Warehouse, Users, Gift, ChevronDown } from "lucide-react";
 import Link from "next/link";
@@ -182,7 +183,7 @@ function TopBar() {
         priority
       />
 
-      <div className="min-w-0 leading-tight">
+      <div className="min-w-0 leading-tight max-[405px]:group-has-[[data-my-balance]]/header:sr-only">
         <h1 className="line-clamp-2 text-sm font-bold tracking-tight text-white sm:truncate sm:text-xl">
           {companyName}
         </h1>
@@ -213,7 +214,7 @@ function TopBar() {
 
   return (
     <header data-app-header lang={locale} className="sticky top-0 z-50 bg-slate-950/95 shadow-[0_12px_35px_rgba(2,6,23,0.28)] backdrop-blur-xl">
-      <div className="flex h-20 items-center justify-between gap-1 px-2 sm:gap-2 sm:px-6 lg:px-8">
+      <div className="group/header flex h-20 items-center justify-between gap-1 px-2 sm:gap-2 sm:px-6 lg:px-8">
         {brand}
 
         {isAuthenticated && (
@@ -289,6 +290,7 @@ function TopBar() {
           {isAuthenticated && (
             <>
               <PortalLanguageSwitch locale={locale} saving={saving} onChange={changeLanguage} />
+              <MyBalanceIndicator key={user?.id} locale={locale} />
               <NotificationBell locale={locale} />
             </>
           )}

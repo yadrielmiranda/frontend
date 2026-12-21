@@ -7,6 +7,7 @@ import {
   BadgeCheck,
   Building2,
   ChevronDown,
+  Coins,
   LogIn,
   LogOut,
   User,
@@ -25,6 +26,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 import { useAuth } from "@/contexts/AuthContext";
+import { useMyBalance } from "@/contexts/MyBalanceContext";
 import { useLoginDialog } from "@/contexts/LoginDialogContext";
 import { logoutUser } from "@/app/api/auth/me/auth.api";
 import { getMyEarningsAccess } from "@/app/api/company-profits.api";
@@ -36,12 +38,12 @@ import type { CompanyLocale } from "@/components/company/company-content";
 const accountCopy = {
   en: {
     signIn: "Sign in", account: "Account", accountMenu: "Account menu", loading: "Loading...",
-    profile: "Profile", branding: "My Branding", earnings: "My earnings", logOut: "Log out",
+    profile: "Profile", balance: "My Balance", branding: "My Branding", earnings: "My earnings", logOut: "Log out",
     signInPrompt: "Sign in to access your workspace.",
   },
   es: {
     signIn: "Iniciar sesión", account: "Cuenta", accountMenu: "Menú de cuenta", loading: "Cargando…",
-    profile: "Perfil", branding: "Mi marca", earnings: "Mis ganancias", logOut: "Cerrar sesión",
+    profile: "Perfil", balance: "Mi saldo", branding: "Mi marca", earnings: "Mis ganancias", logOut: "Cerrar sesión",
     signInPrompt: "Inicia sesión para acceder a tu espacio de trabajo.",
   },
 };
@@ -74,6 +76,7 @@ function MyEarningsMenuItem({ label, onSelect }: { label: string; onSelect: () =
 
 export function UserDropdown({ locale }: { locale: CompanyLocale }) {
   const { isAuthenticated, user, isLoading } = useAuth();
+  const { balance, error: balanceError, refresh: refreshBalance } = useMyBalance();
   const { openLoginDialog } = useLoginDialog();
   const router = useRouter();
   const copy = accountCopy[locale];
@@ -128,7 +131,10 @@ export function UserDropdown({ locale }: { locale: CompanyLocale }) {
   }
 
   return (
-    <DropdownMenu open={isDropdownOpen} onOpenChange={setIsDropdownOpen}>
+    <DropdownMenu open={isDropdownOpen} onOpenChange={open => {
+      setIsDropdownOpen(open);
+      if (open && balanceError) refreshBalance();
+    }}>
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
@@ -209,6 +215,15 @@ export function UserDropdown({ locale }: { locale: CompanyLocale }) {
               <UserCircle className="h-4 w-4 text-slate-500" />
               {copy.profile}
             </DropdownMenuItem>
+
+            {balance?.visible && (
+              <DropdownMenuItem asChild className="cursor-pointer gap-2 rounded-lg">
+                <Link href="/my-balance" prefetch={false} onClick={() => setIsDropdownOpen(false)}>
+                  <Coins className="h-4 w-4 text-slate-500" />
+                  {copy.balance}
+                </Link>
+              </DropdownMenuItem>
+            )}
 
             {isDropdownOpen && (
               <MyEarningsMenuItem key={user.id} label={copy.earnings} onSelect={() => setIsDropdownOpen(false)} />

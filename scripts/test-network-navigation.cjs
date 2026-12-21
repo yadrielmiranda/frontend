@@ -39,6 +39,7 @@ for (const locale of ["en", "es"]) {
       "@/contexts/PortalLanguageContext": { usePortalLanguage: () => ({ locale }) },
       "@/components/portal-language-switch": { PortalLanguageSwitch: "switch" },
       "@/components/user-dropdown": { UserDropdown: "account" },
+      "@/components/my-balance-indicator": { MyBalanceIndicator: "balance" },
       "./notifications-bell": { NotificationBell: "bell" },
       "./settings-menu-items": { SettingsMenuItems: "settings-items" },
       "@/lib/rbac": { canAccessSettings: role => role === "admin", canAccessWarehouse: role => role === "admin" },

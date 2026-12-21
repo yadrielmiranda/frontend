@@ -38,7 +38,8 @@ function eventTarget() {
     dispatchEvent(event) { this.events.push(event.type); for (const callback of [...(handlers.get(event.type) ?? [])]) callback(event); return true; },
   };
 }
-function fixture() {
+function fixture(enableSocket = false) {
+  const socketEvents = {}, toasts = [];
   const queues = new Map(), calls = [], dialogs = [], navigations = [], slots = [], pendingEffects = [], cache = new Map();
   let cursor = 0, tree, value, mounted = false, renderQueued = false, timerId = 0;
   const timers = new Map();
@@ -47,7 +48,7 @@ function fixture() {
     location: { pathname: '/estimates/41', search: '', replace: target => navigations.push(target) },
     sessionStorage: { removeItem() {} }, localStorage: { setItem() {} },
   });
-  const document = Object.assign(eventTarget(), { visibilityState: 'visible' });
+  const document = Object.assign(eventTarget(), { visibilityState: 'visible', documentElement: { lang: 'en' } });
   const enqueue = (endpoint, ...items) => { const queue = queues.get(endpoint) ?? []; queue.push(...items); queues.set(endpoint, queue); };
   const fetchMock = async (url, init = {}) => {
     const endpoint = new URL(url).pathname;
@@ -101,8 +102,10 @@ function fixture() {
   const setTimer = callback => { const id = ++timerId; timers.set(id, callback); return id; };
   const moduleMocks = {
     react: React,
-    'socket.io-client': { io: forbiddenNetwork },
-    sonner: { toast: { dismiss() {}, info() {}, error() {} } },
+    'socket.io-client': { io: enableSocket ? () => ({
+      on(event, handler) { socketEvents[event] = handler; }, disconnect() {},
+    }) : forbiddenNetwork },
+    sonner: { toast: { dismiss() {}, info(message) { toasts.push(message); }, error() {} } },
     '@/contexts/LoginDialogContext': { useLoginDialog: () => loginDialog },
     '@/components/auth/auth-loading-screen': { AuthLoadingScreen: 'AuthLoadingScreen' },
     '@/components/auth/session-verification-notice': { SessionVerificationNotice: 'SessionVerificationNotice' },
@@ -124,7 +127,7 @@ function fixture() {
     };
     new Function('require', 'module', 'exports', 'window', 'document', 'fetch', 'process', 'setTimeout', 'clearTimeout',
       'setInterval', 'clearInterval', 'requestAnimationFrame', 'cancelAnimationFrame', javascript)(
-      localRequire, module, module.exports, window, document, fetchMock, { env: {} }, setTimer, id => timers.delete(id),
+      localRequire, module, module.exports, window, document, fetchMock, { env: { NEXT_PUBLIC_ENABLE_SOCKET: String(enableSocket) } }, setTimer, id => timers.delete(id),
       setTimer, id => timers.delete(id), setTimer, id => timers.delete(id));
     return module.exports;
   }
@@ -139,7 +142,7 @@ function fixture() {
     return predicate(node) ? node : walk(node.props?.children, predicate);
   };
   return {
-    calls, dialogs, navigations, enqueue, window,
+    calls, dialogs, navigations, enqueue, window, document, socketEvents, toasts,
     get value() { return value; },
     notice() { return walk(tree, node => node.type === 'SessionVerificationNotice'); },
     hasChildren() { return Boolean(walk(tree, node => node === children)); },
@@ -170,6 +173,32 @@ test('initial profile success publishes the normalized real profile and notifica
   assert.deepEqual(f.value.notifications, notifications); assert.equal(f.notice(), null); assert.ok(f.hasChildren());
   assert.deepEqual(f.calls.map(call => call.endpoint), ['/api/auth/profile', '/api/notifications']);
 }));
+
+test('credit toasts use the current language and retain the original notification for the bell', async () => {
+  const f = fixture(true);
+  try {
+    await f.mount();
+    const credit = {
+      id: 42, recipientId: 7, isRead: false, actionUrl: '/my-balance#account-credit',
+      actionLabel: 'View credit history', dedupeKey: 'account-credit:version',
+      message: '+$42.59 · #ORD-1032\nWe added this credit to your account after a material adjustment. You can use it on future orders.',
+    };
+    f.socketEvents.new_notification(credit);
+    f.document.documentElement.lang = 'es';
+    f.socketEvents.new_notification({ ...credit, id: 43 });
+    f.socketEvents.new_notification({ id: 44, message: 'Other notification' });
+    await flush();
+    assert.deepEqual(f.toasts, [credit.message,
+      '+$42.59 · #ORD-1032\nAcreditamos este importe a tu cuenta por un ajuste de materiales. Puedes usarlo en futuras órdenes.',
+      'Other notification']);
+    assert.deepEqual(f.value.notifications[1], { ...credit, id: 43 });
+    f.window.location.pathname = '/public/estimates/shared';
+    f.socketEvents.new_notification({ ...credit, id: 45 });
+    await flush();
+    assert.equal(f.toasts.length, 3, 'the shared document must not display personal credit');
+    assert.deepEqual(f.value.notifications[0], { ...credit, id: 45 });
+  } finally { f.dispose(); }
+});
 
 test('technician contact email stays separate from the login identity', using(async f => {
   await f.mount(response({ ...account(7, 'technician'), contactEmail: 'shared@example.test' }));

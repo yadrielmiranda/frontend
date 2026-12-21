@@ -95,14 +95,17 @@ const { COMPANY_LANGUAGE_COOKIE, COMPANY_PUBLIC_ROUTES, isCompanyPublicRoute, pr
 test('Profit sharing navigation follows account access and portal language', () => {
   const { isLocalizedPortalPage } = load(path.join(sourceRoot, 'lib/portal-language-routes.ts'));
   const ownPath = '/my-earnings', adminPath = '/settings/company-profits';
+  assert(isLocalizedPortalPage('/my-balance') && !isCompanyPublicRoute('/my-balance'));
   assert(isLocalizedPortalPage(ownPath) && isLocalizedPortalPage(adminPath));
   assert(!isCompanyPublicRoute(ownPath) && !isCompanyPublicRoute(adminPath));
   for (const locale of ['en', 'es']) {
     const auth = { isAuthenticated: true, user: { id: 1, username: 'fixture', role: { name: 'dealer' } } };
+    const balanceState = { balance: null };
     const menu = new Proxy({}, { get: () => ({ children }) => children });
     const components = loader({
       '@/components/ui/dropdown-menu': menu, '@/components/ui/button': { Button: 'button' },
       '@/contexts/AuthContext': { useAuth: () => auth }, '@/contexts/LoginDialogContext': { useLoginDialog: () => ({}) },
+      '@/contexts/MyBalanceContext': { useMyBalance: () => balanceState },
       '@/app/api/auth/me/auth.api': {}, '@/app/api/company-profits.api': {}, '@/lib/auth-session': {},
       '@/components/pwa/portal-install-button': { PortalInstallMenuItem: () => null },
       '@/contexts/CompanyBrandingContext': { useCompanyBranding: () => ({ companyName: 'Fixture' }) },
@@ -115,6 +118,12 @@ test('Profit sharing navigation follows account access and portal language', () 
     const { SettingsMenuItems } = components(path.join(sourceRoot, 'components/settings-menu-items.tsx'));
     // Before the account menu obtains a decision from the API it cannot expose
     // a private link, even for a dealer. The interactive fixture opens the real menu.
+    const balanceLink = () => links(UserDropdown, { locale }).some(item => item.attributes.href === '/my-balance');
+    assert(!balanceLink());
+    balanceState.balance = { visible: true, total: '0.00' };
+    assert(balanceLink());
+    balanceState.balance = { visible: false };
+    assert(!balanceLink());
     assert(!links(UserDropdown, { locale }).some(item => item.attributes.href === ownPath));
     auth.user.role.name = 'technician';
     assert(!links(UserDropdown, { locale }).some(item => item.attributes.href === ownPath));

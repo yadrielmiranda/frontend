@@ -19,8 +19,6 @@ import { UserForm } from "@/app/settings/(write)/users/new/user-form";
 import { getProfile } from "@/app/api/auth/me/auth.api";
 import { deleteMyAccount } from "@/app/api/users.api";
 import { SmsConsentCard } from "@/components/sms/sms-consent-card";
-import { AccountCredit } from "@/components/payments/account-credit";
-import { isClientRole, isDealerRole } from "@/lib/rbac";
 
 import type { User } from "@/lib/types";
 import type { AuthUser } from "@/app/types/auth";
@@ -223,8 +221,6 @@ export function ProfileClient({
           </div>
         </div>
       </section>
-
-      {(isClientRole(roleName) || isDealerRole(roleName)) && <AccountCredit key={profileUser.id} />}
 
       <div className="grid gap-8 lg:grid-cols-[1fr_320px]">
         <div className="space-y-8">

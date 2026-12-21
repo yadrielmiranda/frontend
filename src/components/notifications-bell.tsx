@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { CompanyLocale } from "@/components/company/company-content";
 import { useAuth } from "@/contexts/AuthContext";
+import { localizeCreditNotification } from "@/lib/credit-notification";
 import { Button } from "@/components/ui/button";
 import { Bell, Trash2, X } from "lucide-react";
 import {
@@ -60,8 +61,9 @@ const notificationCopy = {
 export function NotificationBell({ locale = "en" }: { locale?: CompanyLocale } = {}) {
   const copy = notificationCopy[locale];
   const router = useRouter();
-  const { notifications, unreadCount, setNotifications, refreshNotifications } =
+  const { notifications: inbox, unreadCount, setNotifications, refreshNotifications } =
     useAuth();
+  const notifications = inbox.map((item) => localizeCreditNotification(item, locale));
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
 
   const handleMarkAsRead = async (id: number) => {

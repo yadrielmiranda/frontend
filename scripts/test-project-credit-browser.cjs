@@ -37,15 +37,17 @@ async function bundle() {
   fs.writeFileSync(file('test.tsx'), [
     "import { createRoot } from 'react-dom/client';",
     "import { EstimatePaymentCard } from '@/components/estimates/estimate-payment-card';",
-    "import { AccountCredit } from '@/components/payments/account-credit';",
+    "import { MyBalanceClient } from '@/app/my-balance/my-balance-client';",
     "const props = { estimateId: 32, estimateOwnerId: 2, currentUserId: 1, ownerRole: 'dealer', isAdmin: true,",
     "  canRecordManualPayment: true, materialPayments: [], installationJob: null, dealerMode: 'EXTERNAL',",
     "  materialAmount: 0, estimateStatus: 'Ordered', order: { id: 32 },",
     "  paymentSchedule: { rows: [], total: '3874.57', paid: '3917.16', balance: '0', creditBalance: '42.59' } };",
     "const root = createRoot(document.getElementById('app'));",
-    "window.renderCard = () => root.render(window.profile ? <AccountCredit /> :",
+    "window.renderCard = () => root.render(window.balance ? <MyBalanceClient /> :",
     "  <EstimatePaymentCard {...props} {...window.overrides} />); window.renderCard();",
   ].join('\n'));
+  fs.writeFileSync(file('balance.js'), "export const useMyBalance = () => ({balance:window.balance, loading:false, error:window.balanceError, refresh:()=>{window.refreshed++; window.balance = {...window.balance, credit:{...window.balance.credit}}; window.renderCard();}});");
+  fs.writeFileSync(file('link.tsx'), 'export default function Link({ href, children, className }) { return <a href={href} className={className}>{children}</a>; }');
   fs.writeFileSync(file('stub.js'), "export const usePortalLanguage=()=>({locale:window.locale});export const useRouter=()=>({refresh(){ window.refreshed++; if(window.afterRefresh){Object.assign(window.overrides, window.afterRefresh);window.renderCard();} }});");
   fs.writeFileSync(file('loader.cjs'), 'const ts=require(' + JSON.stringify(require.resolve('typescript')) + ');' +
     'module.exports=function(source){return ts.transpileModule(source,{fileName:this.resourcePath,compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText;}');
@@ -57,14 +59,14 @@ async function bundle() {
     resolve: {
       extensions: ['.tsx', '.ts', '.js', '.mjs'], modules: [path.join(root, 'node_modules'), 'node_modules'],
       alias: { 'next/headers': false, 'next/navigation': file('stub.js'), '@/contexts/PortalLanguageContext': file('stub.js'),
-        '@': path.join(root, 'src') },
+        'next/link': file('link.tsx'), '@/contexts/MyBalanceContext': file('balance.js'), '@': path.join(root, 'src') },
     },
     module: { rules: [{ test: /\.tsx?$/, exclude: /node_modules/, use: [file('loader.cjs')] }] },
   }, (error, stats) => error || stats.hasErrors() ? reject(error || stats.toString({ all: false, errors: true })) : resolve()));
   const css = path.join(root, 'src/app/globals.css');
   return (await require('postcss')([require('@tailwindcss/postcss')()]).process(
     fs.readFileSync(css, 'utf8').replace('@import "tailwindcss";',
-      '@import "tailwindcss" source(none);\n@source "../components/payments";\n@source "../components/ui";'), { from: css })).css;
+      '@import "tailwindcss" source(none);\n@source "./my-balance";\n@source "../components/payments";\n@source "../components/ui";'), { from: css })).css;
 }
 
 async function verify(page, styles) {
@@ -116,7 +118,7 @@ async function verify(page, styles) {
     data = options.data ?? { project, account };
     result = options.result ?? { project: null, account: null };
     status = options.status ?? 200;
-    await page.goto('https://portal.test/');
+    await page.goto('https://portal.test/' + (options.hash ?? ''));
     await page.addStyleTag({ content: styles });
     await page.evaluate(opts => { Object.assign(window, { locale: 'en', refreshed: 0, overrides: {}, ...opts }); }, options);
     await page.addScriptTag({ path: file('bundle.js') });
@@ -245,17 +247,58 @@ async function verify(page, styles) {
       assert.doesNotMatch(await content(), /Save as account credit|Refund overpayment/);
       assert.deepEqual(calls, []);
     }
-    await fresh({ profile: true, locale: 'es', data: transferred });
-    await visible('Crédito disponible');
-    await page.click('summary');
+    const balance = { visible: true, total: '112.59',
+      credit: { hasHistory: true, available: '12.59', reserved: '10.00' },
+      referrals: { available: '75.00', reserved: '25.00', adjustmentDebt: '0.00', pending: '15.00' },
+      earnings: null };
+    await fresh({ balance, locale: 'es', data: transferred, hash: '#account-credit' });
     await visible('Crédito utilizado');
+    assert.match(await content(), /Mi saldo[\s\S]*\$112\.59[\s\S]*Crédito de la cuenta[\s\S]*\$12\.59/);
+    assert.match(await content(), /Recompensas por referidos[\s\S]*\$75\.00[\s\S]*Retiros en proceso[\s\S]*\$25\.00/);
+    assert.match(await content(), /Importes fuera del saldo total[\s\S]*\$10\.00[\s\S]*\$15\.00/);
+    assert.ok(await page.$eval('#account-credit', el => el.getBoundingClientRect().top < window.innerHeight));
+    assert.ok(await page.$('a[href="/referrals"]'));
+    assert.equal(await page.$('a[href="/my-earnings"]'), null);
     assert.match(await content(), /Crédito recibido/);
     assert.match(await content(), /Cotización #789 · Orden #33/);
     assert.doesNotMatch(await content(), /Reembolsar|Guardar como crédito/);
     assert.deepEqual(calls, [{ path: '/api/payments/account-credit', body: null }]);
     await checkWidth();
-    console.log('PASS non-admin role isolation and account history on mobile');
+    data = { account: null };
+    await click('Actualizar');
+    await page.waitForFunction(() => window.refreshed === 1);
+    await visible('No se pudo cargar el historial');
+    assert.doesNotMatch(await content(), /Crédito utilizado/);
+    data = transferred;
+    await click('Reintentar');
+    await visible('Crédito utilizado');
+    assert.deepEqual(calls.map(c => c.path), Array(3).fill('/api/payments/account-credit'));
+    await page.evaluate(() => { window.balance = { visible: false }; window.renderCard(); });
+    await visible('El saldo no está disponible');
+    assert.doesNotMatch(await content(), /Crédito utilizado|\$|Recompensas/);
+    await fresh({ balance: { ...balance, total: '0.00', credit: { ...balance.credit, available: '0.00', reserved: '0.00' },
+      referrals: null }, data: { account: { ...transferred.account, available: '0.00', reserved: '0.00' } } });
+    await visible('Credit used');
+    assert.match(await content(), /Account credit[\s\S]*\$0\.00/);
+    assert.equal(await page.$('a[href="/referrals"]'), null);
+    console.log('PASS non-admin isolation, balance drill-down, refresh and credit history at zero on mobile');
 
+    await page.setViewport({ width: 1280, height: 820 });
+    await fresh({ balance: { ...balance, total: '275.00', credit: { available: '0.00', reserved: '0.00', hasHistory: false },
+      earnings: { payable: '175.00', carryforward: '4.50' } } });
+    await visible('Earnings to receive');
+    assert.match(await content(), /My Balance[\s\S]*\$275\.00[\s\S]*\$175\.00[\s\S]*\$4\.50/);
+    assert.ok(await page.$('a[href="/my-earnings"]'));
+    assert.equal(await page.$('#account-credit'), null);
+    assert.deepEqual(calls, []);
+    await checkWidth();
+    await fresh({ balance, balanceError: true });
+    await visible('Could not load your balance');
+    assert.doesNotMatch(await content(), /Credit history|\$/);
+    assert.deepEqual(calls, []);
+    console.log('PASS personal earnings only when authorized, no unrelated history reads or stale balance on error');
+
+    await page.setViewport({ width: 360, height: 760 });
     await fresh({ locale: 'es', overrides: { currentUserId: 2, isAdmin: false, canRecordManualPayment: false },
       data: { history: { canReview: false, creditApplied: '42.59', reviewPending: false, receipts: [], refunds: [] } } });
     await click('Historial de pagos');

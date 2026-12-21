@@ -3,6 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { useAuth } from "@/contexts/AuthContext";
+import { MyBalanceProvider } from "@/contexts/MyBalanceContext";
 import { usePortalLanguage } from "@/contexts/PortalLanguageContext";
 import { isLocalizedPortalPage } from "@/lib/portal-language-routes";
 import TopBar from "@/components/top-bar";
@@ -37,21 +38,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <PlatformTermsGate>
-      {showTopBar && <TopBar />}
+      <MyBalanceProvider enabled={showTopBar && (!isPublicAuthPage || pathname === "/") && pathname !== "/reset-password"}>
+        {showTopBar && <TopBar />}
 
-      <main
-        lang={isLocalizedPortalPage(pathname) ? locale : "en"}
-        className={
-          showTopBar
-            ? "w-full px-4 py-6 sm:px-6 lg:px-8"
-            : "w-full"
-        }
-      >
-        {children}
-      </main>
-      {!isPublicDocumentPage && !hasPublicAuthScreen && (
-        <SiteFooter locale={locale} />
-      )}
+        <main
+          lang={isLocalizedPortalPage(pathname) ? locale : "en"}
+          className={
+            showTopBar
+              ? "w-full px-4 py-6 sm:px-6 lg:px-8"
+              : "w-full"
+          }
+        >
+          {children}
+        </main>
+        {!isPublicDocumentPage && !hasPublicAuthScreen && (
+          <SiteFooter locale={locale} />
+        )}
+      </MyBalanceProvider>
     </PlatformTermsGate>
   );
 }

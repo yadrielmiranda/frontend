@@ -13,6 +13,7 @@ import { io, Socket } from "socket.io-client";
 import { toast } from "sonner";
 
 import { Notification } from "@/lib/types";
+import { isCreditNotification, localizeCreditNotification } from "@/lib/credit-notification";
 import { getNotifications } from "@/app/api/notifications.api";
 import { getProfileSilent, loginUser, type LoginData } from "@/app/api/auth/me/auth.api";
 import { getPlatformTermsStatus, type PlatformTermsStatus } from "@/app/api/platform-terms.api";
@@ -328,7 +329,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
     socket.on("new_notification", (notification: Notification) => {
       if (disposed || transitionRef.current || !currentUserRef.current || identity(currentUserRef.current) !== accountIdentity) return;
-      toast.info(notification.message);
+      // A signed-in dealer can be presenting a public document to a customer.
+      if (!isCreditNotification(notification) || !window.location.pathname.startsWith("/public/")) {
+        toast.info(localizeCreditNotification(notification, document.documentElement.lang).message);
+      }
       setNotifications((previous) => [notification, ...previous.filter((item) => item.id !== notification.id)]);
     });
     return () => {
