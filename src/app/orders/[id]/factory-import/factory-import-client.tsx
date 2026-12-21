@@ -299,7 +299,9 @@ export function FactoryImportClient({
               </p>
             )}
             <p className="mt-4 text-sm text-muted-foreground">
-              Units will be linked to this order and remain pending receipt.
+              {preview.costOnly
+                ? "The customer has completed direct factory pickup. This import can only update the factory cost."
+                : "Units will be linked to this order and remain pending receipt."}
             </p>
           </section>
           <section className="overflow-hidden rounded-xl border bg-white shadow-sm">

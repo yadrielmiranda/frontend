@@ -28,6 +28,7 @@ export type FactoryImportContext = {
 };
 export type FactoryImportPreview = FactoryImportContext & {
   revision: string;
+  costOnly: boolean;
   document: { poNumber: string; factoryCost: string; orderName: string };
   lines: Array<{
     lineNumber: string;
