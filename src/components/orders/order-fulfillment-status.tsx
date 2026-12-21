@@ -21,7 +21,7 @@ const spanish = {
 } as const;
 
 type FulfillmentLabel = keyof typeof spanish;
-type FulfillmentStatus = { label: FulfillmentLabel; scheduledFor?: string | null };
+type FulfillmentStatus = { label: FulfillmentLabel; selection?: FulfillmentLabel; scheduledFor?: string | null };
 
 export function fulfillmentLabel(label: FulfillmentLabel, locale: CompanyLocale) {
   return locale === "es" ? spanish[label] : label;
@@ -39,17 +39,27 @@ export function visibleOrderStatus(order: OrderWithRelations, staff: boolean) {
 
 export function fulfillmentStatus(order: OrderWithRelations): FulfillmentStatus {
   const stage = order.status?.name;
-  if (stage === "Awaiting release") {
-    if (order.materialReleasePaymentStatus === "REVIEW") return { label: "Payment under review" };
-    return { label: order.materialReleasePaymentStatus === "DUE" ? "Payment pending" : "—" };
-  }
-  if (stage === "Pending" || stage === "In production" || stage === "Canceled" || stage === "Cancelled") {
-    return { label: "—" };
+  if (stage === "Canceled" || stage === "Cancelled") return { label: "—" };
+
+  const job = order.estimate?.installationJob ?? order.estimate?.installationSummary;
+  const installationActive = hasDeliveryInstallation(job);
+  const choice = order.estimateFulfillment?.choice;
+  const selectedMethod = choice === "DELIVERY" ? "Delivery selected on estimate"
+    : choice === "PICKUP" ? "Pickup selected on estimate" : undefined;
+
+  if (stage === "Pending" || stage === "In production" || stage === "Awaiting release") {
+    // An installation can predate the estimate selection or be canceled after the order was created.
+    const installationSelected = installationActive || (choice === "INSTALLATION" && !job &&
+      !order.deliveries?.some(item => item.type === "INSTALLATION_OVERRIDE"));
+    const selection = installationSelected ? "Delivery with installation" : selectedMethod;
+    if (stage === "Awaiting release" && order.materialReleasePaymentStatus) {
+      return { label: order.materialReleasePaymentStatus === "REVIEW" ? "Payment under review" : "Payment pending", selection };
+    }
+    return { label: selection ?? "—" };
   }
 
   const method = order.fulfillmentMethod;
   const canChoose = stage === "Preparing for pickup" || stage === "Ready to pick up";
-  const installationActive = hasDeliveryInstallation(order.estimate?.installationJob ?? order.estimate?.installationSummary);
   if (!installationActive && order.deliveries?.some(item => item.type === "INSTALLATION_OVERRIDE" &&
     item.status !== "CANCELED" && !item.canceledAt && item.status !== "COMPLETED" && !item.completedAt)) {
     return { label: "Delivery needs review" };
@@ -58,9 +68,7 @@ export function fulfillmentStatus(order: OrderWithRelations): FulfillmentStatus 
   if (method === "FACTORY_PICKUP") return { label: "Factory pickup" };
   if (method === "UNDECIDED" && canChoose) {
     // La elección del estimado aún requiere confirmación en la orden.
-    if (order.estimateFulfillment?.choice === "DELIVERY") return { label: "Delivery selected on estimate" };
-    if (order.estimateFulfillment?.choice === "PICKUP") return { label: "Pickup selected on estimate" };
-    return { label: "Awaiting selection" };
+    return { label: selectedMethod ?? "Awaiting selection" };
   }
   if (method !== "COMPANY_DELIVERY" && method !== "INSTALLATION_DELIVERY") return { label: "—" };
 
@@ -81,12 +89,17 @@ export function fulfillmentStatus(order: OrderWithRelations): FulfillmentStatus 
   return { label: "Delivery" };
 }
 
+export function fulfillmentLabels(order: OrderWithRelations) {
+  const { label, selection } = fulfillmentStatus(order);
+  return selection ? [label, selection] : [label];
+}
+
 export function OrderFulfillmentStatus({ order, locale, compact = false }: {
   order: OrderWithRelations;
   locale: CompanyLocale;
   compact?: boolean;
 }) {
-  const { label, scheduledFor } = fulfillmentStatus(order);
+  const { label, selection, scheduledFor } = fulfillmentStatus(order);
   if (label === "—") return <span className="text-muted-foreground">—</span>;
   const date = scheduledFor ? new Date(scheduledFor) : null;
   const color = label === "Delivery scheduled" ? "text-blue-800"
@@ -97,6 +110,7 @@ export function OrderFulfillmentStatus({ order, locale, compact = false }: {
   return (
     <div className={`flex flex-col gap-0.5 whitespace-normal ${compact ? "mx-auto max-w-44 text-center text-xs" : "text-sm"} ${color}`}>
       <span className="font-semibold">{fulfillmentLabel(label, locale)}</span>
+      {selection && <span className="text-slate-700">{fulfillmentLabel(selection, locale)}</span>}
       {date && Number.isFinite(date.getTime()) && (
         <time dateTime={date.toISOString()} className={`font-medium tabular-nums ${compact ? "whitespace-nowrap" : ""}`} suppressHydrationWarning>
           {new Intl.DateTimeFormat(locale === "es" ? "es-US" : "en-US", {

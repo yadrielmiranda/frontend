@@ -23,7 +23,7 @@ import type { OrderWithRelations } from "@/lib/types";
 import type { CompanyLocale } from "@/components/company/company-content";
 import { formatDateEn, formatDateEs, formatMoney } from "@/lib/formatters";
 import { OrderStatusBadge } from "@/components/orders/order-status-badge";
-import { fulfillmentStatus, OrderFulfillmentStatus, visibleOrderStatus } from "@/components/orders/order-fulfillment-status";
+import { fulfillmentLabels, fulfillmentStatus, OrderFulfillmentStatus, visibleOrderStatus } from "@/components/orders/order-fulfillment-status";
 import { getEstimateCostColumns } from "@/components/estimates/estimate-cost-columns";
 import type { DataTableDateRangeValue, DataTableTextSearch } from "@/components/data-table";
 import { hasFactoryPo } from "@/lib/order-po";
@@ -90,7 +90,7 @@ export function getOrderColumns({
     {
       id: "pickupDelivery",
       accessorFn: order => fulfillmentStatus(order).label,
-      filterFn: "equalsString",
+      filterFn: (row, _id, value) => fulfillmentLabels(row.original).includes(value),
       header: () => <div className="text-center">{spanish ? "Recogida y entrega" : "Pickup & Delivery"}</div>,
       cell: ({ row }) => <OrderFulfillmentStatus order={row.original} locale={locale} compact />,
     },

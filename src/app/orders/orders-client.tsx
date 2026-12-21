@@ -7,7 +7,7 @@ import { getOrders } from "@/app/api/orders.api";
 import { DataTable, type DataTableFilter } from "@/components/data-table";
 import { Button } from "@/components/ui/button";
 import { orderStatusLabel } from "@/components/orders/order-status-badge";
-import { fulfillmentLabel, fulfillmentStatus, visibleOrderStatus } from "@/components/orders/order-fulfillment-status";
+import { fulfillmentLabel, fulfillmentLabels, visibleOrderStatus } from "@/components/orders/order-fulfillment-status";
 import { usePortalLanguage } from "@/contexts/PortalLanguageContext";
 import type { ColumnFiltersState } from "@tanstack/react-table";
 import type { OrderWithRelations } from "@/lib/types";
@@ -95,7 +95,7 @@ export function OrdersClient({
       {
         columnId: "pickupDelivery", type: "select", allLabel: spanish ? "Todas las opciones" : "All options",
         placeholder: spanish ? "Filtrar recogida y entrega" : "Filter pickup and delivery",
-        options: options(orders.map((order) => fulfillmentStatus(order).label), value =>
+        options: options(orders.flatMap(fulfillmentLabels), value =>
           value === "—" ? (spanish ? "Sin información" : "No information") : fulfillmentLabel(value, locale)),
       },
     ];

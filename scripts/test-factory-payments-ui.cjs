@@ -74,6 +74,15 @@ function checkOrderStatuses() {
   const ready = { ...orderList[0], estimate: { number: 'EST-1', name: 'Test' },
     status: { name: 'Ready to pick up' }, fulfillmentMethod: 'COMPANY_DELIVERY' };
   const canceled = { ...delivery, status: 'CANCELED' };
+  const early = (name, choice, extra = {}) => ({
+    ...ready, status: { name }, fulfillmentMethod: 'UNDECIDED',
+    estimateFulfillment: choice ? { choice } : null, ...extra,
+  });
+  const pickup = early('Pending', 'PICKUP');
+  const shipping = early('In production', 'DELIVERY');
+  const installation = early('In production', 'INSTALLATION', { estimate: { installationJob: { status: 'MATERIAL_PAID' } } });
+  const releaseDue = early('Awaiting release', 'PICKUP', { materialReleasePaymentStatus: 'DUE' });
+  const releaseReview = early('Awaiting release', 'DELIVERY', { materialReleasePaymentStatus: 'REVIEW' });
   const data = [
     { ...ready, deliveries: [canceled, delivery] },
     { ...ready, fulfillmentMethod: 'CUSTOMER_PICKUP', deliveries: [canceled] },
@@ -90,6 +99,7 @@ function checkOrderStatuses() {
     { ...ready, status: { name: 'Awaiting release' }, paymentAnchor: 'estimate-payment', materialReleasePaymentStatus: null },
     { ...ready, status: { name: 'Awaiting release' }, paymentAnchor: null, materialReleasePaymentStatus: 'REVIEW' },
     { ...ready, status: { name: 'Awaiting release' }, paymentSchedule: { canRelease: false, refundReviewPending: true } },
+    pickup, shipping, installation, releaseDue, releaseReview,
   ];
   const original = JSON.stringify(data);
   for (const role of ['admin', 'operator', 'dealer', 'client']) {
@@ -122,10 +132,34 @@ function checkOrderStatuses() {
         'Delivery scheduled', 'Customer pickup', 'Delivery payment pending', 'Delivery awaiting scheduling', 'Factory pickup',
         'Delivery with installation', 'Delivery completed', 'Delivery selected on estimate', 'Payment pending', '—',
         'Delivery needs review', '—', 'Payment under review', '—',
+        'Pickup selected on estimate', 'Delivery selected on estimate', 'Delivery with installation', 'Payment pending', 'Payment under review',
       ]);
-      assert.deepEqual(filtered([{ id: 'pickupDelivery', value: 'Payment pending' }]), [data[8]]);
-      assert.deepEqual(filtered([{ id: 'pickupDelivery', value: 'Payment under review' }]), [data[12]]);
+      assert.deepEqual(filtered([{ id: 'pickupDelivery', value: 'Payment pending' }]), [data[8], releaseDue]);
+      assert.deepEqual(filtered([{ id: 'pickupDelivery', value: 'Payment under review' }]), [data[12], releaseReview]);
       assert.ok(cell(fulfillment, data[12]).includes(locale === 'es' ? 'Pago en revisión' : 'Payment under review'));
+      for (const [choice, label, translated, rows] of [
+        ['PICKUP', 'Pickup selected on estimate', 'Recogida elegida en el estimado', [pickup, releaseDue]],
+        ['DELIVERY', 'Delivery selected on estimate', 'Entrega elegida en el estimado', [data[7], shipping, releaseReview]],
+        ['INSTALLATION', 'Delivery with installation', 'Entrega con instalación', [data[5], installation]],
+      ]) {
+        const localized = locale === 'es' ? translated : label;
+        assert.equal(option('pickupDelivery', label), localized);
+        assert.deepEqual(filtered([{ id: 'pickupDelivery', value: label }]), rows);
+        for (const row of rows) assert.ok(cell(fulfillment, row).includes(localized));
+        for (const stage of ['Pending', 'In production', 'Awaiting release']) {
+          assert.equal(fulfillment.accessorFn(early(stage, choice)), label);
+        }
+        assert.equal(fulfillment.accessorFn(early('Canceled', choice)), '—');
+      }
+      assert.ok(cell(fulfillment, releaseDue).includes(locale === 'es' ? 'Pago pendiente' : 'Payment pending'));
+      assert.ok(cell(fulfillment, releaseReview).includes(locale === 'es' ? 'Pago en revisión' : 'Payment under review'));
+      assert.equal(fulfillment.accessorFn(early('In production', null)), '—');
+      assert.equal(fulfillment.accessorFn(early('Pending', null, { estimate: { installationSummary: { status: 'APPROVED' } } })),
+        'Delivery with installation');
+      for (const installationJob of [{ status: 'CANCELED' }, { status: 'APPROVED', canceledAt: appointment }]) {
+        assert.equal(fulfillment.accessorFn({ ...installation, estimate: { installationJob } }), '—');
+      }
+      assert.equal(fulfillment.accessorFn({ ...data[0], estimateFulfillment: { choice: 'PICKUP' } }), 'Delivery scheduled');
     }
   }
   assert.equal(JSON.stringify(data), original);
