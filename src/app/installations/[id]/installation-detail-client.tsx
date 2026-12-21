@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { isApiError } from "@/app/api/_base";
 import { usePortalLanguage } from "@/contexts/PortalLanguageContext";
-import { canceledQuoteMessage, isCanceledQuoteError, isUpdatedQuoteError } from "@/lib/estimate-action-language";
+import { canceledQuoteMessage, installationStageConflict, isCanceledQuoteError, isUpdatedQuoteError } from "@/lib/estimate-action-language";
 import { useQuoteReview } from "@/lib/use-quote-review";
 import { canceledPermitMessage, installationActionError, installationCancellationMessage } from "@/lib/installation-action-language";
 import { pieceFormText } from "@/lib/piece-form-language";
@@ -99,6 +99,7 @@ import {
   installationQuoteStatusLabel,
   installationStageLabel,
   isInstallationCanceled,
+  isInstallationCompleted,
   schedulableAppointmentType,
 } from "@/lib/installation-flow";
 import { PieceModal } from "@/components/estimates/piece-modal";
@@ -920,6 +921,7 @@ export function InstallationDetailClient({
   const { locale } = usePortalLanguage();
   const t = (english: string, spanish: string) => locale === "es" ? spanish : english;
   const [job, setJob] = useState(initialJob);
+  const [stageStale, setStageStale] = useState(false);
   const [appointmentsStale, setAppointmentsStale] = useState(false);
   const [cancellationStale, setCancellationStale] = useState(false);
   const [permitChangeStale, setPermitChangeStale] = useState(false);
@@ -927,6 +929,7 @@ export function InstallationDetailClient({
   // Incorpora los datos del servidor al refrescar la ruta sin desmontar la vista.
   useEffect(() => {
     setJob(initialJob);
+    setStageStale(false);
     setAppointmentsStale(false);
     setCancellationStale(false);
     setPermitChangeStale(false);
@@ -982,22 +985,40 @@ export function InstallationDetailClient({
 
   const estimateCanceled = job.estimate.status?.name === "Canceled";
   const installationCanceled = isInstallationCanceled(job) || canceledJobId === job.id;
-  const review = useQuoteReview(installationCanceled ? null : job, locale);
+  // Completion freezes field work and the quote. Permits and payments have their own rules.
+  const workLocked = installationCanceled || isInstallationCompleted(job) || stageStale;
+  useEffect(() => {
+    if (!workLocked) return;
+    setAddedPieceEditor(null);
+    setReplacement(null);
+  }, [workLocked]);
+  const review = useQuoteReview(workLocked ? null : job, locale);
   const admin = !estimateCanceled && isAdminRole(userRole);
   const privileged = admin || (!estimateCanceled && isOperatorRole(userRole));
   const owner = !estimateCanceled && job.estimate.idUser === userId;
   const latest = job.quotes[0];
+  const canAdvanceInstallation = privileged && !workLocked &&
+    !["DRAFT", "PENDING_ADMIN_APPROVAL", "PENDING_CUSTOMER_APPROVAL"].includes(latest?.status ?? "");
   const addedMeasurementId = addedPieceEditor?.measurementId;
   const quoteId = latest?.id;
   const refreshCanceledJob = useCallback(() => {
     setCanceledJobId(job.id);
     router.refresh();
   }, [job.id, router]);
+  const refreshStage = useCallback(() => {
+    setStageStale(true);
+    router.refresh();
+  }, [router]);
   const handlePreviewError = useCallback((error: unknown): never => {
+    const stage = installationStageConflict(error);
+    if (stage) {
+      refreshStage();
+      throw new Error(stage[locale]);
+    }
     if (!isCanceledQuoteError(error)) throw error;
     refreshCanceledJob();
     throw new Error(canceledQuoteMessage[locale]);
-  }, [refreshCanceledJob, locale]);
+  }, [refreshCanceledJob, refreshStage, locale]);
   const calculateAddedPiece = useCallback<NonNullable<PieceFormProps["onCalculate"]>>(
     piece => calculateInstallationAddedPiece(job.id, {
       measurementId: addedMeasurementId, quoteId, piece: revisionPieceInput(piece, productsWithBrands),
@@ -1038,7 +1059,7 @@ export function InstallationDetailClient({
     serviceChoices.find((service) => service.id === Number(serviceId)) ?? null;
   const deposit = job.depositSummary;
   const cancellationBlock = privileged && !installationCanceled ? job.paidInstallationCancellationBlock : null;
-  const canCancelPaidInstallation = privileged && !installationCanceled && job.canCancelPaidInstallation === true &&
+  const canCancelPaidInstallation = privileged && !workLocked && job.canCancelPaidInstallation === true &&
     !cancellationBlock && deposit?.netDeposit != null;
   const deliveryCancellation = job.installationDeliveryCancellation;
   // A refreshed charge must be reviewed again, even if cancellation is still allowed.
@@ -1061,11 +1082,11 @@ export function InstallationDetailClient({
   ) : depositNotice;
   const canManageAdditionalServices =
     !estimateCanceled &&
-    !installationCanceled && job.status !== "COMPLETED" &&
+    !workLocked &&
     (privileged ||
       (userRole === "dealer" && job.status === "DEPOSIT_PAYMENT_PENDING"));
   const showServiceChangeNotice =
-    !installationCanceled && userRole === "client" &&
+    !workLocked && userRole === "client" &&
     deposit?.hasDepositCredit &&
     [
       "MEASUREMENT_SCHEDULING",
@@ -1115,7 +1136,7 @@ export function InstallationDetailClient({
     validPermitStatus &&
     (!approvingPermit || validCityFee) &&
     permitChanged;
-  const canRecordMeasurements = !installationCanceled && (
+  const canRecordMeasurements = !workLocked && (
     Number(job.depositAmountSnapshot) === 0 ||
     [
       "MEASUREMENT_SCHEDULED",
@@ -1125,20 +1146,19 @@ export function InstallationDetailClient({
       "CUSTOMER_APPROVAL_PENDING",
     ].includes(job.status));
   const canEditRemeasurementRevision = privileged && canRecordMeasurements && !job.estimate.order &&
-    job.status !== "COMPLETED" &&
     Boolean(latest && !["PENDING_ADMIN_APPROVAL", "PENDING_CUSTOMER_APPROVAL"].includes(latest.status));
   const canEditUnit = privileged && canRecordMeasurements && !job.estimate.order &&
-    job.status !== "COMPLETED" && !combinedRevisionSubmitted && Boolean(latest);
+    !combinedRevisionSubmitted && Boolean(latest);
   const canRestoreUnit = canEditUnit && !latest.approvedAt &&
     ["DRAFT", "REJECTED", "PENDING_ADMIN_APPROVAL", "PENDING_CUSTOMER_APPROVAL"].includes(latest.status) &&
     !job.payments.some(payment => payment.status === "PENDING" && payment.stripeSessionId != null &&
       ["INSTALLATION_DEPOSIT", "MATERIAL", "INSTALLMENT", "INSTALLATION"].includes(payment.type));
   const showRemeasurementNotReady =
-    !installationCanceled && !canRecordMeasurements &&
+    !workLocked && !canRecordMeasurements &&
     ["REQUESTED", "DEPOSIT_PAYMENT_PENDING", "MEASUREMENT_SCHEDULING"].includes(
       job.status,
     );
-  const appointmentType = appointmentsStale || installationCanceled ? null : schedulableAppointmentType(job);
+  const appointmentType = appointmentsStale || workLocked ? null : schedulableAppointmentType(job);
   const activeAppointmentsForType = job.appointments.filter(
     (appointment) =>
       appointment.type === appointmentType &&
@@ -1188,7 +1208,9 @@ export function InstallationDetailClient({
       toast.success(typeof success === "function" ? success(result) : success);
     } catch (error) {
       toast.error(installationActionError(locale, error));
-      if (isCanceledQuoteError(error) ||
+      if (installationStageConflict(error)) {
+        refreshStage();
+      } else if (isCanceledQuoteError(error) ||
           (isApiError(error) && error.status === 409 && error.message === canceledPermitMessage.en)) {
         refreshCanceledJob();
       } else if (isUpdatedQuoteError(error)) {
@@ -1279,7 +1301,8 @@ export function InstallationDetailClient({
       );
     } catch (error) {
       toast.error(installationActionError(locale, error));
-      if (isApiError(error) && error.status === 409) refreshAppointments();
+      if (installationStageConflict(error)) refreshStage();
+      else if (isApiError(error) && error.status === 409) refreshAppointments();
     } finally {
       setBusy(false);
     }
@@ -1343,7 +1366,8 @@ export function InstallationDetailClient({
     } catch (error) {
       toast.error(installationActionError(locale, error));
       // An order or payment may have changed while the confirmation was open.
-      if (isApiError(error) && (error.status === 400 || error.status === 409)) {
+      if (installationStageConflict(error)) refreshStage();
+      else if (isApiError(error) && (error.status === 400 || error.status === 409)) {
         if (error.status === 409) setCancellationStale(true);
         router.refresh();
       }
@@ -1386,7 +1410,7 @@ export function InstallationDetailClient({
       {job.installationAddress && <div className="rounded-lg border bg-white p-4 text-sm"><strong>{t("Installation address", "Dirección de instalación")}</strong><p className="mt-1">{[job.installationAddress.street, job.installationAddress.addressLine2, job.installationAddress.city, job.installationAddress.state, job.installationAddress.postalCode].filter(Boolean).join(", ")}</p></div>}
       <div className="grid gap-6 xl:grid-cols-[1fr_360px]">
         <div className="space-y-6">
-          {!installationCanceled && (admin || (owner && userRole === "dealer" && job.estimate.user.dealerMode === "INTERNAL")) &&
+          {!workLocked && (admin || (owner && userRole === "dealer" && job.estimate.user.dealerMode === "INTERNAL")) &&
             job.estimate.user.role?.name === "dealer" &&
             job.status === "DEPOSIT_PAYMENT_PENDING" &&
             !job.dealerMeasurementsAcceptedAt &&
@@ -1677,19 +1701,19 @@ export function InstallationDetailClient({
 
           <Card
             className={
-              !installationCanceled && latest?.needsRecalculation ? "border-amber-300" : undefined
+              !workLocked && latest?.needsRecalculation ? "border-amber-300" : undefined
             }
           >
             <CardHeader>
               <CardTitle>{t("Quote", "Cotización")} {latest?.submittedAt ? `v${latest.version}` : ""}</CardTitle>
               <CardDescription>
-                {installationCanceled ? canceledQuoteMessage[locale] : admin
+                {installationCanceled ? canceledQuoteMessage[locale] : admin && !workLocked
                   ? t("Confirm all measurements, then submit the completed visit.", "Confirma todas las medidas y envía la cotización al terminar la visita.")
                   : t("Installation services and prices.", "Servicios y precios de instalación.")}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              {!installationCanceled && latest?.needsRecalculation && (
+              {!workLocked && latest?.needsRecalculation && (
                 <div className="flex gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
                   <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>
@@ -1853,9 +1877,10 @@ export function InstallationDetailClient({
               </Card>
             )}
 
-          {privileged && !installationCanceled &&
+          {privileged && !workLocked &&
             ["DRAFT", "SUPERSEDED"].includes(latest?.status ?? "") &&
             (Number(job.depositAmountSnapshot) === 0 ||
+              (job.estimate.order && latest.status === "DRAFT" && ["SCHEDULED", "IN_PROGRESS"].includes(job.status)) ||
               ["MEASUREMENT_SCHEDULED", "MEASUREMENT_PENDING", "QUOTE_DRAFT"].includes(job.status)) && (
               <Card>
                 <CardHeader>
@@ -1907,7 +1932,7 @@ export function InstallationDetailClient({
               </Card>
             )}
 
-          {admin && !installationCanceled && latest?.status === "PENDING_ADMIN_APPROVAL" && (
+          {admin && !workLocked && latest?.status === "PENDING_ADMIN_APPROVAL" && (
             <Card key={review.token} className="border-amber-200">
               <CardHeader>
                 <CardTitle>{t("Admin approval", "Aprobación del administrador")}</CardTitle>
@@ -1939,7 +1964,7 @@ export function InstallationDetailClient({
             </Card>
           )}
 
-          {owner && !installationCanceled && latest?.status === "PENDING_CUSTOMER_APPROVAL" && (
+          {owner && !workLocked && latest?.status === "PENDING_CUSTOMER_APPROVAL" && (
             <Card key={review.token} className="border-blue-200">
               <CardHeader>
                 <CardTitle>{t("Installation approval", "Aprobación de la instalación")}</CardTitle>
@@ -2324,7 +2349,7 @@ export function InstallationDetailClient({
                   )}
                 </>
               )}
-              {privileged && !installationCanceled &&
+              {canAdvanceInstallation &&
                 job.status === "SCHEDULED" &&
                 orderReadyToStartInstallation && (
                   <div className="space-y-2">
@@ -2344,7 +2369,7 @@ export function InstallationDetailClient({
                   </Button>
                   </div>
                 )}
-              {privileged && !installationCanceled && job.status === "IN_PROGRESS" && (
+              {canAdvanceInstallation && job.status === "IN_PROGRESS" && (
                 <Button
                   className="w-full"
                   disabled={busy}
@@ -2439,7 +2464,7 @@ export function InstallationDetailClient({
         />
       )}
 
-      {!installationCanceled && addedPieceEditor && (
+      {canEditRemeasurementRevision && addedPieceEditor && (
         <PieceModal
           open
           onOpenChange={(open) => { if (!open && !busy) setAddedPieceEditor(null); }}
@@ -2466,6 +2491,7 @@ export function InstallationDetailClient({
             } catch (error) {
               toast.error(installationActionError(locale, error));
               if (isCanceledQuoteError(error)) refreshCanceledJob();
+              else if (installationStageConflict(error)) refreshStage();
             } finally { setBusy(false); }
           }}
           onCancel={() => { if (!busy) setAddedPieceEditor(null); }}
@@ -2520,6 +2546,7 @@ export function InstallationDetailClient({
             } catch (error) {
               toast.error(installationActionError(locale, error));
               if (isCanceledQuoteError(error)) refreshCanceledJob();
+              else if (installationStageConflict(error)) refreshStage();
               else if (isApiError(error) && error.status === 409) {
                 setReplacement(null);
                 router.refresh();

@@ -51,6 +51,24 @@ export function isCanceledQuoteError(error: unknown): boolean {
     error.message === canceledQuoteMessage.en;
 }
 
+const closedInstallation = {
+  en: "This installation is closed.",
+  es: "Esta instalación está cerrada.",
+};
+const changedInstallationStage = {
+  en: "The installation stage changed. Refresh the installation before trying again.",
+  es: "La etapa de instalación cambió. Actualiza la instalación antes de volver a intentarlo.",
+};
+
+export function installationStageConflict(error: unknown) {
+  if (!error || typeof error !== "object" || !("status" in error) || error.status !== 409) return;
+  const data = "data" in error ? error.data : null;
+  const code = data && typeof data === "object" && "code" in data ? data.code : null;
+  const message = "message" in error ? error.message : null;
+  if (code === "INSTALLATION_CLOSED" || message === closedInstallation.en) return closedInstallation;
+  if (code === "INSTALLATION_STAGE_CHANGED" || message === changedInstallationStage.en) return changedInstallationStage;
+}
+
 export const updatedQuoteMessage = {
   en: "This quote has been updated since you opened it. Please review the latest version before approving or rejecting it.",
   es: "La cotización cambió desde que la abriste. Revisa la versión actualizada antes de aprobarla o rechazarla.",
@@ -132,6 +150,8 @@ const spanishErrors = new Map<string, string>([
 ]);
 
 export function estimateActionError(locale: CompanyLocale, error: unknown, fallback: string) {
+  const stage = installationStageConflict(error);
+  if (stage) return stage[locale];
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   if (locale === "en") return message || fallback;
   const piece = message.match(/^Piece (.+): the entered dimensions are not allowed\. Please review the measurements\.$/)?.[1];

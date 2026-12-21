@@ -16,8 +16,8 @@ import { InstallationQuoteSummary } from "@/components/estimates/installation-qu
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { EstimatePaymentLinkActions } from "@/components/estimates/estimate-payment-link-actions";
-import { isInstallationCanceled, schedulableAppointmentType } from "@/lib/installation-flow";
-import { estimateActionError, isCanceledQuoteError, isUpdatedQuoteError } from "@/lib/estimate-action-language";
+import { isInstallationCanceled, isInstallationCompleted, schedulableAppointmentType } from "@/lib/installation-flow";
+import { estimateActionError, installationStageConflict, isCanceledQuoteError, isUpdatedQuoteError } from "@/lib/estimate-action-language";
 import { useQuoteReview } from "@/lib/use-quote-review";
 import { summaryText } from "@/lib/estimate-financial-language";
 import { paymentText } from "@/lib/estimate-payment-language";
@@ -43,16 +43,18 @@ export function OrderInstallationPanel({
   const canPay = order.estimate.dealerNetwork ? order.estimate.dealerNetwork.canPay : isOwner;
   const router = useRouter();
   const [job, setJob] = useState(initialJob);
+  const [stageStale, setStageStale] = useState(false);
   const [staleAppointmentId, setStaleAppointmentId] = useState<number | null>(null);
-  useEffect(() => { setJob(initialJob); }, [initialJob]);
+  useEffect(() => { setJob(initialJob); setStageStale(false); }, [initialJob]);
   const [busy, setBusy] = useState(false);
   const [responseNote, setResponseNote] = useState("");
   const latestQuote = job.quotes[0];
   const canceled = isInstallationCanceled(job);
-  const review = useQuoteReview(canceled ? null : job, locale);
+  const workLocked = canceled || stageStale || isInstallationCompleted(job) || order.status?.name === "Installed";
+  const review = useQuoteReview(workLocked ? null : job, locale);
   const proposedAppointment = job.appointments.find(
     (appointment) =>
-      appointment.type === "INSTALLATION" && appointment.status === "PROPOSED" &&
+      !workLocked && appointment.type === "INSTALLATION" && appointment.status === "PROPOSED" &&
       appointment.id !== staleAppointmentId &&
       schedulableAppointmentType(job, order.estimate.status?.name) === appointment.type,
   );
@@ -74,7 +76,10 @@ export function OrderInstallationPanel({
       );
     } catch (error) {
       toast.error(estimateActionError(locale, error, spanish ? "No se pudo guardar la respuesta a la cita." : "Could not save the appointment response."));
-      if (isApiError(error) && error.status === 409) {
+      if (installationStageConflict(error)) {
+        setStageStale(true);
+        router.refresh();
+      } else if (isApiError(error) && error.status === 409) {
         setStaleAppointmentId(proposedAppointment.id);
         setResponseNote("");
         router.refresh();
@@ -85,7 +90,7 @@ export function OrderInstallationPanel({
   };
 
   const decideQuote = async (decision: "APPROVED" | "REJECTED") => {
-    if (busy || canceled || !review.token) return;
+    if (busy || workLocked || !review.token) return;
     setBusy(true);
     try {
       setJob(
@@ -103,7 +108,10 @@ export function OrderInstallationPanel({
       );
     } catch (error) {
       toast.error(estimateActionError(locale, error, spanish ? "No se pudo guardar la respuesta a la cotización." : "Could not save the quote decision."));
-      if (isCanceledQuoteError(error)) {
+      if (installationStageConflict(error)) {
+        setStageStale(true);
+        router.refresh();
+      } else if (isCanceledQuoteError(error)) {
         setJob({ ...job, status: "CANCELED" });
         router.refresh();
       } else if (isUpdatedQuoteError(error)) {
@@ -129,7 +137,7 @@ export function OrderInstallationPanel({
         </Button>
       </div>
 
-      {isOwner && !canceled && latestQuote?.status === "PENDING_CUSTOMER_APPROVAL" && (
+      {isOwner && !workLocked && latestQuote?.status === "PENDING_CUSTOMER_APPROVAL" && (
         <div key={review.token} className="mx-4 mb-4 space-y-3 rounded-lg border border-blue-200 p-4">
           <div>
             <strong className="text-sm">

@@ -37,7 +37,7 @@ function load(relative, mocks = {}) {
     if (id === 'lucide-react' || id.startsWith('@/components/') || id.startsWith('./')) return ui;
     if (id === 'next/link') return { default: 'Link' };
     if (id === '@/lib/installation-flow') return { hasStartedInstallationPayment: () => false, paidBaseFor: () => 0,
-      isInstallationCanceled: () => false, canEditInstallationBeforePayment: () => true, installationStageLabel: () => 'Preliminary price' };
+      isInstallationCanceled: () => false, isInstallationCompleted: () => false, canEditInstallationBeforePayment: () => true, installationStageLabel: () => 'Preliminary price' };
     if (id === '@/lib/installation-additional-service') return load('lib/installation-additional-service.ts');
     throw new Error(`Unexpected dependency ${id}`);
   }, module, module.exports);

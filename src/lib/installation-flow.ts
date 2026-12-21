@@ -120,8 +120,12 @@ export function isInstallationCanceled(job: Pick<InstallationJob, "status" | "ca
   return job.status === "CANCELED" || job.canceledAt != null;
 }
 
+export function isInstallationCompleted(job: InstallationJob): boolean {
+  return job.status === "COMPLETED" || job.completedAt != null || job.estimate?.order?.status?.name === "Installed";
+}
+
 export function schedulableAppointmentType(job: InstallationJob, estimateStatus?: string): InstallationAppointmentType | null {
-  if (isInstallationCanceled(job) || estimateStatus === "Canceled" || job.estimate.status?.name === "Canceled") return null;
+  if (isInstallationCanceled(job) || isInstallationCompleted(job) || estimateStatus === "Canceled" || job.estimate.status?.name === "Canceled") return null;
   switch (job.status) {
     case "MEASUREMENT_SCHEDULING":
     case "MEASUREMENT_SCHEDULED":
@@ -154,7 +158,7 @@ export function installationQuoteStatusLabel(status: InstallationQuoteStatus, lo
 
 export function installationStageLabel(job: InstallationJob, locale: CompanyLocale = "en"): string {
   return installationStageLabelFromStatus(
-    isInstallationCanceled(job) ? "CANCELED" : job.status,
+    isInstallationCanceled(job) ? "CANCELED" : isInstallationCompleted(job) ? "COMPLETED" : job.status,
     job.quotes[0]?.approvalReason,
     locale,
     { estimateStatus: job.estimate.status?.name, paymentSchedule: job.paymentSchedule },
@@ -184,6 +188,7 @@ export function canEditInstallationBeforePayment(
   estimatePayments: EstimatePayment[] = [],
 ): boolean {
   if (!job || job.status === "CANCELED") return true;
+  if (isInstallationCompleted(job)) return false;
   if (hasStartedInstallationPayment([...estimatePayments, ...job.payments])) return false;
   if (job.status === "DEPOSIT_PAYMENT_PENDING") return true;
   const quote = job.quotes[0];

@@ -944,6 +944,7 @@ export interface InstallationJob {
   dealerMeasurementsAcceptedBy?: { id: number; firstName: string; lastName: string } | null;
   cancellationReason?: string | null;
   canceledAt?: string | null;
+  completedAt?: string | null;
   requestedAt: string;
   updatedAt: string;
   estimate: Estimate & {

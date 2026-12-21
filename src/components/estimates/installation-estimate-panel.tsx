@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { CompanyLocale } from "@/components/company/company-content";
-import { estimateActionError, isCanceledQuoteError, isUpdatedQuoteError } from "@/lib/estimate-action-language";
+import { estimateActionError, installationStageConflict, isCanceledQuoteError, isUpdatedQuoteError } from "@/lib/estimate-action-language";
 import { useQuoteReview } from "@/lib/use-quote-review";
 import type {
   EstimatePayment,
@@ -51,7 +51,7 @@ import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { canEditInstallationBeforePayment, hasStartedInstallationPayment, installationStageLabel, isInstallationCanceled, schedulableAppointmentType } from "@/lib/installation-flow";
+import { canEditInstallationBeforePayment, hasStartedInstallationPayment, installationStageLabel, isInstallationCanceled, isInstallationCompleted, schedulableAppointmentType } from "@/lib/installation-flow";
 import { EstimateRevisionDialog } from "./estimate-revision-dialog";
 import { DeleteConfirmationDialog } from "@/components/delete-conf-dialog";
 import { AdditionalServiceFields } from "@/components/installations/additional-service-fields";
@@ -160,6 +160,7 @@ export function InstallationEstimatePanel({
   const latestContext = useRef(requestContext);
   latestContext.current = requestContext;
   const [job, setJob] = useState<InstallationJob | null>(initialJob);
+  const [stageStale, setStageStale] = useState(false);
   const jobVersion = useRef(0);
   const [services, setServices] = useState<InstallationService[]>([]);
   const [loading, setLoading] = useState(!initialJob);
@@ -204,7 +205,8 @@ export function InstallationEstimatePanel({
   const commitJob = useCallback(
     (nextJob: InstallationJob | null) => {
       jobVersion.current++;
-      if (nextJob?.permitManagementLocked) setRemoveDialogOpen(false);
+      setStageStale(false);
+      if (nextJob && (nextJob.permitManagementLocked || isInstallationCompleted(nextJob))) setRemoveDialogOpen(false);
       setJob(nextJob);
       onJobChange?.(nextJob);
     },
@@ -240,14 +242,15 @@ export function InstallationEstimatePanel({
     !checkoutStarted;
   const isOwner = currentUserId === estimateOwnerId;
   const canceled = job != null && isInstallationCanceled(job);
-  const review = useQuoteReview(canceled ? null : job, locale);
+  const workLocked = canceled || stageStale || (job != null && isInstallationCompleted(job));
+  const review = useQuoteReview(workLocked ? null : job, locale);
   const canEditBeforePayment =
     Boolean(job) &&
     !fulfillmentLocked &&
     (isOwner || isAdmin || canAssist) &&
     !order &&
     estimateStatus === "Active" &&
-    !canceled &&
+    !workLocked &&
     canEditInstallationBeforePayment(job, estimatePayments);
   const canRemoveBeforePayment = canEditBeforePayment && !permitManagementLocked && (isOwner || isAdmin);
   const canConfigureRequest = canRequest || canEditBeforePayment;
@@ -355,6 +358,13 @@ export function InstallationEstimatePanel({
     }
   };
 
+  const refreshStage = async () => {
+    setStageStale(true);
+    setRemoveDialogOpen(false);
+    if (showRequest) setRequestEditing(false);
+    await refreshInstallation();
+  };
+
   const handlePermitLock = async () => {
     // Keep the server's restriction even if the follow-up read fails.
     setRemoveDialogOpen(false);
@@ -441,6 +451,12 @@ export function InstallationEstimatePanel({
       );
     } catch (error) {
       if (!isCurrent()) return;
+      const stage = installationStageConflict(error);
+      if (stage) {
+        toast.error(stage[locale]);
+        await refreshStage();
+        return;
+      }
       const code = requestErrorCode(error);
       if (job && code === "PERMIT_MANAGEMENT_LOCKED") {
         await handlePermitLock();
@@ -478,6 +494,7 @@ export function InstallationEstimatePanel({
         return;
       }
       toast.error(estimateActionError(locale, error, spanish ? "No se pudo quitar la instalación." : "Could not remove the installation."));
+      if (installationStageConflict(error)) await refreshStage();
     } finally {
       setBusy(false);
     }
@@ -859,7 +876,7 @@ export function InstallationEstimatePanel({
     : job.revisions?.[0];
   const proposedRemeasurement = job.appointments.find(
     (appointment) =>
-      appointment.type === "REMEASUREMENT" && appointment.status === "PROPOSED" &&
+      !workLocked && appointment.type === "REMEASUREMENT" && appointment.status === "PROPOSED" &&
       appointment.id !== staleAppointmentId &&
       schedulableAppointmentType(job, estimateStatus) === appointment.type,
   );
@@ -869,7 +886,7 @@ export function InstallationEstimatePanel({
       (appointment.status === "ACCEPTED" || appointment.status === "COMPLETED"),
   );
   const decide = async (decision: "APPROVED" | "REJECTED") => {
-    if (busy || canceled || !review.token) return;
+    if (busy || workLocked || !review.token) return;
     setBusy(true);
     let decisionSaved = false;
     try {
@@ -894,7 +911,9 @@ export function InstallationEstimatePanel({
           ? (spanish ? "Se aprobaron los cambios. Recarga esta página para ver la cotización actualizada." : "The changes were approved, but the estimate could not be refreshed. Reload this page.")
           : estimateActionError(locale, error, spanish ? "No se pudo guardar tu decisión sobre la cotización." : "Could not save your quote decision."),
       );
-      if (!decisionSaved && isCanceledQuoteError(error)) {
+      if (!decisionSaved && installationStageConflict(error)) {
+        await refreshStage();
+      } else if (!decisionSaved && isCanceledQuoteError(error)) {
         setJob({ ...job, status: "CANCELED" });
         await refreshInstallation();
       } else if (!decisionSaved && isUpdatedQuoteError(error)) {
@@ -927,7 +946,9 @@ export function InstallationEstimatePanel({
       );
     } catch (error) {
       toast.error(estimateActionError(locale, error, spanish ? "No se pudo guardar tu respuesta a la cita." : "Could not save your appointment response."));
-      if (error instanceof Error && "status" in error && error.status === 409) {
+      if (installationStageConflict(error)) {
+        await refreshStage();
+      } else if (error instanceof Error && "status" in error && error.status === 409) {
         setStaleAppointmentId(proposedRemeasurement.id);
         setAppointmentResponseNote("");
         await refreshInstallation();
@@ -968,6 +989,7 @@ export function InstallationEstimatePanel({
                   toast.success(spanish ? "Se eximió el depósito y se conservaron las medidas y el precio actuales." : "Deposit waived. Current measurements and price retained.");
                 } catch (error) {
                   toast.error(estimateActionError(locale, error, spanish ? "No se pudieron aceptar las medidas." : "Could not accept the measurements."));
+                  if (installationStageConflict(error)) await refreshStage();
                 } finally {
                   setBusy(false);
                 }
@@ -1101,7 +1123,7 @@ export function InstallationEstimatePanel({
 
         {isOwner &&
           !order &&
-          !canceled &&
+          !workLocked &&
           latest?.status === "PENDING_CUSTOMER_APPROVAL" && (
             <div key={review.token} className="space-y-3 rounded-lg border border-blue-200 p-4">
               <div>

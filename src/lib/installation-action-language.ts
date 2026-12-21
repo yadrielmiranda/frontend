@@ -1,5 +1,5 @@
 import type { CompanyLocale } from "@/components/company/company-content";
-import { estimateActionError } from "./estimate-action-language";
+import { estimateActionError, installationStageConflict } from "./estimate-action-language";
 import type { PaidInstallationCancellationBlock } from "./types";
 
 const cancellationMessages: Record<PaidInstallationCancellationBlock, Record<CompanyLocale, string>> = {
@@ -128,6 +128,8 @@ const workflowErrors = new Map<string, string>([
 ]);
 
 export function installationActionError(locale: CompanyLocale, error: unknown): string {
+  const stage = installationStageConflict(error);
+  if (stage) return stage[locale];
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   if (locale === "en") return message || "Could not update the installation.";
   const known = workflowErrors.get(message);

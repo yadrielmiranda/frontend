@@ -439,6 +439,125 @@ for (const locale of ["en", "es"]) {
     assert.ok(active.includes(es ? "Agregar un servicio adicional" : "Add additional service"));
   });
 
+  const completedAt = "2026-01-02T12:00:00Z";
+  const stageError = code => Object.assign(conflict(code === "INSTALLATION_CLOSED"
+    ? "This installation is closed." : "The installation stage changed. Refresh the installation before trying again."), { data: { code } });
+  const closedText = es ? /está cerrada/ : /is closed/;
+  const stageText = es ? /etapa de instalación cambió/ : /stage changed/;
+  const fieldService = { id: 8, name: "Field service", billingUnit: "UNIT", availableForField: true };
+  test(locale + " completed work stays read-only with zero deposit or inconsistent stages and keeps permit and payment access", () => {
+    const render = detailRenderer({ userId: 4, locale, services: [fieldService] }, {});
+    const installed = { ...pending.estimate, order: { id: 1, status: { name: "Installed" } } };
+    for (const patch of [{ status: "COMPLETED" }, { status: "IN_PROGRESS", completedAt },
+      { status: "QUOTE_DRAFT", estimate: installed }, { status: "MEASUREMENT_SCHEDULING", completedAt }]) {
+      for (const status of ["DRAFT", "PENDING_ADMIN_APPROVAL", "PENDING_CUSTOMER_APPROVAL"]) {
+        const initialJob = { ...pending, ...patch, appointments: [proposed], paymentSchedule: { balance: "50" },
+          depositAmountSnapshot: 0, canCancelPaidInstallation: true, permit: { ...permit, status: "APPROVED", cityFee: 42 },
+          quotes: [{ ...quote, status, lines: [{ id: 9, canRemove: true }] }] };
+        for (const userRole of ["admin", "operator", "dealer", "client"]) {
+          const nodes = render({ initialJob, userRole });
+          assertNoCancellation(nodes);
+          assert.ok(!decisionButton(nodes) && !decisionButton(nodes, false));
+          assert.equal(nodes.find(n => n?.type === "InstallationQuoteTable").props.renderAction, undefined);
+          assert.doesNotMatch(text(nodes), /Add opening|Agregar abertura|Add additional service|Agregar un servicio|Recalculate|Recalcular|Submit quote|Enviar cotización|Add Piece|Agregar pieza|Mark Installed|Marcar como instalada/i);
+          assert.equal(flow.schedulableAppointmentType(initialJob), null);
+          assert.equal(Boolean(savePermit(nodes)), ["admin", "operator"].includes(userRole));
+          assert.equal(nodes.some(n => n?.type === "PaymentScheduleView"), userRole === "admin");
+          assert.ok(nodes.includes("$297.00"));
+        }
+      }
+    }
+  });
+
+  test(locale + " a closed job refresh discards both piece editors across later refreshes", () => {
+    for (const editor of ["add", "replace"]) {
+      const { job, render, calls } = measurementView();
+      const modal = nodes => nodes.some(n => n?.type === "PieceModal");
+      if (editor === "add") action(render(), es ? "Agregar pieza" : "Add Piece").props.onClick();
+      else action(render().editor, replaceLabel).props.onClick();
+      assert.ok(modal(render()));
+      assert.ok(!modal(render({ initialJob: { ...job, completedAt } })));
+      assert.ok(!modal(render({ initialJob: { ...job } })));
+      assert.equal(calls.length, 0);
+    }
+  });
+
+  test(locale + " an unreviewed quote blocks starting and completing installation while keeping submission and payment details", () => {
+    const render = detailRenderer({ userId: 4, userRole: "admin", locale }, {});
+    for (const status of ["SCHEDULED", "IN_PROGRESS"]) {
+      const job = { ...paidInstallation({ order: true, status }), depositAmountSnapshot: 250, paymentSchedule: { balance: 100 } };
+      const advance = status === "SCHEDULED" ? (es ? "Iniciar instalación" : "Start installation")
+        : (es ? "Marcar como instalada" : "Mark Installed");
+      for (const state of ["DRAFT", "PENDING_ADMIN_APPROVAL", "PENDING_CUSTOMER_APPROVAL", "APPROVED"]) {
+        const initialJob = { ...job, quoteReviewToken: "review", quotes: [{ ...quote, status: state }] };
+        const nodes = render({ initialJob });
+        assert.equal(Boolean(action(nodes, advance)), state === "APPROVED");
+        assert.equal(Boolean(action(nodes, es ? "Enviar cotización" : "Submit quote")), state === "DRAFT");
+        assert.equal(Boolean(decisionButton(nodes)), state.startsWith("PENDING_"));
+        assert.ok(nodes.some(n => n?.type === "PaymentScheduleView"));
+      }
+    }
+  });
+
+  test(locale + " stale field work stops immediately and refreshes once while legitimate in-progress work stays available", async () => {
+    const initialJob = { ...paidInstallation({ order: true, status: "IN_PROGRESS" }), quotes: [{ ...quote, status: "APPROVED" }] };
+    const add = nodes => action(nodes, es ? "Agregar servicio" : "Add service");
+    const complete = nodes => action(nodes, es ? "Marcar como instalada" : "Mark Installed");
+    for (const operation of ["service", "complete"]) {
+      const errors = [];
+      let calls = 0, refreshes = 0;
+      const stale = async () => { calls++; throw stageError(operation === "service" ? "INSTALLATION_CLOSED" : "INSTALLATION_STAGE_CHANGED"); };
+      const render = detailRenderer({ initialJob, userRole: "admin", userId: 2, locale, services: [fieldService] },
+        { addInstallationLine: stale, completeInstallation: stale }, { refresh: () => refreshes++, onError: error => errors.push(error) });
+      render().find(n => n?.type === "Select").props.onValueChange("8");
+      assert.equal(add(render()).props.disabled, false);
+      assert.equal(complete(render()).props.disabled, false);
+      await (operation === "service" ? add : complete)(render()).props.onClick();
+      assert.deepEqual([calls, refreshes, errors.length], [1, 1, 1]);
+      assert.match(errors[0], operation === "service" ? closedText : stageText);
+      assert.ok(!add(render()) && !complete(render()));
+      assert.ok(!add(render({ initialJob: { ...initialJob, completedAt } })));
+    }
+  });
+
+  test(locale + " completed work blocks stale decisions in the detail, estimate and order without retrying", async () => {
+    for (const view of ["admin", "owner", "estimate", "order"]) {
+      const initialJob = pendingFor(view);
+      const errors = [];
+      let reads = 0, posts = 0, refreshes = 0;
+      const stale = async () => { posts++; throw stageError("INSTALLATION_CLOSED"); };
+      const render = quoteRenderer(view, initialJob, {
+        getEstimateInstallation: async () => ++reads === 1 ? initialJob : { ...initialJob, completedAt },
+        decideInstallationQuoteAsAdmin: stale, decideInstallationQuoteAsCustomer: stale,
+      }, { refresh: () => refreshes++, onError: message => errors.push(message) });
+      render();
+      await new Promise(resolve => setImmediate(resolve));
+      await decisionButton(render()).props.onClick();
+      assert.equal(posts, 1);
+      assert.equal(reads + refreshes, view === "estimate" ? 2 : 1);
+      assert.match(errors[0], closedText);
+      assert.ok(!decisionButton(render()) && !decisionButton(render(), false));
+      assert.ok(!decisionButton(render({ initialJob: { ...initialJob, completedAt } })));
+    }
+    const order = quoteRenderer("order", pending, {});
+    assert.ok(!decisionButton(order({ order: { status: { name: "Installed" }, estimate: pending.estimate } })));
+  });
+
+  test(locale + " a stage change closes stale cancellation controls and refreshes without another cancellation", async () => {
+    const initialJob = paidInstallation({ allowed: true });
+    let calls = 0, refreshes = 0;
+    const errors = [];
+    const render = detailRenderer({ initialJob, userId: 2, userRole: "admin", locale },
+      { cancelInstallation: async () => { calls++; throw stageError("INSTALLATION_STAGE_CHANGED"); } },
+      { refresh: () => refreshes++, onError: message => errors.push(message) });
+    button(render()).props.onClick();
+    await dialog(render()).props.onConfirm();
+    assert.deepEqual([calls, refreshes, errors.length], [1, 1, 1]);
+    assert.match(errors[0], stageText);
+    assertNoCancellation(render());
+    assertNoCancellation(render({ initialJob: { ...initialJob, completedAt } }));
+  });
+
   test(locale + " stale admin and owner quote decisions refresh once and cannot reopen the installation", async () => {
     for (const view of ["admin", "owner", "estimate", "order"]) {
       const initialJob = pendingFor(view);
