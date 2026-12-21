@@ -114,11 +114,21 @@ export const deliveryStatusEs: Record<DeliveryStatus, string> = {
   CANCELED: "Cancelada",
 };
 
+const selectionChanged = "The order delivery selection changed. Refresh the order and review delivery again.";
+const installationUnavailable = "This delivery type requires an active installation order that has reached Preparing for pickup.";
+
+export function isInstallationDeliveryConflict(error: unknown) {
+  return error instanceof Error && "status" in error && (
+    (error.status === 409 && error.message === selectionChanged) ||
+    (error.status === 400 && error.message === installationUnavailable)
+  );
+}
+
 const spanishErrors = new Map(Object.entries({
   ...spanish,
   "The accepted delivery selection changed. Refresh the order and review delivery again.": "La entrega aceptada cambió. Actualiza la orden y vuelve a revisarla.",
   "The request differs from the accepted delivery. Review and confirm a new delivery quote.": "La solicitud difiere de la entrega aceptada. Revisa y confirma una nueva cotización de entrega.",
-  "The order delivery selection changed. Refresh the order and review delivery again.": "La opción de entrega de la orden cambió. Actualiza la orden y vuelve a revisarla.",
+  [selectionChanged]: "La opción de entrega de la orden cambió. Actualiza la orden y vuelve a revisarla.",
   "The order delivery selection changed. Refresh the order and review pickup again.": "La opción de entrega de la orden cambió. Actualiza la orden y vuelve a revisar la recogida.",
   "Review the delivery destination and updated price before confirming.": "Revisa el destino de entrega y el precio actualizado antes de confirmar.",
   "Delivery route calculation is temporarily unavailable. Please contact support.": "Por el momento no podemos calcular la ruta de entrega. Contacta a soporte.",
@@ -150,7 +160,7 @@ const spanishErrors = new Map(Object.entries({
   "An internal reason is required for a special delivery charge.": "Ingresa un motivo interno para el cargo especial de entrega.",
   "Delivery can be selected only after the order reaches Preparing for pickup.": "Podrás elegir la entrega cuando la orden esté en preparación para la recogida.",
   "This order includes delivery with installation. Use an admin override or a separate pre-delivery instead.": "La orden incluye la entrega con la instalación. Registra una excepción administrativa o una entrega anticipada por separado.",
-  "This delivery type requires an active installation order that has reached Preparing for pickup.": "Este tipo de entrega requiere una instalación activa y una orden en preparación para la recogida.",
+  [installationUnavailable]: "Este tipo de entrega requiere una instalación activa y una orden en preparación para la recogida.",
   "Redelivery can be charged only after the original delivery.": "Solo se puede cobrar una nueva entrega después de la original.",
   "An active pickup/delivery choice already exists for this order.": "La orden ya tiene una opción activa de recogida o entrega.",
   "Configure Warehouse & Delivery before calculating delivery.": "Configura el almacén y la entrega antes de calcular el cargo.",

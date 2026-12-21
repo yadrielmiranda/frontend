@@ -9,7 +9,7 @@ import { isApiError } from "@/app/api/_base";
 import { usePortalLanguage } from "@/contexts/PortalLanguageContext";
 import { canceledQuoteMessage, installationStageConflict, isCanceledQuoteError, isUpdatedQuoteError } from "@/lib/estimate-action-language";
 import { useQuoteReview } from "@/lib/use-quote-review";
-import { canceledPermitMessage, installationActionError, installationCancellationMessage } from "@/lib/installation-action-language";
+import { canceledPermitMessage, installationActionError, installationCancellationMessage, isStartDeliveryError } from "@/lib/installation-action-language";
 import { pieceFormText } from "@/lib/piece-form-language";
 import { isAdminRole, isOperatorRole } from "@/lib/rbac";
 import { toast } from "sonner";
@@ -1208,7 +1208,7 @@ export function InstallationDetailClient({
       toast.success(typeof success === "function" ? success(result) : success);
     } catch (error) {
       toast.error(installationActionError(locale, error));
-      if (installationStageConflict(error)) {
+      if (installationStageConflict(error) || isStartDeliveryError(error)) {
         refreshStage();
       } else if (isCanceledQuoteError(error) ||
           (isApiError(error) && error.status === 409 && error.message === canceledPermitMessage.en)) {

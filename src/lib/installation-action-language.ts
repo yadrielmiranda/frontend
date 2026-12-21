@@ -46,6 +46,15 @@ export const canceledPermitMessage = {
   es: "Esta instalación fue cancelada. Los datos del permiso son solo de consulta.",
 };
 
+const startDeliveryErrors = new Map([
+  ["The delivery charge must be paid before installation can start.", "Es necesario pagar la entrega antes de iniciar la instalación."],
+  ["The order must be delivered beforehand or assigned to delivery with installation.", "La orden debe estar entregada o tener asignada la entrega con instalación."],
+]);
+
+export function isStartDeliveryError(error: unknown) {
+  return error instanceof Error && "status" in error && error.status === 400 && startDeliveryErrors.has(error.message);
+}
+
 // These messages originate in the installation workflow. Notes and other saved
 // project data are rendered directly and never pass through this lookup.
 const workflowErrors = new Map<string, string>([
@@ -119,8 +128,7 @@ const workflowErrors = new Map<string, string>([
   ["The current appointment has already been accepted. A new date can only be proposed after the project owner requests rescheduling.", "La cita ya fue aceptada. Puedes proponer otra cuando el titular solicite un cambio de fecha."],
   ["Installation requires an accepted schedule before it can start.", "Es necesario aceptar la fecha programada antes de iniciar la instalación."],
   ["The material order is required before installation can start.", "Es necesario crear la orden de materiales antes de iniciar la instalación."],
-  ["The delivery charge must be paid before installation can start.", "Es necesario pagar la entrega antes de iniciar la instalación."],
-  ["The order must be delivered beforehand or assigned to delivery with installation.", "La orden debe estar entregada o tener asignada la entrega con instalación."],
+  ...startDeliveryErrors,
   ["No approved installation quote exists.", "No hay una cotización de instalación aprobada."],
   ["Installation must be fully paid before work can start.", "Es necesario completar el pago de la instalación antes de iniciar el trabajo."],
   ["The company-managed permit must be approved before installation can start.", "El permiso que tramita la empresa debe estar aprobado antes de iniciar la instalación."],

@@ -1098,6 +1098,32 @@ for (const locale of ["en", "es"]) {
     assert.equal(begin(nodes), undefined);
   });
 
+  test(locale + " refreshes a stale installation start after a delivery change without retrying", async () => {
+    const begin = nodes => action(nodes, es ? "Iniciar instalación" : "Start installation");
+    for (const [userRole, message, translated] of [
+      ["admin", "The delivery charge must be paid before installation can start.", "Es necesario pagar la entrega antes de iniciar la instalación."],
+      ["operator", "The order must be delivered beforehand or assigned to delivery with installation.", "La orden debe estar entregada o tener asignada la entrega con instalación."],
+    ]) {
+      const initialJob = paidInstallation({ order: true });
+      const order = { id: 18, status: { name: "Ready to pick up" }, fulfillmentMethod: "INSTALLATION_DELIVERY" };
+      initialJob.estimate.order = order;
+      const errors = [], calls = [];
+      let refreshes = 0;
+      const render = detailRenderer({ initialJob, userId: 4, userRole, locale }, {
+        startInstallation: async id => { calls.push(id); throw Object.assign(new Error(message), { status: 400 }); },
+      }, { refresh: () => refreshes++, onError: error => errors.push(error) });
+      await begin(render()).props.onClick();
+      assert.deepEqual(errors, [es ? translated : message]);
+      assert.equal(refreshes, 1);
+      assert.equal(begin(render()), undefined);
+      const blocked = userRole === "admin" ? { ...initialJob, installationPaymentReadiness: { schedule: false, start: false } }
+        : { ...initialJob, estimate: { ...initialJob.estimate, order: { ...order, fulfillmentMethod: "COMPANY_DELIVERY" } } };
+      assert.equal(begin(render({ initialJob: blocked })), undefined);
+      assert.ok(begin(render({ initialJob: userRole === "admin" ? initialJob : paidInstallation({ order: true }) })));
+      assert.deepEqual(calls, [initialJob.id]);
+    }
+  });
+
   test(locale + " preserves active permit edits, scheduling and start requirements", async () => {
     const initialJob = { ...paidInstallation({ order: true }), paymentSchedule: {}, permit };
     const calls = [];

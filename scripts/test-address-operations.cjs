@@ -808,6 +808,45 @@ test('closed deliveries stay closed, while a separate redelivery can still be sc
   }
 });
 
+test('a stale special installation delivery closes and refreshes the order without retrying the charge', async () => {
+  const base = load('app/api/_base.ts');
+  const order = { id: 41, idEst: 19, user: { ...oldAddress, role: { name: 'client' } }, estimate: { idUser: 7 },
+    fulfillmentMethod: 'INSTALLATION_DELIVERY', status: { name: 'Preparing for pickup' }, deliveries: [] };
+  for (const locale of ['en', 'es']) {
+    const es = locale === 'es';
+    for (const [type, button] of [
+      ['INSTALLATION_OVERRIDE', es ? 'Cobrar entrega con instalación' : 'Charge delivery with installation'],
+      ['PRE_DELIVERY', es ? 'Agregar entrega anticipada por separado' : 'Add separate pre-delivery'],
+    ]) {
+      for (const [status, message, translated] of [
+        [409, 'The order delivery selection changed. Refresh the order and review delivery again.', 'La opción de entrega de la orden cambió. Actualiza la orden y vuelve a revisarla.'],
+        [400, 'This delivery type requires an active installation order that has reached Preparing for pickup.', 'Este tipo de entrega requiere una instalación activa y una orden en preparación para la recogida.'],
+      ]) {
+        let refreshes = 0;
+        const requests = [];
+        const api = load('app/api/orders.api.ts', { './_base': { apiFetch: async (url, init) => {
+          requests.push([url, init.body.type]); throw new base.ApiError(message, status);
+        } } });
+        const h = harness('components/orders/order-delivery-panel.tsx', 'OrderDeliveryPanel',
+          { order, locale, installation: { status: 'SCHEDULED' }, isAdmin: true, isPrivileged: true }, {
+            '@/app/api/orders.api': api,
+            'next/navigation': { useRouter: () => ({ refresh() { refreshes++; } }) },
+          });
+        h.click(button);
+        h.input('delivery-internal-reason', 'Site access');
+        h.click(es ? 'Usar esta dirección' : 'Use this address'); await flush();
+        h.click(es ? 'Calcular cargo de entrega' : 'Calculate delivery charge'); await flush();
+        assert.deepEqual(h.errors, [es ? translated : message]);
+        assert.equal(refreshes, 1);
+        assert.equal(all(h.render(), n => n.props?.id === 'delivery-street').length, 0);
+        h.update({ order: { ...order, status: { name: 'Installation in progress' } }, installation: { status: 'IN_PROGRESS' } });
+        assert.ok(!text(h.render()).includes(button));
+        assert.deepEqual(requests, [['/api/orders/41/deliveries', type]]);
+      }
+    }
+  }
+});
+
 test('schedule and complete refresh once on conflict, keep other dates, and never replay', async () => {
   const base = load('app/api/_base.ts');
   const delivery = { id: 15, sequence: 1, type: 'PRE_DELIVERY', status: 'SCHEDULED', total: '195.00',

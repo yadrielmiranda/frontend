@@ -14,7 +14,7 @@ import {
 import { toast } from "sonner";
 import { isApiError } from "@/app/api/_base";
 import type { CompanyLocale } from "@/components/company/company-content";
-import { deliveryError, deliveryStatusEs, deliveryText } from "@/lib/order-delivery-language";
+import { deliveryError, deliveryStatusEs, deliveryText, isInstallationDeliveryConflict } from "@/lib/order-delivery-language";
 import { hasDeliveryInstallation, requiresInstallationDeliveryReview } from "@/lib/estimate-fulfillment-policy";
 import type {
   DeliveryType,
@@ -229,6 +229,15 @@ export function OrderDeliveryPanel({
     }
   };
 
+  const closeDeliveryForm = () => {
+    addressRevision.current++;
+    confirmation.invalidate();
+    setPendingQuote(null);
+    setFormType(null);
+    setInternalReason("");
+    setTaxable(false);
+  };
+
   const calculateDelivery = async (useAccepted = false) => {
     const type = useAccepted ? "STANDARD" : formType;
     const destination = useAccepted ? acceptedQuote?.destination : address;
@@ -305,7 +314,10 @@ export function OrderDeliveryPanel({
         setPendingQuote({ ...nextQuote, context: quoteContext });
       } else if (!confirmation.handleFinalError(error)) {
         toast.error(deliveryError(locale, error));
-        if (useAccepted) router.refresh();
+        if ((type === "INSTALLATION_OVERRIDE" || type === "PRE_DELIVERY") && isInstallationDeliveryConflict(error)) {
+          closeDeliveryForm();
+          router.refresh();
+        } else if (useAccepted) router.refresh();
       }
     } finally {
       requestInFlight.current = false;
@@ -771,14 +783,7 @@ export function OrderDeliveryPanel({
             <Button
               variant="outline"
               disabled={busy}
-              onClick={() => {
-                addressRevision.current++;
-                confirmation.invalidate();
-                setPendingQuote(null);
-                setFormType(null);
-                setInternalReason("");
-                setTaxable(false);
-              }}
+              onClick={closeDeliveryForm}
             >
               {t("Cancel")}
             </Button>
