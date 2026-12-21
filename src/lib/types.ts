@@ -921,6 +921,7 @@ export interface InstallationJob {
     installationCredited?: string;
   };
   canChangePermitResponsibility?: boolean;
+  permitManagementLocked?: boolean;
   installationPaymentReadiness?: { schedule: boolean; start: boolean };
   paidInstallationCancellationBlock?: PaidInstallationCancellationBlock | null;
   installationDeliveryCancellation?: { deliveryId: number; amount: string; updatedAt: string } | null;

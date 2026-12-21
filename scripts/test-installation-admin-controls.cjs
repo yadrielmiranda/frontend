@@ -48,7 +48,7 @@ const jobFixture = (overrides = {}) => ({ id: 55, status: 'DEPOSIT_PAYMENT_PENDI
 const paymentFixture = (overrides = {}) => ({ id: 82, type: 'INSTALLATION_DEPOSIT', status: 'PENDING',
   baseAmount: 100, paidAt: null, stripeSessionId: null, ...overrides });
 
-async function fixture({ role = 'admin', initialJob = jobFixture(), ...extraProps } = {}) {
+async function fixture({ role = 'admin', initialJob = jobFixture(), api = {}, ...extraProps } = {}) {
   const states = [], refs = [], memos = [], effects = [], errors = [], successes = [], calls = [], commits = [];
   let si = 0, ri = 0, mi = 0, ei = 0, pending = [], dirty = false;
   const props = { estimateId: 103, estimateOwnerId: 20, currentUserId: 99, suggestedAddress: address,
@@ -81,6 +81,7 @@ async function fixture({ role = 'admin', initialJob = jobFixture(), ...extraProp
       },
       cancelInstallation: async id => { calls.push({ kind: 'remove', id }); return null; },
       requestInstallation: async () => { throw new Error('Editing must not create a new installation'); },
+      ...api,
     },
   }).InstallationEstimatePanel;
   const render = () => {
@@ -170,6 +171,104 @@ test('owner retains edit, remove, and existing deposit waiver controls without a
   assert.equal(f.button(removeLabel).props.disabled, false);
   assert.equal(f.hasButton(waiveLabel), true);
 });
+
+const permitGroup = f => f.find(node => node.type === 'RadioGroup').props;
+const submittedJob = jobFixture({ permitManagementLocked: true, permit: { status: 'SUBMITTED' } });
+const pendingJob = jobFixture({ permitManagementLocked: false, permit: { status: 'PAYMENT_PENDING' } });
+async function editInstallation(f) {
+  f.click('Edit installation');
+  f.click('Use this address');
+  await f.settle();
+  assert.equal(permitGroup(f).value, 'COMPANY');
+}
+
+for (const integrated of [true, false]) {
+  test(`dealer can edit services but cannot switch a locked permit or remove installation (${integrated ? 'integrated' : 'legacy'})`, async () => {
+    const initialJob = integrated ? jobFixture({
+      permitManagementLocked: true, permit: { status: 'APPROVED', cityFee: 310 },
+      status: 'MATERIAL_PAYMENT_PENDING', dealerMeasurementsAcceptedAt: '2026-10-27T12:00:00Z',
+      quotes: [{ status: 'APPROVED', approvalReason: 'DEALER_MEASUREMENTS', lines: [] }],
+    }) : submittedJob;
+    const f = await fixture({ role: 'dealer', currentUserId: 20, integrated, initialJob, locale: 'es' });
+    assert.equal(f.hasButton(integrated ? 'Quitar instalación' : 'Quitar la instalación y continuar solo con materiales'), false);
+    assert.match(text(f.render()), /cambiar de gestor/i);
+    f.update({ locale: 'en' });
+    assert.equal(f.hasButton(integrated ? 'Remove installation' : removeLabel), false);
+    assert.match(text(f.render()), /change the permit coordinator/i);
+    await editInstallation(f);
+    assert.equal(permitGroup(f).disabled, true);
+    permitGroup(f).onValueChange('INDEPENDENT');
+    assert.equal(permitGroup(f).value, 'COMPANY');
+    f.control('additional-service-7').props.onCheckedChange(true);
+    f.click('Save installation changes');
+    await f.settle();
+    assert.deepEqual(f.errors, []);
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.calls[0].kind, 'update');
+    assert.equal(f.calls[0].payload.permitRequested, true);
+    assert.equal(f.calls[0].payload.selectedServices[0].serviceId, 7);
+  });
+}
+
+for (const role of ['admin', 'dealer']) {
+  test(`${role} can still change an unlocked permit and remove installation`, async () => {
+    const initialJob = role === 'admin' ? { ...submittedJob, permitManagementLocked: false } : pendingJob;
+    const f = await fixture({ role, currentUserId: role === 'admin' ? 99 : 20, initialJob });
+    assert.equal(f.button(removeLabel).props.disabled, false);
+    await editInstallation(f);
+    assert.ok(!permitGroup(f).disabled);
+    permitGroup(f).onValueChange('INDEPENDENT');
+    f.click('Save installation changes');
+    await f.settle();
+    assert.equal(f.calls[0].payload.permitRequested, false);
+    f.click(removeLabel);
+    await f.click('Remove installation', 'AlertDialogAction');
+    assert.deepEqual(f.calls[1], { kind: 'remove', id: 55 });
+  });
+}
+
+for (const action of ['update', 'remove']) {
+  test(`dealer refreshes the locked permit when submission races with ${action}`, async () => {
+    let current = pendingJob;
+    const conflict = async () => {
+      current = submittedJob;
+      throw Object.assign(new Error('Conflict'), { status: 409, data: { code: 'PERMIT_MANAGEMENT_LOCKED' } });
+    };
+    const updates = [];
+    const f = await fixture({ role: 'dealer', currentUserId: 20, integrated: true, initialJob: current,
+      api: { getEstimateInstallation: async () => current, cancelInstallation: conflict,
+        updateInstallationRequest: async (_, payload) => {
+          updates.push(payload.permitRequested);
+          return updates.length === 1 ? conflict() : current;
+        } } });
+    if (action === 'update') {
+      await editInstallation(f);
+      permitGroup(f).onValueChange('INDEPENDENT');
+      f.control('additional-service-7').props.onCheckedChange(true);
+      f.click('Save installation changes');
+    } else {
+      f.click('Remove installation');
+      await f.click('Remove installation', 'AlertDialogAction');
+    }
+    await f.settle();
+    assert.match(f.errors.at(-1), /permit coordinator/i);
+    assert.deepEqual(f.successes, []);
+    assert.equal(f.commits.at(-1).permitManagementLocked, true);
+    if (action === 'update') {
+      assert.equal(permitGroup(f).value, 'COMPANY');
+      assert.equal(permitGroup(f).disabled, true);
+      assert.equal(f.control('additional-service-7').props.checked, true);
+      f.click('Save installation changes');
+      await f.settle();
+      assert.deepEqual(updates, [false, true]);
+      assert.equal(f.successes.length, 1);
+    } else {
+      assert.equal(f.query(node => node.type === 'AlertDialog'), undefined);
+      assert.equal(f.hasButton('Remove installation'), false);
+      assert.ok(f.hasButton('Edit installation'));
+    }
+  });
+}
 
 test('network assistant retains edit and waiver access but removal stays disabled and guarded', async () => {
   const f = await fixture({ role: 'dealer', canAssist: true });

@@ -74,6 +74,12 @@ const draftText = (value: string | number | null | undefined) =>
 const completeAddress = (value: InstallationAddress) =>
   (["street", "city", "state", "postalCode"] as const).every(key => value[key].trim());
 
+function requestErrorCode(error: unknown) {
+  if (!error || typeof error !== "object" || !("data" in error)) return;
+  const { data } = error;
+  if (data && typeof data === "object" && "code" in data) return data.code;
+}
+
 function additionalServiceDraftFromLine(
   line: InstallationQuoteLine,
 ): AdditionalServiceDraft {
@@ -159,11 +165,16 @@ export function InstallationEstimatePanel({
   const [loading, setLoading] = useState(!initialJob);
   const [busy, setBusy] = useState(false);
   const [showRequest, setShowRequest] = useState(false);
-  const [permitRequested, setPermitRequested] = useState<boolean | null>(null);
+  const [permitChoice, setPermitChoice] = useState<boolean | null>(null);
   const [rows, setRows] = useState<RequestedRow[]>([]);
   const [appointmentResponseNote, setAppointmentResponseNote] = useState("");
   const [staleAppointmentId, setStaleAppointmentId] = useState<number | null>(null);
   const [removeDialogOpen, setRemoveDialogOpen] = useState(false);
+  const permitManagementLocked = job?.permitManagementLocked === true;
+  const permitRequested = permitManagementLocked ? true : permitChoice;
+  const permitLockMessage = spanish
+    ? "La solicitud del permiso ya se presentó. No puedes cambiar de gestor ni quitar la instalación."
+    : "The permit application has been submitted. You can no longer change the permit coordinator or remove the installation.";
 
   const confirmation = useAddressConfirmation({ purpose: "INSTALLATION", address, contextKey: requestContext,
     onAddressChange: next => {
@@ -193,6 +204,7 @@ export function InstallationEstimatePanel({
   const commitJob = useCallback(
     (nextJob: InstallationJob | null) => {
       jobVersion.current++;
+      if (nextJob?.permitManagementLocked) setRemoveDialogOpen(false);
       setJob(nextJob);
       onJobChange?.(nextJob);
     },
@@ -237,7 +249,7 @@ export function InstallationEstimatePanel({
     estimateStatus === "Active" &&
     !canceled &&
     canEditInstallationBeforePayment(job, estimatePayments);
-  const canRemoveBeforePayment = canEditBeforePayment && (isOwner || isAdmin);
+  const canRemoveBeforePayment = canEditBeforePayment && !permitManagementLocked && (isOwner || isAdmin);
   const canConfigureRequest = canRequest || canEditBeforePayment;
 
   useEffect(() => {
@@ -305,7 +317,7 @@ export function InstallationEstimatePanel({
 
   const beginNewRequest = useCallback(() => {
     beginAddress(suggestedAddress);
-    setPermitRequested(null);
+    setPermitChoice(null);
     setRows([]);
     setRequestEditing(true);
   }, [beginAddress, suggestedAddress, setRequestEditing]);
@@ -322,7 +334,7 @@ export function InstallationEstimatePanel({
     const selectedLines = (job.quotes[0]?.lines ?? []).filter(
       (line) => line.isRequestedService ?? line.origin === "USER_SELECTED",
     );
-    setPermitRequested(Boolean(job.permit));
+    setPermitChoice(Boolean(job.permit));
     setRows(
       selectedLines.map((line, index) => ({
         id: index + 1,
@@ -331,6 +343,24 @@ export function InstallationEstimatePanel({
       })),
     );
     setRequestEditing(true);
+  };
+
+  const refreshInstallation = async () => {
+    const version = ++jobVersion.current;
+    try {
+      const current = await getEstimateInstallation(estimateId);
+      if (mounted.current && jobVersion.current === version) commitJob(current);
+    } catch {
+      toast.error(spanish ? "No se pudo actualizar la instalación. Recarga la página." : "Could not refresh the installation. Reload the page.");
+    }
+  };
+
+  const handlePermitLock = async () => {
+    // Keep the server's restriction even if the follow-up read fails.
+    setRemoveDialogOpen(false);
+    setJob(current => current && current.id === job?.id ? { ...current, permitManagementLocked: true } : current);
+    toast.error(permitLockMessage);
+    await refreshInstallation();
   };
 
   const submitRequest = async () => {
@@ -411,8 +441,12 @@ export function InstallationEstimatePanel({
       );
     } catch (error) {
       if (!isCurrent()) return;
-      if (!job && error && typeof error === "object" && "data" in error &&
-          error.data && typeof error.data === "object" && "code" in error.data && error.data.code === "FULFILLMENT_CHANGED") {
+      const code = requestErrorCode(error);
+      if (job && code === "PERMIT_MANAGEMENT_LOCKED") {
+        await handlePermitLock();
+        return;
+      }
+      if (!job && code === "FULFILLMENT_CHANGED") {
         setRequestEditing(false);
         toast.error(spanish
           ? "Ya se eligió una opción para esta cotización. Debes cancelarla antes de solicitar la instalación."
@@ -439,6 +473,10 @@ export function InstallationEstimatePanel({
         ? (spanish ? "Se quitó la instalación." : "Installation removed.")
         : (spanish ? "Se quitó la instalación. La cotización incluye solo materiales." : "Installation removed. The estimate remains material only."));
     } catch (error) {
+      if (requestErrorCode(error) === "PERMIT_MANAGEMENT_LOCKED") {
+        await handlePermitLock();
+        return;
+      }
       toast.error(estimateActionError(locale, error, spanish ? "No se pudo quitar la instalación." : "Could not remove the installation."));
     } finally {
       setBusy(false);
@@ -543,15 +581,16 @@ export function InstallationEstimatePanel({
                 )}
                 <p className="text-xs text-muted-foreground">{spanish ? "Verificaremos la disponibilidad y el precio de la instalación para esta dirección." : "Availability and pricing will be verified for this address."}</p>
               </fieldset>
-              <fieldset disabled={busy} className="space-y-3">
+              <fieldset disabled={busy || permitManagementLocked} className="space-y-3">
                 <legend className="font-semibold">{spanish ? "Gestión del permiso" : "Permit coordination"}</legend>
                 <p className="text-sm text-muted-foreground">
-                  {spanish
+                  {permitManagementLocked ? permitLockMessage : spanish
                     ? "Elige quién gestionará el permiso de instalación. Debes seleccionar una opción."
                     : "Select the permit management option for this installation. One option is required."}
                 </p>
 
                 <RadioGroup
+                  disabled={permitManagementLocked}
                   value={
                     permitRequested === null
                       ? undefined
@@ -559,11 +598,11 @@ export function InstallationEstimatePanel({
                         ? "COMPANY"
                         : "INDEPENDENT"
                   }
-                  onValueChange={(value) =>
-                    setPermitRequested(value === "COMPANY")
-                  }
+                  onValueChange={(value) => {
+                    if (!permitManagementLocked) setPermitChoice(value === "COMPANY");
+                  }}
                   aria-label={spanish ? "Responsable de gestionar el permiso" : "Permit coordination responsibility"}
-                  className="gap-3"
+                  className={permitManagementLocked ? "pointer-events-none gap-3" : "gap-3"}
                 >
                   <label
                     htmlFor="permit-independent-provider"
@@ -829,15 +868,6 @@ export function InstallationEstimatePanel({
       appointment.type === "REMEASUREMENT" &&
       (appointment.status === "ACCEPTED" || appointment.status === "COMPLETED"),
   );
-  const refreshInstallation = async () => {
-    const version = ++jobVersion.current;
-    try {
-      const current = await getEstimateInstallation(estimateId);
-      if (mounted.current && jobVersion.current === version) commitJob(current);
-    } catch {
-      toast.error(spanish ? "No se pudo actualizar la instalación. Recarga la página." : "Could not refresh the installation. Reload the page.");
-    }
-  };
   const decide = async (decision: "APPROVED" | "REJECTED") => {
     if (busy || canceled || !review.token) return;
     setBusy(true);
@@ -984,7 +1014,7 @@ export function InstallationEstimatePanel({
         {canEditBeforePayment && (
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
             <p className="mb-3 text-sm text-slate-600">
-              {integrated
+              {permitManagementLocked ? permitLockMessage : integrated
                 ? (spanish ? "La instalación incluye la entrega. Puedes editar la solicitud antes de pagar." : "Installation includes delivery. You can edit the request before paying.")
                 : (spanish ? "Antes de pagar, puedes editar la solicitud de instalación o quitarla y continuar solo con materiales." : "Before starting payment, you can edit the installation request or remove it and continue with material only.")}
             </p>
@@ -999,7 +1029,7 @@ export function InstallationEstimatePanel({
                 <Pencil className="h-4 w-4" />
                 {spanish ? "Editar instalación" : "Edit installation"}
               </Button>
-              {(!integrated || canRemoveBeforePayment) && <Button
+              {!permitManagementLocked && (!integrated || canRemoveBeforePayment) && <Button
                 type="button"
                 variant="outline"
                 className="border-red-200 bg-red-50 text-red-700 hover:border-red-300 hover:bg-red-100 hover:text-red-800"
