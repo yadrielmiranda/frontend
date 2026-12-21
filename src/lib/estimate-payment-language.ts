@@ -2,6 +2,7 @@ import type { CompanyLocale } from "@/components/company/company-content";
 import type { PaymentType } from "@/lib/types";
 
 const spanishMethods = new Map([
+  ["Account credit", "Crédito de la cuenta"],
   ["CARD", "Tarjeta"],
   ["Card", "Tarjeta"],
   ["BANK", "Banco"],
@@ -46,6 +47,14 @@ const spanish = {
   "Advance payment": "Pago anticipado",
   "Next payment": "Próximo pago",
   "Payment total": "Total del pago",
+  "Card total": "Total a pagar con tarjeta",
+  "Use account credit": "Usar crédito de la cuenta",
+  "Available credit": "Crédito disponible",
+  "Amount before credit": "Importe antes del crédito",
+  "Account credit applied": "Crédito de la cuenta aplicado",
+  "Pay with account credit": "Pagar con crédito de la cuenta",
+  "Confirming payment...": "Confirmando el pago…",
+  "No card payment required.": "No se requiere pago con tarjeta.",
   "Payment amount": "Importe del pago",
   "Due now": "Por pagar ahora",
   "I understand and accept the non-refundable deposit terms": "Entiendo y acepto las condiciones del depósito no reembolsable",

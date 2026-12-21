@@ -300,6 +300,7 @@ export function OrderDetails({
       ) : null}
 
       {<EstimatePaymentCard
+        isAdmin={isAdmin}
         customerChargesSummary={installation?.customerChargesSummary ?? order.estimate.customerChargesSummary}
         estimateId={order.idEst} estimateOwnerId={order.userId} ownerRole={order.user.role.name}
         estimateStatus="Ordered" order={order} materialPayments={order.estimate.payments ?? []}

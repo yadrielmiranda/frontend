@@ -19,7 +19,7 @@ export function previewCustomPayment(schedule: PaymentSchedule | null | undefine
     : amountCents == null || amountCents <= 0 ? "Enter an amount greater than zero with up to two decimal places."
     : amountCents > maximum! ? "The amount cannot exceed the outstanding project balance." : null;
   const allocations: CustomPaymentAllocation[] = [];
-  if (!error && quote && Number(quote.baseAmount) === Number(input)) {
+  if (!error && quote && Number(quote.amountBeforeCredit ?? quote.baseAmount) === Number(input)) {
     for (const item of quote.items) {
       const row = schedule?.rows.find(row => row.sequence === item.sequence);
       if (item.type !== "INSTALLMENT" || !row || !schedule?.fullBalance?.sequences.includes(item.sequence)) break;

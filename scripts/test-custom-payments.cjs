@@ -228,7 +228,7 @@ test('a parent can check out the due installment on a child order while a custom
   assert.equal(parent.all(parent.render(), node => node.props?.id === 'estimate-payment').length, 1);
   button.props.onClick(); await flush();
   assert.deepEqual(parent.requests, [[17, 'INSTALLMENT', undefined, undefined, undefined, undefined, [2], undefined, undefined,
-    undefined, parent.preview().quote.confirmation]]);
+    undefined, parent.preview().quote.confirmation, undefined]]);
   parent.close();
 
   const full = fixture('portal', { ...props, currentUserId: 7, dealerNetwork: { billingAccountId: 7, payerType: 'ACCOUNT_OWNER', canPay: true } });
@@ -251,6 +251,139 @@ test('a parent can check out the due installment on a child order while a custom
 test('8000 pays 5320.64 first and 2679.36 next, leaving 2641.27', () => {
   const preview = quotedPayment(schedule(), '8000'); assert.equal(preview.valid, true);
   assert.deepEqual(preview.allocations.map(item => [item.row.sequence, item.amount, item.remaining]), [[1, 5320.64, 0], [2, 2679.36, 2641.27]]);
+});
+
+const creditToggle = f => f.all(f.render(), node => node.props?.id === 'apply-account-credit')[0];
+const creditPlan = schedule([row(1, 'ORDER', '100.00', 'DUE'), row(2, 'RELEASE', '100.00')]);
+const offered = { ...mockPaymentQuote({ sequences: [1] }, { schedule: creditPlan }), accountCreditAvailable: '42.59' };
+const applied = { ...offered, amountBeforeCredit: '100.00', accountCreditApplied: '42.59', baseAmount: '57.41',
+  surchargePercent: '3.0000', surchargeAmount: '1.72', totalAmount: '59.13', confirmation: 'credit-confirmation' };
+test('private billing account opts in, sees the server card portion and pays the original installment with the quoted credit', async () => {
+  const f = fixture('portal', { currentUserId: 7, dealerNetwork: { billingAccountId: 7, canPay: true, payerType: 'ACCOUNT_OWNER' },
+    paymentSchedule: creditPlan, serverQuote: offered, canRecordManualPayment: false, order: { id: 7 }, estimateStatus: 'Ordered' });
+  assert.equal(creditToggle(f).props.checked, false);
+  assert.match(f.text(f.render()), /Use account creditAvailable credit \$42.59/);
+  assert.equal(f.preview().request.applyAccountCredit, undefined);
+  creditToggle(f).props.onCheckedChange(true);
+  f.update({ serverQuote: null });
+  assert.equal(creditToggle(f).props.checked, true);
+  assert.equal(f.preview().request.applyAccountCredit, true);
+  assert.equal(f.button('Pay next installment').props.disabled, true);
+  f.button('Pay next installment').props.onClick(); await flush();
+  assert.equal(f.requests.length, 0);
+  f.update({ serverQuote: applied });
+  assert.match(f.text(f.render()), /Card total\$59.13.*Amount before credit\$100.00.*Account credit applied−\$42.59/);
+  assert.equal(f.all(f.render(), n => n.type === 'CardBreakdown')[0].props.breakdown, applied);
+  f.setLanguage('es');
+  assert.match(f.text(f.render()), /Total a pagar con tarjeta\$59.13.*Crédito de la cuenta aplicado−\$42.59/);
+  f.button('Pagar la próxima cuota').props.onClick(); await flush();
+  assert.deepEqual(f.requests[0].slice(6), [[1], undefined, undefined, undefined, 'credit-confirmation', true]);
+  f.close();
+});
+test('full credit on legacy material and on installments still requires client acceptance and fulfillment before checkout', async () => {
+  for (const legacy of [false, true]) {
+    const quote = { ...offered, accountCreditAvailable: legacy ? '120.00' : '100.00',
+      items: legacy ? [{ type: 'MATERIAL', sequence: 1, baseAmount: '100.00', remaining: '0.00' }] : offered.items };
+    const f = fixture('portal', { ownerRole: 'client', clientOwner: true, canRecordManualPayment: false,
+      paymentSchedule: legacy ? null : creditPlan, serverQuote: quote, materialAmount: 100, hasSavedProfileAddress: true,
+      fulfillmentState: { data: { eligible: true, choice: 'PICKUP', revision: 'picked' } } });
+    creditToggle(f).props.onCheckedChange(true);
+    f.update({ serverQuote: { ...quote, confirmation: 'covered', amountBeforeCredit: '100.00',
+      accountCreditApplied: '100.00', baseAmount: '0.00', totalAmount: '0.00' } });
+    assert.match(f.text(f.render()), /Card total\$0.00.*No card payment required/);
+    assert.equal(f.button('Accept terms to continue').props.disabled, true);
+    f.button('Accept terms to continue').props.onClick(); await flush();
+    assert.equal(f.requests.length, 0);
+    f.all(f.render(), node => node.props?.id === 'material-acceptance')[0].props.onCheckedChange(true);
+    f.update({ fulfillmentState: { data: { eligible: true, choice: null, revision: 'picked' } } });
+    assert.equal(f.button('Pay with account credit').props.disabled, true);
+    f.update({ fulfillmentState: { data: { eligible: true, choice: 'PICKUP', revision: 'picked' } } });
+    assert.equal(f.button('Pay with account credit').props.disabled, false);
+    f.button('Pay with account credit').props.onClick(); await flush();
+    assert.equal(f.requests[0][1], legacy ? 'MATERIAL' : 'INSTALLMENT');
+    assert.equal(f.requests[0][4], true);
+    assert.deepEqual(f.requests[0].slice(9), ['picked', 'covered', true]);
+    f.close();
+  }
+});
+test('shows capped credit separately from available credit and leaves the server minimum card charge intact', async () => {
+  const f = fixture('portal', { paymentSchedule: creditPlan, serverQuote: { ...offered, accountCreditAvailable: '99.99' } });
+  creditToggle(f).props.onCheckedChange(true);
+  f.update({ serverQuote: { ...applied, accountCreditAvailable: '99.99', accountCreditApplied: '99.50',
+    baseAmount: '0.50', surchargeAmount: '0.02', totalAmount: '0.52' } });
+  assert.match(f.text(f.render()), /Card total\$0.52.*Available credit \$99.99.*Account credit applied−\$99.50/);
+  creditToggle(f).props.onCheckedChange(false);
+  f.update({ serverQuote: { ...offered, accountCreditAvailable: undefined } });
+  assert.equal(creditToggle(f), undefined);
+  f.button('Pay next installment').props.onClick(); await flush();
+  assert.equal(f.requests[0][11], undefined);
+  f.close();
+});
+test('custom payment keeps the gross amount and allocations, clears credit on edits and never discounts the manual dialog', async () => {
+  const f = fixture('portal', { paymentSchedule: creditPlan });
+  f.button('Pay another amount').props.onClick();
+  f.input('Custom payment amount', '125');
+  const custom = { ...mockPaymentQuote({ customAmount: 125 }, { schedule: creditPlan }), accountCreditAvailable: '42.59' };
+  f.update({ serverQuote: custom });
+  creditToggle(f).props.onCheckedChange(true);
+  const withCredit = { ...custom, amountBeforeCredit: '125.00', accountCreditApplied: '42.59',
+    baseAmount: '82.41', totalAmount: '82.41', confirmation: 'custom-credit' };
+  f.update({ serverQuote: withCredit });
+  assert.match(f.text(f.render()), /Card total\$82.41.*\$100.00.*\$25.00.*\$75.00/);
+  assert.equal(manualProps(f).amount, 125);
+  f.input('Custom payment amount', '126');
+  f.update({ serverQuote: null }); f.render();
+  assert.equal(f.preview().request.applyAccountCredit, undefined);
+  f.input('Custom payment amount', '125');
+  f.update({ serverQuote: custom });
+  assert.equal(creditToggle(f).props.checked, false);
+  creditToggle(f).props.onCheckedChange(true);
+  f.update({ serverQuote: withCredit });
+  f.button('Continue to payment').props.onClick(); await flush();
+  assert.deepEqual(f.requests[0].slice(8), [{ customAmount: 125, expectedBalance: 200 }, undefined, 'custom-credit', true]);
+  f.close();
+});
+test('full balance with a City Fee keeps the required acceptance when other installments are covered by credit', async () => {
+  const plan = schedule([row(1, 'ORDER', '100.00', 'DUE'), row(101, 'ORDER', '5.00', 'DUE', { kind: 'CITY_FEE' })]);
+  const full = { ...mockPaymentQuote({ payFullBalance: true }, { schedule: plan }), accountCreditAvailable: '200.00' };
+  const f = fixture('portal', { paymentSchedule: plan, serverQuote: full, canRecordManualPayment: false });
+  f.button('Pay full balance').props.onClick();
+  creditToggle(f).props.onCheckedChange(true);
+  f.update({ serverQuote: { ...full, amountBeforeCredit: '105.00', accountCreditApplied: '100.00',
+    baseAmount: '5.00', totalAmount: '5.00', confirmation: 'credit-and-city' } });
+  assert.equal(f.button('Continue to payment').props.disabled, true);
+  f.all(f.render(), node => node.type === 'Checkbox' && !node.props.id)[0].props.onCheckedChange(true);
+  assert.equal(f.button('Continue to payment').props.disabled, false);
+  f.button('Continue to payment').props.onClick(); await flush();
+  assert.equal(f.requests[0][5], true);
+  assert.deepEqual(f.requests[0].slice(7), [{ payFullBalance: true, expectedBalance: 105 }, undefined, undefined, 'credit-and-city', true]);
+  f.close();
+});
+test('active or expired checkout resumes the saved card amount without a second credit request', async () => {
+  for (const expired of [false, true]) {
+    const f = fixture('portal', { paymentSchedule: creditPlan, serverQuote: { ...applied, checkoutStarted: true },
+      firstPaymentExpiresAt: expired ? '2020-01-01T00:00:00Z' : null,
+      materialPayments: [{ type: 'INSTALLMENT', sequence: 1, status: 'PENDING', stripeSessionId: 'open' }] });
+    assert.equal(creditToggle(f), undefined);
+    assert.match(f.text(f.render()), /Card total\$59.13.*Account credit applied−\$42.59/);
+    f.button('Resume payment').props.onClick(); await flush();
+    assert.deepEqual(f.requests[0].slice(6), [[1], undefined, undefined, undefined, 'credit-confirmation', undefined]);
+    f.close();
+  }
+});
+test('no account credit is offered for internal dealer links, manual reviewers, non-paying subdealers, or deposits', () => {
+  for (const props of [
+    { dealerMode: 'INTERNAL' },
+    { currentUserId: 9 },
+    { dealerNetwork: { canPay: false, billingAccountId: 9, payerType: 'ACCOUNT_OWNER' } },
+    { installationJob: { status: 'DEPOSIT_PAYMENT_PENDING', payments: [], quotes: [] } },
+  ]) {
+    const f = fixture('portal', { ...props, paymentSchedule: creditPlan, serverQuote: offered });
+    assert.equal(creditToggle(f), undefined);
+    assert.doesNotMatch(f.text(f.render()), /Available credit|Use account credit|42\.59/);
+    assert.equal(f.preview().request.applyAccountCredit, undefined);
+    f.close();
+  }
 });
 test('a second payment applies to the remaining balance without counting the first receipt twice', () => {
   const next = schedule([row(1, 'ORDER', '0', 'PAID'), row(2, 'RELEASE', '2641.27')]);
@@ -362,7 +495,7 @@ test('portal language updates the next payment, keeps checked material terms and
     requests.push(f.requests[0]); f.close();
   }
   assert.deepEqual(requests[0], [17, 'INSTALLMENT', undefined, undefined, true, undefined, [1], undefined, undefined,
-    undefined, mockPaymentQuote({ sequences: [1] }, { schedule: plan }).confirmation]);
+    undefined, mockPaymentQuote({ sequences: [1] }, { schedule: plan }).confirmation, undefined]);
   assert.deepEqual(requests[1], requests[0]);
   assert.equal(plan.next.title, title); assert.equal(plan.next.description, description);
 });
@@ -850,6 +983,7 @@ test('API wrappers carry the new request through authenticated, public and manua
     confirmedItems: [{ sequence: 1, amountCents: 532064 }, { sequence: 2, amountCents: 267936 }] };
   await api.recordManualPayment({ estimateId: 17, type: 'INSTALLMENT', method: 'CHECK', fundsVerified: true, reference: 'test', ...custom, ...confirmation });
   for (const [url, body] of calls) {
+    assert.equal('applyAccountCredit' in body, false);
     const manual = url === '/api/payments/manual';
     assert.equal(body.confirmation, manual ? undefined : cardConfirmation);
     assert.equal(body.confirmedAmountCents, manual ? confirmation.confirmedAmountCents : undefined);
@@ -857,6 +991,10 @@ test('API wrappers carry the new request through authenticated, public and manua
   }
   for (const [, body] of calls) { assert.equal(body.customAmount, 8000); assert.equal(body.expectedBalance, 10641.27);
     for (const field of ['sequence', 'sequences', 'items', 'payFullBalance']) assert.equal(body[field], undefined); }
+  await api.createCheckoutSession(17, 'INSTALLMENT', undefined, undefined, undefined, undefined, undefined, undefined, custom, undefined, cardConfirmation, true);
+  assert.equal(calls.at(-1)[0], '/api/payments/checkout-session');
+  assert.equal(calls.at(-1)[1].applyAccountCredit, true);
+  assert.equal(calls.at(-1)[1].confirmation, cardConfirmation);
 });
 test('a captured initial partial payment completes success UI without waiting for an order', async () => {
   const oldInterval = global.setInterval, oldTimeout = global.setTimeout;

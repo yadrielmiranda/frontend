@@ -1830,6 +1830,8 @@ export function EstimateForm({
         )}
         {canViewInstallation && isEditMode && estimate && currentUserId && (
           <EstimatePaymentCard
+            isAdmin={isAdminRole(role)}
+            onBalanceChange={() => { void refreshDiscountData(previewTax).catch(() => undefined); }}
             separateDelivery={fulfillmentSummary?.choice === "DELIVERY" && !financialInstallationActive}
             fulfillmentState={fulfillment.state ? { ...fulfillment.state,
               saving: fulfillment.state.saving || fulfillmentReviewPending || (integratedFulfillment && isInstallationRequestEditing),

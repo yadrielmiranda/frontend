@@ -27,6 +27,10 @@ export type CancelCheckoutSessionResponse = {
 export type PublicPaymentSelection = { type: PaymentType; sequence: number };
 export type PaymentQuote = {
   baseAmount: string;
+  /** Private checkout only. Item allocations include credit, baseAmount is the card portion. */
+  amountBeforeCredit?: string;
+  accountCreditAvailable?: string;
+  accountCreditApplied?: string;
   surchargePercent: string;
   surchargeAmount: string;
   totalAmount: string;
@@ -42,7 +46,7 @@ export type PaymentQuoteRequest = {
 } & (
   | { token: string; items?: PublicPaymentSelection[] }
   | { estimateId: number; type: PaymentType; sequence?: number; sequences?: number[];
-      payFullBalance?: boolean; manual?: boolean; resumeSequence?: number }
+      payFullBalance?: boolean; manual?: boolean; resumeSequence?: number; applyAccountCredit?: boolean }
 );
 
 export function previewPayment(request: PaymentQuoteRequest) {
@@ -122,6 +126,7 @@ export function createCheckoutSession(
   customPayment?: CustomAmountRequest,
   fulfillmentRevision?: string,
   confirmation?: string,
+  applyAccountCredit?: boolean,
 ) {
   return apiFetch<CheckoutSessionResponse>("/api/payments/checkout-session", {
     method: "POST",
@@ -137,6 +142,7 @@ export function createCheckoutSession(
       ...customPayment,
       fulfillmentRevision,
       confirmation,
+      ...(applyAccountCredit && { applyAccountCredit: true }),
     },
   });
 }
@@ -233,6 +239,7 @@ export function approveEstimateOrder(estimateId: number) {
 export type PaymentHistoryData = {
   canReview: boolean;
   reviewPending: boolean;
+  creditApplied?: string;
   receipts: Array<{ id: number; title: string; amount: string; principal: string; fee: string; method: string; paidAt: string; refunded: string }>;
   refunds: Array<{ id: string; amount: string; approvedReduction: string; status: string; createdAt: string; reviewedAt: string | null; note?: string | null;
     allocations: Array<{ id: number; title: string; amount: string; principal: string; creditAmount: string }> }>;

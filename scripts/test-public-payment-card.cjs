@@ -233,6 +233,26 @@ test('payment quote hook debounces custom amounts, discards stale results, retri
   advance(0); calls[4].resolve(malformed); await flush();
   assert.equal(render(privateRequest, 'invalid').quote, null);
   assert.ok(render(privateRequest, 'invalid').error);
+  const creditRequest = { ...privateRequest, applyAccountCredit: true };
+  const applied = { ...current, accountCreditApplied: '42.59', amountBeforeCredit: '50.00',
+    baseAmount: '7.41', totalAmount: '7.41' };
+  for (const [request, quote, valid] of [
+    [creditRequest, current, false], // Never silently fall back to charging the full amount.
+    [privateRequest, applied, false],
+    [creditRequest, { ...applied, accountCreditApplied: 'NaN' }, false],
+    [creditRequest, { ...applied, amountBeforeCredit: undefined }, false],
+    [creditRequest, applied, true],
+    [privateRequest, { ...applied, checkoutStarted: true }, true],
+    [{ ...privateRequest, manual: true }, { ...applied, checkoutStarted: true }, false],
+    [{ token: 'public-test' }, { ...applied, checkoutStarted: true }, false],
+  ]) {
+    const revision = String(calls.length);
+    assert.equal(render(request, revision).quote, null);
+    advance(0);
+    calls.at(-1).resolve(quote); await flush();
+    assert.equal(render(request, revision).quote, valid ? quote : null);
+    assert.equal(Boolean(render(request, revision).error), !valid);
+  }
   assert.equal(render(null).quote, null);
   assert.equal(render(privateRequest, 'new').quote, null);
   cleanup?.();

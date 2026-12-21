@@ -24,7 +24,10 @@ const mocks = {
     deleteEstimate: async id => { mutations.push({ action: 'delete', id }); },
     recalculateEstimate: async (...args) => { mutations.push({ action: 'recalculate', args }); },
   },
-  '@/app/api/payments.api': { createCheckoutSession: async id => ({ url: `test-checkout-${id}` }) },
+  '@/app/api/payments.api': {
+    previewPayment: async () => ({}),
+    createCheckoutSession: async id => ({ url: `test-checkout-${id}` }),
+  },
   '@/lib/estimate-status': {},
   '@/lib/formatters': load('lib/formatters.ts'),
   './estimate-cost-columns': { getEstimateCostColumns: () => [] },
@@ -372,6 +375,19 @@ async function checkPaymentReview() {
   const pay = all(renderActions(existing), node => node.type === 'Button' && text(node) === 'Pay now')[0];
   global.window = { location: { href: '' } };
   await pay.props.onClick();
+  await Promise.resolve();
+  assert.equal(global.window.location.href, 'test-checkout-17');
+  global.window.location.href = '';
+  navigation.length = 0;
+  mocks['@/app/api/payments.api'].previewPayment = async request => {
+    assert.deepEqual(request, { estimateId: 17, type: 'MATERIAL' });
+    return { accountCreditAvailable: '42.59' };
+  };
+  await pay.props.onClick();
+  assert.equal(global.window.location.href, '');
+  assert.deepEqual(navigation, ['/estimates/17/edit#estimate-payment']);
+  const active = { ...existing, payments: [...existing.payments, { ...pending, type: 'MATERIAL' }] };
+  await payButton(active, owner).props.onClick();
   assert.equal(global.window.location.href, 'test-checkout-17');
   delete global.window;
   console.log('PASS estimates with a previous paid deposit keep the external dealer payment shortcut'); count++;

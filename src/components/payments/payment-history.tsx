@@ -10,6 +10,7 @@ import type { CompanyLocale } from "@/components/company/company-content";
 import { paymentMethodText } from "@/lib/estimate-payment-language";
 import { formatMoney, formatDateEn, formatDateEs } from "@/lib/formatters";
 import { getPaymentHistory, reviewPaymentRefund, synchronizeStripePayments, type PaymentHistoryData } from "@/app/api/payments.api";
+import { ProjectCreditPanel } from "./project-credit-panel";
 
 type Refund = PaymentHistoryData["refunds"][number];
 const active = (status: string) => ["pending", "requires_action", "succeeded"].includes(status);
@@ -81,8 +82,10 @@ function receiptTitle(locale: CompanyLocale, title: string) {
   return spanishLabels.get(title) ?? title;
 }
 
-export function PaymentHistory({ estimateId, reviewPending = false, locale = "en" }: {
+export function PaymentHistory({ estimateId, reviewPending = false, locale = "en", manageCredit, onBalanceChange }: {
   estimateId: number; reviewPending?: boolean; locale?: CompanyLocale;
+  manageCredit?: boolean;
+  onBalanceChange?: () => void;
 }) {
   const spanish = locale === "es";
   const t = (label: string) => spanish ? spanishLabels.get(label) ?? label : label;
@@ -100,6 +103,8 @@ export function PaymentHistory({ estimateId, reviewPending = false, locale = "en
   const [credits, setCredits] = useState<Record<number, string>>({});
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
+  const [historyRevision, refreshHistory] = useState(0);
+  const [creditRevision, refreshCredit] = useState(0);
 
   useEffect(() => {
     if (!open) return;
@@ -109,11 +114,17 @@ export function PaymentHistory({ estimateId, reviewPending = false, locale = "en
       .catch(err => { if (!canceled) setError(err instanceof Error ? err.message : "Could not load payment history."); })
       .finally(() => { if (!canceled) setLoading(false); });
     return () => { canceled = true; };
-  }, [open, estimateId, reviewPending]);
+  }, [open, estimateId, reviewPending, historyRevision]);
+
+  function balanceChanged() {
+    refreshCredit(n => n + 1);
+    onBalanceChange?.();
+    router.refresh();
+  }
 
   async function sync() {
     setSyncing(true);
-    try { setData(await synchronizeStripePayments(estimateId)); router.refresh(); toast.success(t("Stripe payments updated.")); }
+    try { setData(await synchronizeStripePayments(estimateId)); balanceChanged(); toast.success(t("Stripe payments updated.")); }
     catch (err) { toast.error(errorText(err instanceof Error ? err.message : "", "Could not update Stripe payments.")); }
     finally { setSyncing(false); }
   }
@@ -130,12 +141,21 @@ export function PaymentHistory({ estimateId, reviewPending = false, locale = "en
     setSaving(true);
     try {
       await reviewPaymentRefund(estimateId, selected.id, { note: note.trim(), allocations: selected.allocations.map(a => ({ id: a.id, creditAmount: decision === "reduce" ? Number(credits[a.id]) : 0 })) });
-      setData(await getPaymentHistory(estimateId)); setSelected(null); router.refresh(); toast.success(t("Refund review saved."));
+      setData(await getPaymentHistory(estimateId)); setSelected(null); balanceChanged(); toast.success(t("Refund review saved."));
     } catch (err) { toast.error(errorText(err instanceof Error ? err.message : "", "Could not save refund review.")); }
     finally { setSaving(false); }
   }
 
-  return <section id="payment-history" className="scroll-mt-28 rounded-xl border bg-white print:hidden">
+  return <>
+  {manageCredit && <ProjectCreditPanel key={creditRevision} estimateId={estimateId} locale={locale}
+    disabled={syncing || saving || (open && loading)}
+    onChanged={() => {
+      setData(null);
+      refreshHistory(n => n + 1);
+      onBalanceChange?.();
+      router.refresh();
+    }} />}
+  <section id="payment-history" className="scroll-mt-28 rounded-xl border bg-white print:hidden">
     <button type="button" className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left" aria-expanded={open} aria-controls={`payment-history-${estimateId}`} onClick={() => setOpen(!open)}>
       <span className="font-medium">{t("Payment history")}{(data?.reviewPending ?? reviewPending) && <span className="ml-3 rounded-full bg-amber-50 px-2 py-1 text-xs font-normal text-amber-800">{t("Refund review pending")}</span>}</span>
       {open ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
@@ -148,15 +168,29 @@ export function PaymentHistory({ estimateId, reviewPending = false, locale = "en
           <p className="text-sm text-muted-foreground">{t("Original receipts are preserved. Confirmed refunds are deducted from the amount paid.")}</p>
           {data.canReview && <Button type="button" variant="outline" size="sm" disabled={syncing || saving} onClick={sync}>{syncing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{t("Sync Stripe")}</Button>}
         </div>
+        {Number(data.creditApplied) > 0 && <p className="flex flex-wrap justify-between gap-2 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">
+          {spanish ? "Crédito de la cuenta aplicado al proyecto" : "Account credit applied to this project"}
+          <strong>{formatMoney(data.creditApplied)}</strong>
+        </p>}
         {data.receipts.length ? <div className="overflow-x-auto"><table className="w-full text-sm">
           <thead><tr className="border-b text-left text-muted-foreground"><th className="py-2 pr-4">{t("Payment")}</th><th className="p-2">{t("Date")}</th><th className="p-2">{t("Method")}</th><th className="p-2 text-right">{t("Received")}</th><th className="py-2 pl-2 text-right">{t("Refunded")}</th></tr></thead>
-          <tbody>{data.receipts.map(receipt => <tr key={receipt.id} className="border-b last:border-0"><td className="py-3 pr-4">{receiptTitle(locale, receipt.title)}</td><td className="whitespace-nowrap p-2">{date(receipt.paidAt)}</td><td className="p-2">{paymentMethodText(locale, receipt.method)}</td><td className="whitespace-nowrap p-2 text-right">{formatMoney(Number(receipt.amount))}{Number(receipt.fee) > 0 && <span className="block text-xs text-muted-foreground">{spanish ? `Incluye ${formatMoney(Number(receipt.fee))} de comisión` : `Includes ${formatMoney(Number(receipt.fee))} fee`}</span>}</td><td className="whitespace-nowrap py-3 pl-2 text-right">{formatMoney(Number(receipt.refunded))}</td></tr>)}</tbody>
-        </table></div> : <p className="text-sm text-muted-foreground">{t("No payments recorded.")}</p>}
+          <tbody>{data.receipts.map(receipt => <tr key={receipt.id} className="border-b last:border-0"><td className="py-3 pr-4">{receiptTitle(locale, receipt.title)}
+            {manageCredit && data.canReview && receipt.id > 0 && <span className="block text-xs text-muted-foreground">
+              {spanish ? "Recibo" : "Receipt"} #{receipt.id}
+            </span>}
+          </td><td className="whitespace-nowrap p-2">{date(receipt.paidAt)}</td><td className="p-2">{paymentMethodText(locale, receipt.method)}</td><td className="whitespace-nowrap p-2 text-right">{formatMoney(Number(receipt.amount))}{Number(receipt.fee) > 0 && <span className="block text-xs text-muted-foreground">{spanish ? `Incluye ${formatMoney(Number(receipt.fee))} de comisión` : `Includes ${formatMoney(Number(receipt.fee))} fee`}</span>}</td><td className="whitespace-nowrap py-3 pl-2 text-right">{formatMoney(Number(receipt.refunded))}</td></tr>)}</tbody>
+        </table></div> : !(Number(data.creditApplied) > 0) && <p className="text-sm text-muted-foreground">{t("No payments recorded.")}</p>}
         {data.refunds.map(refund => <div key={refund.id} className="rounded-lg border p-4 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="font-medium">{t(statusLabel(refund.status))} · {formatMoney(Number(refund.amount))}</p><p className="mt-1 text-xs text-muted-foreground">{date(refund.createdAt)} · {t(refund.reviewedAt ? "Balance reviewed" : active(refund.status) ? "Balance under review" : "No funds deducted")}</p></div>
             {data.canReview && active(refund.status) && !refund.reviewedAt && <Button type="button" variant="outline" size="sm" onClick={() => selectRefund(refund)}>{t("Review balance")}</Button>}
           </div>
-          {refund.reviewedAt && <p className="mt-2 text-muted-foreground">{t("Approved reduction:")} {formatMoney(refund.approvedReduction)}{refund.note ? ` · ${refund.note}` : ""}</p>}
+          {refund.reviewedAt && <p className="mt-2 text-muted-foreground">
+            {t("Approved reduction:")} {formatMoney(refund.approvedReduction)}
+            {refund.note && <> · {spanish ? refund.note.replace(
+              /^Return of existing project credit\. No additional price reduction\./,
+              "Devolución del saldo a favor del proyecto. Se mantiene el precio aprobado.",
+            ) : refund.note}</>}
+          </p>}
         </div>)}
       </>}
     </div>}
@@ -173,5 +207,6 @@ export function PaymentHistory({ estimateId, reviewPending = false, locale = "en
         </div>}
       </DialogContent>
     </Dialog>
-  </section>;
+  </section>
+  </>;
 }

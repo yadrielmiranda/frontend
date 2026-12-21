@@ -26,7 +26,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 import { deleteEstimate, recalculateEstimate } from "@/app/api/estimates.api";
-import { createCheckoutSession } from "@/app/api/payments.api";
+import { createCheckoutSession, previewPayment } from "@/app/api/payments.api";
 import { hasFulfillmentPaymentHistory, isEstimatePaymentLocked } from "@/lib/estimate-fulfillment-policy";
 import { DeleteConfirmationDialog } from "@/components/delete-conf-dialog";
 
@@ -458,6 +458,16 @@ function EstimateActionsCell({ row, column }: CellContext<EstimateWithRelations,
     }
     setIsPaying(true);
     try {
+      // Older material payments can go straight to Stripe. Offer available
+      // credit in the regular payment card before starting a new checkout.
+      if (!hasOpenCheckout) {
+        const quote = await previewPayment({ estimateId: estimate.id, type: "MATERIAL" });
+        if (!quote.checkoutStarted && Number(quote.accountCreditAvailable) > 0) {
+          router.push(`/estimates/${estimate.id}/edit#estimate-payment`);
+          setIsPaying(false);
+          return;
+        }
+      }
       const { url } = await createCheckoutSession(estimate.id);
       window.location.href = url; // Stripe Checkout
     } catch (error) {

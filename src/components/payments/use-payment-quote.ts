@@ -21,8 +21,16 @@ export function usePaymentQuote(request: PaymentQuoteRequest | null, revisionKey
     const fetchQuote = async () => {
       try {
         const quote = await previewPayment(selection);
+        // A credit request may never silently turn into a full card charge, or vice versa.
+        const requested = "applyAccountCredit" in selection && !!selection.applyAccountCredit;
+        const applied = Number(quote?.accountCreditApplied) > 0;
         if (!quote?.confirmation || !quote.items?.length ||
-            ![quote.baseAmount, quote.surchargeAmount, quote.totalAmount].every(value => /^\d+\.\d{2}$/.test(value))) {
+            ![quote.baseAmount, quote.surchargeAmount, quote.totalAmount,
+              quote.amountBeforeCredit ?? "0.00", quote.accountCreditAvailable ?? "0.00",
+              quote.accountCreditApplied ?? "0.00"].every(value => /^\d+\.\d{2}$/.test(value)) ||
+            (requested && !applied) ||
+            (applied && (!quote.amountBeforeCredit || "token" in selection || selection.manual ||
+              (!requested && !quote.checkoutStarted)))) {
           throw new Error("The selected balance changed. Refresh and review the updated amount before payment.");
         }
         if (active) setResult({ key, quote, error: null });
