@@ -757,16 +757,101 @@ test('a small card-ineligible balance still allows the admin to record a manual 
   assert.equal(nodes(tree, e => text(e) === 'Record received payment' && e.props?.onClick)[0].props.disabled, false);
 });
 
+const expiredMessage = 'This online reservation has expired. Start a new order after its inventory is released.';
+const expiryConflict = () => Object.assign(new Error(expiredMessage), { status: 409, data: { code: 'MATERIAL_RESERVATION_EXPIRED', message: expiredMessage } });
+const onlineSale = { ...sale, expiresAt: '2026-01-01T12:30:00Z' };
+const expiredSale = { ...onlineSale, canRecordPayment: false, canPayByCard: false, checkoutError: expiredMessage };
+const manualButton = tree => nodes(tree, e => text(e) === 'Record received payment' && e.props?.onClick)[0];
+function fillManualPayment(h, amount) {
+  manualButton(h.render()).props.onClick();
+  field(h.render(), 'Amount received').props.onChange({ target: { value: amount } });
+  field(h.render(), 'Method').props.onChange({ target: { value: 'CASH' } });
+  nodes(h.render(), e => e.type === 'input' && e.props?.type === 'checkbox')[0].props.onChange({ target: { checked: true } });
+  return h.render();
+}
+function assertExpiredPayment(tree) {
+  assert.equal(manualButton(tree).props.disabled, true);
+  assert.equal(nodes(tree, e => e.type?.name === 'MaterialNotice')[0].props.error, expiredMessage);
+  assert.doesNotMatch(text(tree), /Save received payment|Retry same payment|with Stripe/);
+}
+
+test('an expired online reservation blocks new manual payments on load', () => {
+  assertExpiredPayment(controlled('app/warehouse/materials/material-sale-client.tsx', 'MaterialSaleClient', { initial: expiredSale, admin: true }).render());
+});
+
+test('the online deadline requests one server check and only its response can block the open form', async () => {
+  const oldWindow = global.window;
+  let timer;
+  global.window = {
+    setTimeout(fn) { timer = fn; return fn; },
+    clearTimeout(fn) { if (timer === fn) timer = undefined; },
+  };
+  try {
+    for (const next of [expiredSale, onlineSale]) {
+      let reads = 0, writes = 0;
+      const h = controlled('app/warehouse/materials/material-sale-client.tsx', 'MaterialSaleClient', { initial: onlineSale, admin: true }, {
+        materialSale: async () => { reads++; return next; }, recordMaterialPayment: async () => { writes++; },
+      }, undefined, { effects: true });
+      const form = fillManualPayment(h, '10.00');
+      assert.match(text(form), /Save received payment/);
+      timer();
+      submit(form); // The expiry check and writes share the same lock.
+      await tick();
+      const tree = h.render();
+      assert.equal(reads, 1);
+      assert.equal(writes, 0);
+      assert.equal(timer, undefined);
+      if (next.canRecordPayment) assert.equal(field(tree, 'Amount received').props.value, '10.00');
+      else assertExpiredPayment(tree);
+      h.dispose();
+    }
+  } finally { global.window = oldWindow; }
+});
+
+test('a stale partial or full payment rejected at expiry closes the form even if the refresh fails', async () => {
+  for (const amount of ['10.00', sale.balance]) {
+    const submitted = [];
+    let reads = 0;
+    const h = controlled('app/warehouse/materials/material-sale-client.tsx', 'MaterialSaleClient', { initial: onlineSale, admin: true }, {
+      recordMaterialPayment: async (id, body) => { submitted.push(body); throw expiryConflict(); },
+      materialSale: async () => { reads++; if (amount === sale.balance) throw new Error('Offline'); return expiredSale; },
+    });
+    submit(fillManualPayment(h, amount)); await tick();
+    assert.equal(reads, 1);
+    assert.deepEqual(submitted.map(body => body.amount), [Number(amount)]);
+    assertExpiredPayment(h.render());
+  }
+});
+
+test('a lost response allows identical retries through generic conflicts until the server confirms expiry', async () => {
+  const submitted = [];
+  const h = controlled('app/warehouse/materials/material-sale-client.tsx', 'MaterialSaleClient', { initial: onlineSale, admin: true }, {
+    recordMaterialPayment: async (id, body) => {
+      submitted.push(body);
+      if (submitted.length === 1) throw new Error('Response lost');
+      if (submitted.length === 2) throw Object.assign(new Error('Conflict'), { status: 409 });
+      throw expiryConflict();
+    },
+    materialSale: async () => expiredSale,
+  });
+  submit(fillManualPayment(h, '10.00')); await tick();
+  await press(h.render(), 'Refresh payment status');
+  for (let i = 0; i < 2; i++) {
+    press(h.render(), 'Retry same payment');
+    await tick();
+  }
+  assert.ok(submitted[0].requestKey);
+  assert.deepEqual(submitted, Array(3).fill(submitted[0]));
+  assertExpiredPayment(h.render());
+});
+
 test('manual payment retry remains identical after refreshing a partially paid sale', async () => {
   const submitted = [], updated = { ...sale, balance: '15.68', paidAmount: '10.00', paymentStatus: 'PARTIAL' };
   const h = controlled('app/warehouse/materials/material-sale-client.tsx', 'MaterialSaleClient', { initial: sale, admin: true }, {
     recordMaterialPayment: async (id, body) => { submitted.push(body); if (submitted.length === 1) throw new Error('Response lost'); return updated; },
     materialSale: async () => updated,
   });
-  let tree = h.render(); nodes(tree, e => text(e) === 'Record received payment' && e.props?.onClick)[0].props.onClick(); tree = h.render();
-  for (const [label, value] of [['Amount received', '10.00'], ['Method', 'CASH']]) { field(tree, label).props.onChange({ target: { value } }); tree = h.render(); }
-  nodes(tree, e => e.type === 'input' && e.props?.type === 'checkbox')[0].props.onChange({ target: { checked: true } }); tree = h.render();
-  submit(tree); await tick(); tree = h.render();
+  submit(fillManualPayment(h, '10.00')); await tick(); let tree = h.render();
   assert.match(text(tree), /Retry same payment/);
   await nodes(tree, e => text(e) === 'Refresh payment status' && e.props?.onClick)[0].props.onClick(); tree = h.render();
   nodes(tree, e => text(e) === 'Retry same payment' && e.props?.onClick)[0].props.onClick(); await tick();

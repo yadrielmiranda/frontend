@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -43,9 +43,27 @@ export function MaterialSaleClient({ initial, admin }: { initial: MaterialSale; 
   function updateSale(next: MaterialSale) {
     setSale(next);
     setReview(null);
-    if (next.status === "DELIVERED") setManual(false);
+    if (next.status === "DELIVERED" || !next.canRecordPayment) setManual(false);
   }
   async function refresh() { updateSale(await materialSale(sale.id)); }
+
+  // The deadline only schedules a read. The server decides whether payment is still allowed.
+  const checkedExpiry = useRef<string | null>(null);
+  const expiresAt = confirmed && canRecordPayment && !unconfirmedPayment && sale.paymentStatus === "UNPAID" ? sale.expiresAt : null;
+  const { busy, read } = task;
+  useEffect(() => {
+    if (!expiresAt || busy || checkedExpiry.current === expiresAt) return;
+    const delay = Date.parse(expiresAt) - Date.now();
+    if (!Number.isFinite(delay)) return;
+    const timer = window.setTimeout(() => {
+      void read(async () => {
+        checkedExpiry.current = expiresAt;
+        updateSale(await materialSale(sale.id));
+      });
+    }, Math.max(0, delay));
+    return () => window.clearTimeout(timer);
+  }, [busy, expiresAt, read, sale.id]);
+
   function saveReview(refund: MaterialRefundReview) {
     if (!review || review.id !== refund.id || !canReview(refund)) return;
     const { decision } = review;
@@ -63,6 +81,14 @@ export function MaterialSaleClient({ initial, admin }: { initial: MaterialSale; 
         setUnconfirmedPayment(null); setManual(false);
         setPayment({ amount: "", paymentMethod: "", reference: "", note: "", paidAt: "", fundsVerified: false });
       } catch (error) {
+        if (isApiError(error) && error.status === 409 &&
+          (error.data as { code?: string } | undefined)?.code === "MATERIAL_RESERVATION_EXPIRED") {
+          setUnconfirmedPayment(null);
+          // Close immediately and preserve the rejection if the follow-up read fails.
+          updateSale({ ...sale, canRecordPayment: false, canPayByCard: false, checkoutError: error.message });
+          await refresh().catch(() => undefined);
+          throw error;
+        }
         const uncertain = !isApiError(error) || error.status >= 500 || error.status === 408;
         setUnconfirmedPayment(current => current ?? (uncertain ? body : null));
         throw error;
