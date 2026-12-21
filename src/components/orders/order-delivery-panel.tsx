@@ -59,6 +59,20 @@ const deliveryName = (type: DeliveryType) => {
   return "Delivery";
 };
 
+function basePriceLabel(delivery: OrderDelivery, locale: CompanyLocale) {
+  const included = Number(delivery.includedMilesSnapshot);
+  const extra = Number(delivery.additionalMiles);
+  // The included and extra distances are stored rounded independently.
+  // Only show the allowance if it agrees with the displayed trip when exceeded.
+  if (!Number.isFinite(included) ||
+      (extra > 0 && (included + extra).toFixed(2) !== Number(delivery.roadMiles).toFixed(2))) {
+    return locale === "es" ? "Precio base" : "Base price";
+  }
+  return locale === "es"
+    ? `Precio base (incluye ${included} millas)`
+    : `Base price · first ${included} miles`;
+}
+
 const displayDateTime = (value: string, locale: CompanyLocale) =>
   new Intl.DateTimeFormat(locale === "es" ? "es-US" : "en-US", {
     dateStyle: "medium",
@@ -820,19 +834,11 @@ export function OrderDeliveryPanel({
 
               <div className="ml-auto mt-3 max-w-lg space-y-1 text-sm">
                 <div className="flex justify-between gap-3">
-                  <span>
-                    {locale === "es"
-                      ? `Precio base (incluye ${Number(delivery.includedMilesSnapshot)} millas)`
-                      : `Base price · first ${Number(delivery.includedMilesSnapshot)} miles`}
-                  </span>
+                  <span>{basePriceLabel(delivery, locale)}</span>
                   <span>{formatMoney(Number(delivery.basePriceSnapshot))}</span>
                 </div>
                 <div className="flex justify-between gap-3">
-                  <span>
-                    {t("Additional miles")} ·{" "}
-                    {Number(delivery.additionalMiles).toFixed(2)} ×{" "}
-                    {formatMoney(Number(delivery.additionalMilePriceSnapshot))}
-                  </span>
+                  <span>{t("Additional miles")} ({Number(delivery.additionalMiles).toFixed(2)})</span>
                   <span>
                     {delivery.additionalMileageCharge == null
                       ? "—" : formatMoney(delivery.additionalMileageCharge)}

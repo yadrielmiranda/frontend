@@ -401,7 +401,7 @@ const acceptedDelivery = { choice: 'DELIVERY', revision: 'fixture-revision', acc
   deliveryQuote: { destination: { ...selected, addressLine2: 'Suite 5', confirmedLocation: { lat: 25.7, lng: -80.2 } },
     roadMiles: '21.5', total: '195.00' } };
 
-test('order delivery displays the saved mileage charge even when the visible rate has fewer decimals', async () => {
+test('new and saved deliveries show the accepted mileage charge without multiplying by a rounded rate', async () => {
   const row = { id: 1, type: 'STANDARD', sequence: 1, status: 'PAYMENT_DUE', roadMiles: '74.56',
     includedMilesSnapshot: '60', basePriceSnapshot: '600.00', additionalMiles: '14.56',
     additionalMilePriceSnapshot: '5.00', additionalMileageCharge: '72.82', total: '672.82' };
@@ -412,10 +412,41 @@ test('order delivery displays the saved mileage charge even when the visible rat
     await flush();
     for (const panel of [existing, created]) {
       const output = text(panel.render());
-      assert.match(output, /\$72\.82/);
+      assert.ok(output.includes(locale === 'es' ? 'Precio base (incluye 60 millas)' : 'Base price · first 60 miles'));
+      assert.ok(output.includes(locale === 'es' ? 'Millas adicionales (14.56)$72.82' : 'Additional miles (14.56)$72.82'));
+      assert.doesNotMatch(output, /×|\$5\.00/);
       assert.doesNotMatch(output, /\$72\.80/);
       assert.match(output, /\$672\.82/);
     }
+  }
+});
+
+test('the delivery breakdown omits only an inconsistent included distance and preserves the saved amounts', () => {
+  for (const locale of ['en', 'es']) {
+    const es = locale === 'es';
+    const display = overrides => {
+      const row = { id: 1, type: 'STANDARD', sequence: 1, status: 'PAYMENT_DUE',
+        roadMiles: '74.56', includedMilesSnapshot: '60.01', additionalMiles: '14.56',
+        basePriceSnapshot: '600.00', additionalMileageCharge: '72.82', tollAmount: '3.00',
+        taxAmount: '47.31', total: '723.13', ...overrides };
+      return text(fulfillmentPanel({ method: 'COMPANY_DELIVERY', deliveries: [row], locale }).render());
+    };
+    // 60.005 included miles and 14.555 extra miles were rounded independently.
+    const rounded = display({});
+    assert.ok(rounded.includes(es ? '74.56 millas de ida' : '74.56 one-way miles'));
+    assert.ok(rounded.includes(es ? 'Precio base$600.00' : 'Base price$600.00'));
+    assert.doesNotMatch(rounded, /60\.01/);
+    assert.ok(rounded.includes(es ? 'Millas adicionales (14.56)$72.82' : 'Additional miles (14.56)$72.82'));
+    assert.ok(rounded.includes(es ? 'Peajes$3.00' : 'Tolls$3.00'));
+    assert.ok(rounded.includes(es ? 'Impuesto sobre las ventas$47.31' : 'Sales Tax$47.31'));
+    assert.ok(rounded.includes(es ? 'Total de la entrega$723.13' : 'Delivery total$723.13'));
+
+    const short = display({ roadMiles: 25, additionalMiles: 0, additionalMileageCharge: '0.00',
+      tollAmount: '0.00', taxAmount: '0.00', total: '600.00' });
+    assert.ok(short.includes(es ? 'Precio base (incluye 60.01 millas)' : 'Base price · first 60.01 miles'));
+    assert.ok(short.includes(es ? 'Millas adicionales (0.00)$0.00' : 'Additional miles (0.00)$0.00'));
+    const legacy = display({ additionalMileageCharge: null });
+    assert.ok(legacy.includes(es ? 'Millas adicionales (14.56)—' : 'Additional miles (14.56)—'));
   }
 });
 
