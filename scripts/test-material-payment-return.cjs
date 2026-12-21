@@ -37,6 +37,7 @@ function loader({ hooks, api = {}, auth = authenticated() } = {}) {
       if (id === 'next/link') return { __esModule: true, default: ({ href, children }) => React.createElement('a', { href }, children) };
       if (id === 'next/navigation') return { notFound: () => { throw new Error('Not found'); } };
       if (id === '@/contexts/AuthContext') return { useAuth: () => auth };
+      if (id === '@/contexts/PortalLanguageContext') return { usePortalLanguage: () => ({ locale: 'en' }) };
       if (id === '@/app/api/materials.api') return api;
       if (id === '@/app/api/brandings.api') return { getPublicCompanyBranding: async () => null };
       if (id === '@/app/api/_base') return { isApiError: error => Number.isInteger(error?.status) };
@@ -123,6 +124,53 @@ test('a card-ineligible or older sale remains viewable without enabling checkout
     assert.doesNotMatch(text(tree), /Payment received/);
     h.dispose();
   }
+});
+
+const delivered = {
+  ...sale, status: 'DELIVERED', balance: '12.00', paidAmount: '36.15', paymentStatus: 'PARTIAL',
+  refundSummary: { grossPaidAmount: '48.15', refundedAmount: '12.00', reductionAmount: '0.00', adjustedTotal: '48.15', pendingAmount: '0.00', reviewPending: false, canCollect: true },
+};
+
+test('an order handed over cannot be canceled or charged during review, even with stale eligibility or a Stripe return marker', async () => {
+  for (const initial of [
+    { ...delivered, paymentStatus: 'REVIEW' },
+    { ...delivered, refundSummary: { ...delivered.refundSummary, reviewPending: true } },
+    { ...delivered, refundSummary: { ...delivered.refundSummary, canCollect: false } },
+    { ...delivered, refundSummary: undefined },
+    { ...delivered, checkoutError: 'Please contact the store.' },
+    { ...delivered, canPayByCard: false },
+  ]) {
+    let reads = 0;
+    const h = harness({ initial, paymentReturn: 'canceled', api: { customerMaterialOrder: async () => { reads++; return { canCancel: true }; } } });
+    const tree = await h.settle();
+    assert.equal(reads, 0);
+    assert.match(text(tree), /Order delivered/);
+    assert.doesNotMatch(text(tree), /securely with Stripe|reserved|pickup|Cancel order|resume payment/i);
+    if (initial.paymentStatus === 'REVIEW' || initial.refundSummary?.reviewPending) assert.match(text(tree), /No payment is needed/);
+    h.dispose();
+  }
+});
+
+test('after review, a guest can pay the authorized balance by token without pickup or cancellation actions', async () => {
+  const calls = [];
+  let next = delivered;
+  const initial = { ...delivered, paymentStatus: 'REVIEW', canPayByCard: false };
+  const h = harness({ initial, auth: { ...authenticated(), user: null, isAuthenticated: false }, api: {
+    publicMaterialCheckout: async token => { calls.push(token); return { url: 'https://example.test/checkout' }; },
+    publicMaterialSale: async () => next,
+  } });
+  await button(await h.settle(), 'Refresh status').props.onClick();
+  let tree = await h.settle();
+  assert.match(text(tree), /Order delivered/);
+  assert.doesNotMatch(text(tree), /reserved|pickup|Cancel order|expires/i);
+  await button(tree, 'Pay $12.00 securely with Stripe').props.onClick();
+  assert.deepEqual(calls, ['test-token']);
+  next = { ...delivered, balance: '0.00', paymentStatus: 'PAID', canPayByCard: false };
+  await button(await h.settle(), 'Refresh status').props.onClick();
+  tree = await h.settle();
+  assert.match(text(tree), /Order delivered/);
+  assert.doesNotMatch(text(tree), /securely with Stripe|ready for pickup|reserved|Cancel order/i);
+  h.dispose();
 });
 
 test('guest payment links still work and never expose order cancellation', async () => {

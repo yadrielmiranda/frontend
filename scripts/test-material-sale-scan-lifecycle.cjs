@@ -46,6 +46,7 @@ function fixture(options = {}) {
       if (id === 'next/navigation') return { useRouter: () => ({ push: url => { calls.push({ name: 'navigate', args: [url] }); } }) };
       if (id === 'lucide-react' || id.startsWith('@/components/ui/')) return ui;
       if (id === '@/contexts/AuthContext') return { useAuth: () => auth };
+      if (id === '@/contexts/PortalLanguageContext') return { usePortalLanguage: () => ({ locale: 'en' }) };
       if (id === '@/app/api/materials.api') return api;
       if (id === '@/app/api/warehouse.api') return { warehouseRequestKey: () => 'sale-request-key' };
       if (id === '@/app/api/_base') return { isApiError: error => Number.isInteger(error?.status) };

@@ -5,8 +5,9 @@ import Link from "next/link";
 import { ArrowLeft, ArrowRight, ClipboardList, Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/contexts/AuthContext";
+import { usePortalLanguage } from "@/contexts/PortalLanguageContext";
 import { customerMaterialOrders, type CustomerMaterialOrder, type MaterialPage } from "@/app/api/materials.api";
-import { materialPublicSaleStatus } from "@/app/warehouse/materials/material-sale-status";
+import { materialPublicSaleStatus, materialRefundDetails } from "@/app/warehouse/materials/material-sale-status";
 import { errorText, MaterialNotice, money } from "@/app/warehouse/materials/materials-shared";
 
 function orderPath(order: CustomerMaterialOrder) {
@@ -20,6 +21,7 @@ export function MaterialOrdersClient({ initial, accountId, accountRole }: {
   initial: MaterialPage<CustomerMaterialOrder>; accountId: number; accountRole: string;
 }) {
   const { user, isAuthenticated, isLoading, error: authError, revalidate } = useAuth();
+  const { locale } = usePortalLanguage();
   const canView = isAuthenticated && !isLoading && !authError && user?.id === accountId && user.role?.name === accountRole;
   const [orders, setOrders] = useState(initial);
   const [busy, setBusy] = useState(false);
@@ -69,11 +71,17 @@ export function MaterialOrdersClient({ initial, accountId, accountRole }: {
       <MaterialNotice error={error} />
       <div aria-busy={busy} className="space-y-3">{orders.items.map(order => {
         const status = materialPublicSaleStatus(order);
+        const refund = materialRefundDetails(order, locale);
         const paid = order.paymentStatus === "PAID";
         const href = orderPath(order);
         return <article key={order.id} className="flex flex-wrap items-center justify-between gap-5 rounded-xl border bg-white p-5">
           <div className="min-w-0 flex-1 space-y-2"><div className="flex flex-wrap items-center gap-3"><h2 className="font-semibold">{order.code}</h2><span className={`rounded-full px-2.5 py-1 text-xs font-medium ${status === "Ready for pickup" ? "bg-emerald-50 text-emerald-800" : status === "Pending payment" ? "bg-amber-50 text-amber-800" : "bg-slate-100 text-slate-700"}`}>{status}</span></div><p className="text-sm text-muted-foreground"><time dateTime={order.createdAt}>{new Date(order.createdAt).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })}</time></p><p className="break-words text-sm text-muted-foreground">{order.lines.slice(0, 2).map(line => `${line.quantity} × ${line.productName} (${line.presentationName})`).join(" · ")}{order.lines.length > 2 ? ` · +${order.lines.length - 2} more` : ""}</p></div>
-          <div className="space-y-1 sm:text-right"><p className="font-semibold">{money(order.total)}</p><p className="text-xs text-muted-foreground">{paid ? "Paid in full" : order.status === "CANCELED" ? "Canceled order" : `Balance: ${money(order.balance)}`}</p></div>
+          <div className="space-y-1 sm:text-right">{refund ? <>
+            <p className="font-semibold">{locale === "es" ? "Total ajustado" : "Adjusted total"} {money(refund.adjustedTotal)}</p>
+            <p className="text-xs text-muted-foreground">{locale === "es" ? "Reembolsado" : "Refunded"} {money(refund.refundedAmount)}</p>
+            {refund.reviewing && Number(order.balance) > 0 && <p className="text-xs text-muted-foreground">{locale === "es" ? "Saldo anterior en espera" : "Existing balance on hold"} {money(order.balance)}</p>}
+            <p className={`text-xs ${refund.reviewing ? "text-amber-800" : "text-muted-foreground"}`}>{refund.status}{refund.reviewing ? ` · ${money(refund.pendingAmount)}` : !paid && ` · ${money(order.balance)}`}</p>
+          </> : <><p className="font-semibold">{money(order.total)}</p><p className="text-xs text-muted-foreground">{paid ? "Paid in full" : order.status === "CANCELED" ? "Canceled order" : `Balance: ${money(order.balance)}`}</p></>}</div>
           {href ? <Button variant="outline" asChild><Link href={href}>View order / invoice<ArrowRight className="ml-2 size-4" /></Link></Button> : <p className="text-xs text-muted-foreground">Contact us for order details.</p>}
         </article>;
       })}</div>

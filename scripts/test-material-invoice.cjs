@@ -13,7 +13,7 @@ const company = { name: 'Authentic Evolution Co', street: '100 Example Avenue', 
 const line = { id: 1, productId: 1, presentationId: 1, productName: 'Sherwin-Williams 850A White 10.1 fl oz', productCode: 'MAT-000001', presentationName: 'Tube', multiplier: 1, quantity: 3, unitPrice: '15.00', lineTotal: '45.00', storeName: 'PRIVATE STORE' };
 const sale = { id: 7, code: 'MS-SAMPLE001', customerName: 'Example Customer', customerEmail: 'customer@example.test', customerPhone: '+1 305 555 0101', status: 'CONFIRMED', currency: 'usd', subtotal: '45.00', discountAmount: '0.00', taxRate: '7', taxAmount: '3.15', total: '48.15', paidAmount: '48.15', balance: '0.00', paymentStatus: 'PAID', createdAt: '2026-10-12T14:00:00Z', lines: [line], payments: [], note: 'PRIVATE NOTE', publicToken: 'PRIVATE TOKEN', publicUrl: 'https://example.test/public/material-sales/SECRET' };
 
-function loader({ hooks, api = {}, branding = async () => company } = {}) {
+function loader({ hooks, api = {}, branding = async () => company, locale = 'en' } = {}) {
   const cache = new Map();
   function load(relative) {
     const filename = path.resolve(root, relative);
@@ -24,6 +24,7 @@ function loader({ hooks, api = {}, branding = async () => company } = {}) {
       if (id === 'react') return hooks ? { ...React, ...hooks } : React;
       if (id === 'react/jsx-runtime') return require(id);
       if (id === '@/components/ui/button') return { Button };
+      if (id === '@/contexts/PortalLanguageContext') return { usePortalLanguage: () => ({ locale }) };
       if (id === '@/app/api/materials.api') return api;
       if (id === '@/app/api/brandings.api') return { getPublicCompanyBranding: branding };
       if (id === './materials-shared') return { MaterialNotice: ({ error }) => error ? React.createElement('p', { role: 'alert' }, error) : null, materialPanelClass: 'panel', money: value => `$${Number(value).toFixed(2)}` };
@@ -107,6 +108,37 @@ test('canceled and draft orders render summaries, delivered and refunded states 
   const refunded = invoice({ ...sale, paidAmount: '0', balance: '48.15', paymentStatus: 'UNPAID' });
   assert.match(refunded.body.textContent, /Pending payment/);
   assert.doesNotMatch(refunded.body.textContent, /Payment: Paid/);
+});
+
+const refund = {
+  ...sale, status: 'DELIVERED', paymentStatus: 'REVIEW', paidAmount: '18.15', balance: '5.00',
+  payments: [{ id: 11, receiptCode: 'MR-11', status: 'PAID', paymentMethod: 'CARD', amount: '48.15', refundedAmount: '30.00', createdAt: sale.createdAt, reference: 'PRIVATE REF' }],
+  refundSummary: { grossPaidAmount: '48.15', refundedAmount: '30.00', reductionAmount: '15.00', adjustedTotal: '33.15', pendingAmount: '10.00', reviewPending: true, canCollect: false },
+  refundReviews: [{ note: 'PRIVATE ADMIN DECISION' }],
+};
+
+test('delivered invoice and sale summary distinguish approved reductions, refunds, prior balances and holds', () => {
+  const doc = invoice(refund);
+  for (const value of ['Payment: Balance under review', 'Original total$48.15', 'Approved reduction$15.00', 'Adjusted total$33.15', 'Payments received$48.15', 'Total refunded$30.00', 'Net paid$18.15', 'Existing balance on hold$5.00', 'Amount under review$10.00']) assert.ok(doc.body.textContent.includes(value), value);
+  assert.doesNotMatch(doc.body.textContent, /Balance due|Unpaid|PRIVATE|pickup|before handing over/i);
+  const { MaterialSaleSummary } = loader({ locale: 'es' })('app/warehouse/materials/material-sale-summary.tsx');
+  const publicView = renderToStaticMarkup(React.createElement(MaterialSaleSummary, { sale: refund, publicView: true }));
+  assert.match(publicView, /Amount under review.*\$10.00/);
+  assert.doesNotMatch(publicView, /PRIVATE|Balance due|Ready for pickup/);
+  const staffView = renderToStaticMarkup(React.createElement(MaterialSaleSummary, { sale: refund }));
+  assert.match(staffView, /Saldo anterior en espera.*\$5.00.*Importe en revisión.*\$10.00.*Saldo en revisión/);
+  const full = { ...refund, paymentStatus: 'PAID', paidAmount: '0.00', balance: '0.00', refundSummary: { ...refund.refundSummary, refundedAmount: '48.15', reductionAmount: '48.15', adjustedTotal: '0.00', pendingAmount: '0.00', reviewPending: false } };
+  assert.match(invoice(full).body.textContent, /No balance due.*Adjusted total\$0.00.*Total refunded\$48.15.*Net paid\$0.00/);
+});
+
+test('receipt keeps the original payment and clearly separates the sale-level refund review', () => {
+  const opened = popup(); global.window = { open: () => opened };
+  const { MaterialSaleReceipts } = loader({ hooks: { useState: () => ['', () => {}] } })('app/warehouse/materials/material-sale-summary.tsx');
+  const control = printButton(MaterialSaleReceipts({ sale: refund, publicView: true }));
+  control.props.onClick();
+  const text = opened.document.body.textContent;
+  assert.match(text, /Amount received: \$48.15.*Refunded: \$30.00.*Balance under review.*Net paid: \$18.15.*Amount under review: \$10.00/);
+  assert.doesNotMatch(text, /Current balance|PRIVATE|Balance due/);
 });
 
 test('printed document has pickup lookup instructions without staff notes, store details or bearer link', () => {

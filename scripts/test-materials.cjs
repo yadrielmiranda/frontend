@@ -15,7 +15,7 @@ const button = ({ children, asChild, ...props }) => asChild ? children : React.c
 const customerAccount = { id: 8, username: 'customer', firstName: 'Test', lastName: 'Customer', email: 'customer@example.test', phone: '+13055550111', role: { id: 3, name: 'client' } };
 const authenticated = () => ({ user: customerAccount, isAuthenticated: true, isLoading: false, error: null, revalidate: async () => customerAccount });
 
-function loader({ hooks, api = {}, auth = authenticated() } = {}) {
+function loader({ hooks, api = {}, auth = authenticated(), locale = 'en' } = {}) {
   const cache = new Map();
   function load(file) {
     const filename = path.resolve(root, file);
@@ -30,6 +30,7 @@ function loader({ hooks, api = {}, auth = authenticated() } = {}) {
       if (id === 'next/link') return { __esModule: true, default: ({ children, href }) => React.createElement('a', { href }, children) };
       if (id === 'next/navigation') return { useRouter: () => ({ push: url => calls.push({ push: url }), refresh() {} }) };
       if (id === '@/contexts/AuthContext') return { useAuth: () => auth };
+      if (id === '@/contexts/PortalLanguageContext') return { usePortalLanguage: () => ({ locale }) };
       if (id === '@/components/material-product-image') return { MaterialProductImage: ({ name, imageUrl }) => React.createElement('img', { alt: name, src: imageUrl || '/test-placeholder' }) };
       if (id === 'lucide-react') return new Proxy({}, { get: () => () => null });
       if (id === 'jsbarcode') return require(id);
@@ -63,7 +64,7 @@ function controlled(file, name, props, api, auth, options = {}) {
       }
     },
   };
-  const load = loader({ hooks, api, auth });
+  const load = loader({ hooks, api, auth, locale: options.locale });
   const component = load(file)[name];
   const render = () => {
     stateIndex = 0; refIndex = 0; effectIndex = 0;
@@ -790,6 +791,105 @@ test('operators cannot see manual payment controls; admins can', () => {
   assert.match(text(admin.render()), /Record received payment/);
 });
 
+const refund = { id: 42, receiptCode: 'MR-9', amount: '10.00', refundedAt: sale.createdAt, decision: null, note: null,
+  canReview: true, canReduce: true, reducibleAmount: '7.50', reductionAmount: '0.00' };
+const refundedSale = {
+  ...sale, status: 'DELIVERED', deliveredAt: sale.createdAt, paymentStatus: 'REVIEW', paidAmount: '18.18', balance: '0.00',
+  canCancelSale: false, canRecordPayment: false, canPayByCard: false, payments: [{ source: 'STRIPE', status: 'PAID' }],
+  refundSummary: { grossPaidAmount: '28.18', refundedAmount: '10.00', reductionAmount: '0.00', adjustedTotal: '25.68',
+    pendingAmount: '7.50', reviewPending: true, canCollect: false }, refundReviews: [refund],
+};
+const staffRefund = (initial, api = {}, admin = true, locale = 'en') =>
+  controlled('app/warehouse/materials/material-sale-client.tsx', 'MaterialSaleClient', { initial, admin }, api, undefined, { locale });
+const press = (tree, label) => nodes(tree, e => text(e) === label && e.props?.onClick)[0].props.onClick();
+
+for (const decision of ['REDUCE_PRICE', 'KEEP_PRICE']) {
+  test(`staff reviews a partially repaid refund using the server's outstanding amount and permissions (${decision})`, async () => {
+    const keep = decision === 'KEEP_PRICE', submitted = [];
+    const reviewed = { ...refundedSale, paymentStatus: keep ? 'PARTIAL' : 'PAID', balance: keep ? '7.50' : '0.00',
+      canPayByCard: keep, canRecordPayment: keep, refundReviews: [{ ...refund, decision, note: 'Client request', canReview: false,
+        reviewedAt: sale.createdAt, reviewedById: 4, reductionAmount: keep ? '0.00' : '7.50' }],
+      refundSummary: { ...refundedSale.refundSummary, reviewPending: false, pendingAmount: '0.00', canCollect: keep,
+        reductionAmount: keep ? '0.00' : '7.50', adjustedTotal: keep ? '25.68' : '18.18' } };
+    const h = staffRefund(refundedSale, { reviewMaterialRefund: async (...args) => { submitted.push(args); return reviewed; } });
+    assert.doesNotMatch(text(h.render()), /with Stripe|Record received payment|Record delivery|Copy customer payment link/);
+    press(h.render(), 'Review balance');
+    assert.match(text(h.render()), /Reduce the price by \$7\.50/);
+    nodes(h.render(), e => e.props?.value === decision)[0].props.onChange();
+    field(h.render(), 'Reason for decision').props.onChange({ target: { value: '  x  ' } });
+    submit(h.render()); await tick(); assert.equal(submitted.length, 0);
+    field(h.render(), 'Reason for decision').props.onChange({ target: { value: '  Client request  ' } });
+    const form = h.render(); submit(form); submit(form); await tick();
+    assert.deepEqual(submitted, [[sale.id, refund.id, { decision, note: 'Client request', expectedAmount: '7.50' }]]);
+    const result = text(h.render());
+    assert.doesNotMatch(result, /Review balance|Record delivery|Cancel unpaid sale/);
+    assert.match(result, /Client request/);
+    if (keep) {
+      assert.match(result, /Pay \$7\.50 with Stripe/);
+      press(h.render(), 'Record received payment');
+      assert.equal(field(h.render(), 'Amount received').props.max, '7.50');
+    } else {
+      assert.match(result, /Sale price reduced by \$7\.50/);
+      assert.doesNotMatch(result, /with Stripe|Record received payment|Copy customer payment link/);
+    }
+    assert.doesNotMatch(text(staffRefund(reviewed, {}, false).render()), /Client request|Record received payment|Refund review|Sync Stripe/);
+  });
+}
+
+test('delivered sales keep checkout recovery and history sync separate from new collections', async () => {
+  const pending = { ...refundedSale, payments: [...refundedSale.payments, { status: 'PENDING' }] };
+  let synchronized = 0, canceled = 0;
+  const h = staffRefund(pending, { cancelMaterialCheckout: async () => { canceled++; }, materialSale: async () => ({ ...refundedSale, refundSyncRequired: true }),
+    syncMaterialPayments: async () => { synchronized++; return refundedSale; } });
+  assert.doesNotMatch(text(h.render()), /Review balance|with Stripe|Record received payment/);
+  assert.match(text(h.render()), /Sync Stripe payments/);
+  await press(h.render(), 'Cancel pending checkout');
+  assert.equal(canceled, 1);
+  assert.doesNotMatch(text(h.render()), /Review balance|Cancel pending checkout/);
+  await press(h.render(), 'Sync Stripe payments');
+  assert.equal(synchronized, 1);
+  assert.match(text(h.render()), /Review balance/);
+  assert.doesNotMatch(text(staffRefund(pending, {}, false).render()), /Review balance|Sync Stripe|Cancel pending checkout/);
+  const es = staffRefund(refundedSale, {}, true, 'es');
+  press(es.render(), 'Revisar saldo');
+  assert.match(text(es.render()), /Reducir el precio en \$7\.50/);
+});
+
+test('settled refunds and delivered sales without a collectible balance cannot reopen payments', () => {
+  const settled = { ...refundedSale, paymentStatus: 'PAID', refundSummary: { ...refundedSale.refundSummary, reviewPending: false, pendingAmount: '0.00' },
+    refundReviews: [{ ...refund, canReview: false, canReduce: false, reducibleAmount: '0.00' }] };
+  const tree = staffRefund(settled).render();
+  assert.match(text(tree), /balance is already covered/);
+  assert.doesNotMatch(text(tree), /Review balance|with Stripe|Record received payment/);
+  const legacy = { ...sale, status: 'DELIVERED', canCancelSale: false };
+  assert.doesNotMatch(text(staffRefund(legacy).render()), /Review balance|with Stripe|Record received payment/);
+  const list = controlled('app/warehouse/materials/material-sales-client.tsx', 'MaterialSalesClient',
+    { initial: [refundedSale], catalog: catalogFixture(), stores: [store] }, {}, undefined, { locale: 'es' });
+  assert.match(text(list.render()), /Reembolso pendiente de revisión.*En revisión · \$7\.50/);
+});
+
+test('conflicting refund review keeps collections closed and refresh requires a new decision', async () => {
+  let received;
+  const h = staffRefund({ ...refundedSale, refundReviews: [{ ...refund, reducibleAmount: undefined }] }, {
+    reviewMaterialRefund: async (saleId, refundId, body) => {
+      received = body.expectedAmount;
+      throw Object.assign(new Error('The refund balance changed. Refresh the sale before reviewing it.'), { status: 409 });
+    },
+    materialSale: async () => refundedSale,
+  }, true, 'es');
+  press(h.render(), 'Revisar saldo');
+  nodes(h.render(), e => e.props?.value === 'KEEP_PRICE')[0].props.onChange();
+  field(h.render(), 'Motivo de la decisión').props.onChange({ target: { value: 'Cobro posterior' } });
+  submit(h.render()); await tick();
+  assert.equal(received, '10.00');
+  assert.ok(nodes(h.render(), e => e.props?.error === 'El saldo del reembolso cambió. Actualiza la venta antes de revisarlo.').length);
+  assert.doesNotMatch(text(h.render()), /Registrar pago recibido|Copiar enlace de pago/);
+  await press(h.render(), 'Actualizar estado del pago');
+  press(h.render(), 'Revisar saldo');
+  assert.equal(field(h.render(), 'Motivo de la decisión').props.value, '');
+  assert.match(text(h.render()), /Reducir el precio en \$7\.50/);
+});
+
 test('staff can retrieve an older material order from the server by its order number', async () => {
   const queries = [];
   const older = { ...sale, id: 97, code: 'MS-OLDER-ORDER', paymentStatus: 'PAID', balance: '0.00' };
@@ -1133,6 +1233,9 @@ test('API routes encode barcodes and keep confirmed physical delivery distinct f
   assert.equal(calls[5][0], '/api/materials/orders'); assert.deepEqual(calls[5][1].query, { page: 2, pageSize: 20 }); assert.notEqual(calls[5][1].suppressAuthEvent, true); assert.equal(calls[5][1].cache, 'no-store');
   assert.equal(calls[6][0], '/api/materials/sales'); assert.deepEqual(calls[6][1].query, { q: 'MS-OLDER-ORDER' });
   assert.equal(calls[7][0], '/api/materials/sales/customers'); assert.deepEqual(calls[7][1].query, { q: 'Registered Buyer' }); assert.notEqual(calls[7][1].suppressAuthEvent, true); assert.equal(calls[7][1].cache, 'no-store');
+  const decision = { decision: 'KEEP_PRICE', note: 'Replacement payment', expectedAmount: '7.50' };
+  await api.reviewMaterialRefund(2, 42, decision);
+  assert.deepEqual(calls[8], ['/api/materials/sales/2/refunds/42/review', { method: 'POST', body: decision }]);
 });
 
 const policyField = tree => nodes(tree, element => element.type?.name === 'MaterialPackagePolicyField')[0];

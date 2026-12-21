@@ -99,6 +99,12 @@ export const useMaterialStoreInternally = (storeId: number, body: MaterialStoreI
 
 export type MaterialSaleLine = { id: number; productId: number; presentationId: number; productName: string; productCode: string; presentationName: string; multiplier: number; quantity: number; unitPrice: string; lineTotal: string; storeId?: number; storeName?: string };
 export type MaterialPayment = { id: number; receiptCode: string; status: string; source: string; amount: string; refundedAmount: string; paymentMethod: string; reference?: string | null; note?: string | null; paidAt: string | null; createdAt: string };
+export type MaterialRefundDecision = "REDUCE_PRICE" | "KEEP_PRICE";
+export type MaterialRefundReview = {
+  id: number; receiptCode: string; amount: string; refundedAt: string; reducibleAmount?: string; reductionAmount: string;
+  decision: MaterialRefundDecision | null; reviewedAt: string | null; reviewedById: number | null;
+  note: string | null; canReview: boolean; canReduce: boolean;
+};
 export type MaterialSale = {
   canPayByCard: boolean;
   checkoutError: string | null;
@@ -109,7 +115,13 @@ export type MaterialSale = {
   id: number; code: string; status: string; storeId: number; store: { id: number; name: string };
   customerUserId: number | null; customerName: string; customerEmail: string | null; customerPhone: string | null; note: string | null;
   subtotal: string; discountAmount: string; taxRate: string; taxAmount: string; total: string;
-  paidAmount: string; balance: string; currency: string; paymentStatus: "UNPAID" | "PARTIAL" | "PAID"; requireFullPayment: boolean;
+  paidAmount: string; balance: string; currency: string; paymentStatus: "UNPAID" | "PARTIAL" | "PAID" | "REVIEW"; requireFullPayment: boolean;
+  refundSummary?: {
+    grossPaidAmount: string; refundedAmount: string; reductionAmount: string; adjustedTotal: string;
+    pendingAmount: string; reviewPending: boolean; canCollect: boolean;
+  };
+  refundReviews?: MaterialRefundReview[];
+  refundSyncRequired?: boolean;
   publicToken: string; publicUrl: string; lines: MaterialSaleLine[]; payments: MaterialPayment[];
   version: number; createdAt: string; confirmedAt: string | null; deliveredAt: string | null; canceledAt: string | null; expiresAt: string | null;
 };
@@ -149,6 +161,8 @@ export const recordMaterialPayment = (id: number, body: { requestKey: string; am
 export const materialCheckout = (id: number) => post<{ url: string; sessionId: string }>(`sales/${id}/checkout-session`, {});
 export const cancelMaterialCheckout = (id: number) => post(`sales/${id}/checkout-session/cancel`, {});
 export const syncMaterialPayments = (id: number) => post<MaterialSale>(`sales/${id}/sync-payments`, {});
+export const reviewMaterialRefund = (id: number, refundId: number, body: { decision: MaterialRefundDecision; note: string; expectedAmount: string }) =>
+  post<MaterialSale>(`sales/${id}/refunds/${refundId}/review`, body);
 export const publicMaterialSale = (token: string) => apiFetch<MaterialSale>(`/api/materials/public/sales/${encodeURIComponent(token)}`, { cache: "no-store", suppressAuthEvent: true });
 export const publicMaterialCheckout = (token: string) => apiFetch<{ url: string; sessionId: string }>(`/api/materials/public/sales/${encodeURIComponent(token)}/checkout-session`, { method: "POST", body: {}, suppressAuthEvent: true });
 export type MaterialCatalogProduct = {

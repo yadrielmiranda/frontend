@@ -1,6 +1,6 @@
 import type { Branding } from "@/app/api/brandings.api";
 import type { MaterialSale } from "@/app/api/materials.api";
-import { materialDocumentTitle, materialPublicSaleStatus } from "./material-sale-status";
+import { materialDocumentTitle, materialPublicSaleStatus, materialRefundDetails } from "./material-sale-status";
 
 type InvoiceCompany = Pick<Branding, "name" | "street" | "addressLine2" | "city" | "state" | "postalCode" | "phone" | "email" | "website">;
 
@@ -53,6 +53,7 @@ export const materialInvoiceStyles = `
 /** All customer, company and product values are written as text, never parsed as HTML. */
 export function renderMaterialInvoice(doc: Document, sale: MaterialSale, company: InvoiceCompany | null, generatedAt = new Date()) {
   const title = materialDocumentTitle(sale);
+  const refund = materialRefundDetails(sale);
   const currency = (sale.currency || "USD").toUpperCase();
   const amount = (value: string | number) => new Intl.NumberFormat("en-US", { style: "currency", currency }).format(Number(value));
   const date = (value: string) => new Date(value).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
@@ -100,7 +101,7 @@ export function renderMaterialInvoice(doc: Document, sale: MaterialSale, company
   const status = element("section", "status"); details.appendChild(status);
   paragraph(status, "Order status", "label");
   paragraph(status, materialPublicSaleStatus(sale), "status-value");
-  const paymentStatus = sale.paymentStatus === "PAID" ? "Paid" : sale.paymentStatus === "PARTIAL" ? "Partially paid" : "Unpaid";
+  const paymentStatus = refund?.status ?? (sale.paymentStatus === "PAID" ? "Paid" : sale.paymentStatus === "PARTIAL" ? "Partially paid" : "Unpaid");
   paragraph(status, `Payment: ${paymentStatus}`);
   if (sale.deliveredAt) paragraph(status, `Delivered: ${date(sale.deliveredAt)}`, "muted");
 
@@ -122,9 +123,13 @@ export function renderMaterialInvoice(doc: Document, sale: MaterialSale, company
   total("Subtotal", sale.subtotal);
   if (Number(sale.discountAmount) > 0) total("Discount", -Number(sale.discountAmount));
   total(`Sales tax (${sale.taxRate}%)`, sale.taxAmount);
-  total("Total", sale.total, "grand-total");
-  total("Paid", sale.paidAmount);
-  total("Balance due", sale.balance, "balance");
+  if (refund) {
+    refund.rows.forEach(({ label, amount }, i) => total(label, amount, i === refund.rows.length - 1 ? "balance" : ""));
+  } else {
+    total("Total", sale.total, "grand-total");
+    total("Paid", sale.paidAmount);
+    total("Balance due", sale.balance, "balance");
+  }
 
   const pickup = element("section", "pickup"); document.appendChild(pickup);
   pickup.appendChild(element("h2", undefined, sale.status === "DELIVERED" ? "Order collected" : "Warehouse pickup"));
@@ -136,7 +141,7 @@ export function renderMaterialInvoice(doc: Document, sale: MaterialSale, company
     paragraph(pickup, `Show order number ${sale.code} on your phone or bring this document when collecting your materials.`);
     if (sale.paymentStatus !== "PAID") paragraph(pickup, "Full payment is required before pickup.");
   }
-  paragraph(pickup, "Warehouse staff will verify the current payment and delivery status in the system before handing over materials.", "muted");
+  if (sale.status !== "DELIVERED") paragraph(pickup, "Warehouse staff will verify the current payment and delivery status in the system before handing over materials.", "muted");
   const footer = element("footer", "footer"); document.appendChild(footer);
   paragraph(footer, `Order reference: ${sale.code} · Generated ${generatedAt.toLocaleString("en-US")}`);
   paragraph(footer, "Amounts and status reflect the order at the time this document was generated.");

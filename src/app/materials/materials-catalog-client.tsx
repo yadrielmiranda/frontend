@@ -293,13 +293,14 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
   }
 
   function retryPayment() {
-    if (!authReady || !knownOrderRef.current?.canPayByCard || cancelPendingRef.current) return;
+    if (!authReady || knownOrderRef.current?.status !== "CONFIRMED" || !knownOrderRef.current.canPayByCard || cancelPendingRef.current) return;
     setPaymentError("");
     void task.read(async () => {
       await verifyOrderAccount();
       const order = await customerMaterialOrder(knownOrderRef.current!.id);
       rememberOrder(order);
       if (order.status === "CANCELED") { await finishCancellation(); return; }
+      if (order.status === "DELIVERED") return;
       if (order.status !== "CONFIRMED" || order.paymentStatus === "PAID") throw new Error("This order no longer needs payment. View your order for its current status.");
       await openPayment(knownOrderRef.current!);
     });
@@ -317,7 +318,7 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
   }
 
   function cancelOrder() {
-    if (!authReady || !knownOrderRef.current?.canCancel) return;
+    if (!authReady || knownOrderRef.current?.status !== "CONFIRMED" || !knownOrderRef.current.canCancel) return;
     setPaymentError("");
     void task.read(async () => {
       await verifyOrderAccount();
@@ -380,7 +381,7 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
       <Sheet open={cartOpen} onOpenChange={setCartOpen}>
         <SheetTrigger asChild><Button variant="outline" className="h-11 gap-2 rounded-full px-5 shadow-sm" aria-label={`Open ${isStaff ? "sale" : "cart"}, ${itemCount} items`}><ShoppingCart className="size-5" />{isStaff ? "Sale" : "Cart"}<span className="inline-flex min-w-6 items-center justify-center rounded-full bg-slate-950 px-1.5 py-0.5 text-xs text-white">{itemCount}</span></Button></SheetTrigger>
         <SheetContent className="w-full gap-0 sm:max-w-lg">
-          <SheetHeader className="border-b px-6 py-6 pr-12"><SheetTitle className="flex items-center gap-2 text-xl"><ShoppingCart className="size-5" />{isStaff ? "Customer sale" : "Your cart"}</SheetTitle><SheetDescription>{itemCount ? `${quantity(itemCount)} ${itemCount === 1 ? "item" : "items"} ${isStaff ? "selected for this sale" : "for warehouse pickup"}` : isStaff ? "Choose materials for your customer to get started." : "Choose your materials to get started."}</SheetDescription></SheetHeader>
+          <SheetHeader className="border-b px-6 py-6 pr-12"><SheetTitle className="flex items-center gap-2 text-xl"><ShoppingCart className="size-5" />{isStaff ? "Customer sale" : "Your cart"}</SheetTitle><SheetDescription>{itemCount ? `${quantity(itemCount)} ${itemCount === 1 ? "item" : "items"} ${isStaff ? "selected for this sale" : knownOrder?.status === "DELIVERED" ? "delivered" : "for warehouse pickup"}` : isStaff ? "Choose materials for your customer to get started." : "Choose your materials to get started."}</SheetDescription></SheetHeader>
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
             <form aria-label={isStaff ? "Prepare materials sale" : "Place materials order"} className="space-y-5" onSubmit={event => {
               event.preventDefault(); if (invalid || locked || !authReady) return;
@@ -399,14 +400,14 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
                   <MaterialProductImage imageUrl={line.imageUrl} name={line.productName} className="h-16 w-16 shrink-0 rounded-lg" sizes="64px" compact />
                   <div className="min-w-0 flex-1 space-y-2 text-sm"><p className="break-words font-medium text-slate-950">{line.productName}</p><p className="text-xs text-muted-foreground">{line.presentationName} · {money(line.unitPrice)} each</p><div className="flex items-center gap-2"><Input className="w-20" aria-label={`Quantity for ${line.productName} ${line.presentationName}`} required type="number" min={1} max={line.availableQuantity} step={1} value={line.quantity || ""} onChange={event => setCart(current => current.map(l => l.presentationId === line.presentationId ? { ...l, quantity: Number(event.target.value) } : l))} /><span className="ml-auto whitespace-nowrap font-medium">{quotedMoney(pricing.lineTotals.get(line.presentationId) ?? null)}</span><Button variant="ghost" size="icon" type="button" aria-label={`Remove ${line.productName} ${line.presentationName}`} onClick={() => pricing.removeLine(line.presentationId)}><Trash2 className="size-4" /></Button></div>{line.quantity > line.availableQuantity && <p className="text-xs text-red-700">{line.availableQuantity ? `Only ${quantity(line.availableQuantity)} available. Update the quantity to continue.` : "This package is currently unavailable. Remove it to continue."}</p>}</div>
                 </div>)}</div>
-                <dl className="space-y-2 border-t pt-4 text-sm"><div className="flex justify-between"><dt>Subtotal</dt><dd>{quotedMoney(subtotal)}</dd></div><div className="flex justify-between text-muted-foreground"><dt>Sales tax ({saved?.taxRate ?? pricing.taxRate}%)</dt><dd>{quotedMoney(saved?.taxAmount ?? pricing.tax)}</dd></div><div className="flex justify-between border-t pt-3 text-lg font-semibold"><dt>Total</dt><dd>{quotedMoney(saved?.total ?? pricing.total)}</dd></div></dl>
+                <dl className="space-y-2 border-t pt-4 text-sm"><div className="flex justify-between"><dt>Subtotal</dt><dd>{quotedMoney(subtotal)}</dd></div><div className="flex justify-between text-muted-foreground"><dt>Sales tax ({saved?.taxRate ?? pricing.taxRate}%)</dt><dd>{quotedMoney(saved?.taxAmount ?? pricing.tax)}</dd></div><div className="flex justify-between border-t pt-3 text-lg font-semibold"><dt>{knownOrder?.refundSummary ? "Adjusted total" : "Total"}</dt><dd>{quotedMoney(knownOrder?.refundSummary?.adjustedTotal ?? saved?.total ?? pricing.total)}</dd></div></dl>
                 {isStaff ? authReady && <div className="space-y-4 border-t pt-4">
                   <MaterialSaleCustomerFields key={`${expectedViewer.id}:${expectedViewer.role}`} value={saleCustomer} disabled={locked} onChange={value => { if (!creatingSale.current && !pendingSale.current && !savedSaleRef.current) { setSaleCustomer(value); setSaleError(""); } }} />
                   <MaterialField label="Store for fulfillment"><select required className={materialInputClass} value={storeId} onChange={event => setStoreId(event.target.value)}><option value="">Select a store</option>{activeStores.map(store => <option key={store.id} value={store.id}>{store.name}</option>)}</select></MaterialField>
                   {!activeStores.length && <p className="text-sm text-amber-800">Create or activate a store in Warehouse before preparing this sale.</p>}
                 </div> : authReady && user && <div className="space-y-1 rounded-lg bg-slate-50 p-3 text-sm"><p className="font-medium">Ordering as {customerName}</p>{user.email && <p className="break-words text-muted-foreground">{user.email}</p>}{user.phone && <p className="text-muted-foreground">{user.phone}</p>}</div>}
                 {!authReady && <p role="alert" className="text-sm text-muted-foreground">{isLoading ? "Verifying your account…" : "Please reload this page to verify your account before continuing."}</p>}
-                <p className="text-xs text-muted-foreground">{isStaff ? "The sale is saved as a draft. Review and confirm it to reserve stock, then collect payment before delivery." : "Your materials are reserved for 30 minutes while you complete payment."}</p>
+                {knownOrder?.status !== "DELIVERED" && <p className="text-xs text-muted-foreground">{isStaff ? "The sale is saved as a draft. Review and confirm it to reserve stock, then collect payment before delivery." : "Your materials are reserved for 30 minutes while you complete payment."}</p>}
                 {pricing.review && <MaterialPriceReview previous={pricing.review} lines={cart} taxRate={pricing.taxRate} />}
                 {!saved && <div className="space-y-2 [&>button]:w-full">
                   <MaterialSubmit busy={task.busy} disabled={invalid || locked || !authReady || (isStaff && (!materialSaleCustomerInput(saleCustomer) || !activeStores.some(store => store.id === Number(storeId))))}>
@@ -423,10 +424,10 @@ export function MaterialsCatalogClient({ initial, initialQuery = {}, viewer, sto
               {!isStaff && unconfirmedOrder && <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm"><p>We could not confirm whether your order was saved. Retry the same order to retrieve its status without creating another reservation.</p><Button type="button" disabled={task.busy || !authReady} onClick={() => placeOrder(unconfirmedOrder)}>Retry same order</Button></div>}
               {!isStaff && authReady && knownOrder && <div className="space-y-3 rounded-lg border bg-slate-50 p-3 text-sm">
                 <p className="font-medium">Order {knownOrder.code}</p>
-                {!checkoutError && <p>{knownOrder.paymentStatus === "PAID" ? "Payment received. View your order for pickup details." : cancelPending ? "Cancellation has not been confirmed yet. Check the order status or retry cancellation before continuing." : "Your order is saved. Continue payment for this order, or cancel it before paying."}</p>}
+                {knownOrder.status === "DELIVERED" ? <p>Your materials have been delivered. View your order for the latest payment details.</p> : !checkoutError && <p>{knownOrder.paymentStatus === "PAID" ? "Payment received. View your order for pickup details." : cancelPending ? "Cancellation has not been confirmed yet. Check the order status or retry cancellation before continuing." : "Your order is saved. Continue payment for this order, or cancel it before paying."}</p>}
                 <div className="flex flex-wrap gap-2">
-                  {!cancelPending && knownOrder.canPayByCard && <Button type="button" disabled={task.busy || !authReady} onClick={retryPayment}>Retry payment</Button>}
-                  {knownOrder.canCancel && <Button type="button" variant="outline" disabled={task.busy || !authReady} onClick={cancelOrder}>{cancelPending ? "Retry cancellation" : "Cancel order"}</Button>}
+                  {knownOrder.status === "CONFIRMED" && !cancelPending && knownOrder.canPayByCard && <Button type="button" disabled={task.busy || !authReady} onClick={retryPayment}>Retry payment</Button>}
+                  {knownOrder.status === "CONFIRMED" && knownOrder.canCancel && <Button type="button" variant="outline" disabled={task.busy || !authReady} onClick={cancelOrder}>{cancelPending ? "Retry cancellation" : "Cancel order"}</Button>}
                   <Button type="button" variant="outline" disabled={task.busy || !authReady} onClick={refreshOrder}>Check order status</Button>
                   {orderPath(knownOrder) && <Button type="button" variant="outline" asChild><Link href={orderPath(knownOrder)!}>View order</Link></Button>}
                 </div>

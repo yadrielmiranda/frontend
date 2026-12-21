@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { createMaterialSale, materialBarcode, materialSales, type MaterialSale, type MaterialCatalog, type MaterialSaleCustomerInput, type MaterialOrderInput } from "@/app/api/materials.api";
 import { isApiError } from "@/app/api/_base";
 import { useAuth } from "@/contexts/AuthContext";
+import { usePortalLanguage } from "@/contexts/PortalLanguageContext";
 import type { WarehouseStore } from "@/app/api/warehouse.api";
 import { MaterialField, MaterialNotice, MaterialScan, MaterialSubmit, materialInputClass, materialPanelClass, money, useMaterialAction } from "./materials-shared";
 import { materialPublicSaleStatus } from "./material-sale-status";
@@ -20,6 +21,8 @@ type SaleBody = { storeId: number; note?: string } & MaterialSaleCustomerInput &
 export function MaterialSalesClient({ initial, catalog, stores }: { initial: MaterialSale[]; catalog: MaterialCatalog; stores: WarehouseStore[] }) {
   const router = useRouter(), task = useMaterialAction();
   const { user, revalidate } = useAuth();
+  const { locale } = usePortalLanguage();
+  const es = locale === "es";
   const [sales, setSales] = useState(initial), [creating, setCreating] = useState(false), [search, setSearch] = useState("");
   const [orderSearch, setOrderSearch] = useState(""), [appliedOrderSearch, setAppliedOrderSearch] = useState("");
   const [lines, setLines] = useState<DraftLine[]>([]);
@@ -142,7 +145,20 @@ export function MaterialSalesClient({ initial, catalog, stores }: { initial: Mat
         {appliedOrderSearch && <Button type="button" variant="ghost" disabled={task.busy} onClick={() => { setOrderSearch(""); void findOrders(""); }}>Clear</Button>}
       </form>
       <p className="text-xs text-muted-foreground">At pickup, find the customer&apos;s order and verify that it is paid and has not already been delivered.</p>
-      <div className="divide-y">{sales.map(sale => <Link key={sale.id} href={`/warehouse/materials/sales/${sale.id}`} className="flex flex-col justify-between gap-3 rounded-lg px-2 py-4 hover:bg-slate-50 sm:flex-row sm:items-center"><div className="min-w-0"><p className="text-sm font-semibold">{sale.code} · {sale.customerName}</p><p className="mt-1 text-xs text-muted-foreground">{new Date(sale.createdAt).toLocaleDateString()} · {materialPublicSaleStatus(sale)} · {sale.paymentStatus}</p></div><div className="text-sm sm:text-right"><p className="font-semibold">{money(sale.total)}</p><p className="text-muted-foreground">Balance: {money(sale.balance)}</p></div></Link>)}</div>
+      <div className="divide-y">{sales.map(sale => <Link key={sale.id} href={`/warehouse/materials/sales/${sale.id}`} className="flex flex-col justify-between gap-3 rounded-lg px-2 py-4 hover:bg-slate-50 sm:flex-row sm:items-center">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold">{sale.code} · {sale.customerName}</p>
+          <p className="mt-1 text-xs text-muted-foreground">{new Date(sale.createdAt).toLocaleDateString()} · {materialPublicSaleStatus(sale)} · {sale.paymentStatus === "REVIEW"
+            ? <span className="font-medium text-amber-800">{es ? "Reembolso pendiente de revisión" : "Refund review pending"}</span>
+            : sale.paymentStatus}</p>
+        </div>
+        <div className="text-sm sm:text-right">
+          <p className="font-semibold">{money(sale.refundSummary?.adjustedTotal ?? sale.total)}</p>
+          {sale.refundSummary?.reviewPending
+            ? <p className="text-amber-800">{es ? "En revisión" : "Under review"} · {money(sale.refundSummary.pendingAmount)}</p>
+            : <p className="text-muted-foreground">Balance: {money(sale.balance)}</p>}
+        </div>
+      </Link>)}</div>
       {!sales.length && <p className="py-5 text-center text-sm text-muted-foreground">{appliedOrderSearch ? "No material orders match your search." : "No material sales yet."}</p>}
     </section>
   </div>;
