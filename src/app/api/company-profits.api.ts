@@ -34,12 +34,20 @@ export type PersonalEntry = {
   id: number; beneficiary: Beneficiary; amount: string; kind: string; status: string; estimateId: number;
   effectiveAt: string; createdAt: string; estimateNumber: string; orderNumber?: string; servicesUnderReview?: boolean;
 };
+export type PersonalOrderEarnings = {
+  estimateId: number; estimateNumber: string; orderNumber: string | null;
+  amount: string; status: "SETTLED" | "PROVISIONAL";
+  charges: {
+    effectiveAt: string; amount: string;
+    movements: { id: number; createdAt: string; kind: "RECOGNITION" | "ADJUSTMENT" | "REFUND"; amount: string }[];
+  }[];
+};
 export type AdminEntry = Shares & {
   id: number; stripeChargeId: string; revision: number; kind: string; createdAt: string;
   capture: { estimateId: number; effectiveAt: string }; evidence: ProfitEvidence;
 };
 type Statement = { balances: ProfitBalance[]; summary: ProfitSummary | null; payouts: Payout[]; hasMore: boolean; schemaPending?: boolean; expensesAvailable?: boolean };
-export type PersonalStatement = Statement & { entries: PersonalEntry[]; expenses?: AccountExpense[] };
+export type PersonalStatement = Statement & { orders: PersonalOrderEarnings[]; expenses?: AccountExpense[] };
 export type ProfitRules = {
   materialImpactBps: number; authenticYadrielBps: number; installationImpactBps: number;
 };

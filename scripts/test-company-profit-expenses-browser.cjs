@@ -107,7 +107,10 @@ exports.run = async function run(context) {
   await page.setCookie({ name: 'fixture-session', value: partnerToken, url: origin, httpOnly: true });
   await page.goto(origin + '/my-earnings', { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.documentElement.dataset.fixtureRoute === '/my-earnings');
-  await page.evaluate(() => { const details = document.querySelector('main details'); if (!details.open) details.querySelector('summary').click(); });
+  await page.evaluate(() => {
+    const activity = [...document.querySelectorAll('main summary')].find(el => el.textContent.includes('Mis movimientos'));
+    if (!activity.parentElement.open) activity.click();
+  });
   await page.waitForFunction(c => document.body.innerText.includes(c), {}, shared);
   const personalText = await page.$eval('main', main => main.innerText);
   for (const expected of [authentic, uneven, '$25.19', '$25.00', 'Arrastre']) assert(personalText.includes(expected));

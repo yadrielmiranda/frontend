@@ -1,5 +1,5 @@
 import { apiGet } from "./_base";
-import type { PersonalStatement } from "./company-profits.api";
+import type { PersonalEntry, PersonalStatement } from "./company-profits.api";
 import type { MyBalance } from "./my-balance.api";
 import type { CreditEntry } from "./project-credit";
 import type { PayoutStatus, ReferralRole } from "@/lib/referrals";
@@ -32,7 +32,7 @@ export type UserBalanceDetail = {
     rewards: { id: number; createdAt: string; orderNumber: string; reason: string; amount: string; available: string }[];
     payouts: { id: number; requestedAt: string; amount: string; status: PayoutStatus }[];
   } | null;
-  earningsHistory: Pick<PersonalStatement, "entries" | "payouts" | "expenses"> | null;
+  earningsHistory: (Pick<PersonalStatement, "payouts" | "expenses"> & { entries: PersonalEntry[] }) | null;
   page: number;
   hasMore: boolean;
 };

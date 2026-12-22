@@ -1,4 +1,5 @@
 // Render both routes and submit the real form handlers with fictional accounts and a local API double.
+// Add --browser to exercise the native disclosures on the rendered personal page.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -11,8 +12,24 @@ const at = '2026-12-07T17:00:00Z';
 const dealer = { beneficiary: 'DEALER', userId: 74, earned: '29.40', expenses: '0.00', paid: '10.00', balance: '19.40', carryforward: '0.00' };
 const summary = { earned: '29.40', expenses: '0.00', paid: '10.00', payable: '19.40', carryforward: '0.00' };
 const payout = { ...dealer, id: 1, createdAt: at, amount: '10.00', reference: 'receipt-10', recordedById: 77 };
-const personal = { summary, expensesAvailable: true, expenses: [], balances: [dealer], entries: [{ ...dealer, id: 11, kind: 'REFUND', amount: '-0.60',
-  status: 'SETTLED', estimateId: 9, createdAt: at, effectiveAt: at }], payouts: [payout], hasMore: false };
+const personal = { summary, expensesAvailable: true, expenses: [], balances: [dealer], payouts: [payout], hasMore: true,
+  orders: [
+    { estimateId: 12, estimateNumber: '191069', orderNumber: null, status: 'PROVISIONAL', amount: '0.00', charges: [] },
+    { estimateId: 11, estimateNumber: '191070', orderNumber: 'ORD-1032', status: 'PROVISIONAL', amount: '0.00', charges: [] },
+    { estimateId: 10, estimateNumber: '191060', orderNumber: 'ORD-1025', status: 'SETTLED', amount: '29.40', charges: [
+      { effectiveAt: '2026-12-07T17:21:00Z', amount: '24.01', movements: [
+        { id: 14, kind: 'RECOGNITION', createdAt: '2026-12-07T17:21:00Z', amount: '24.61' },
+        { id: 15, kind: 'ADJUSTMENT', createdAt: '2026-12-08T17:00:00Z', amount: '-0.60' },
+      ] },
+      { effectiveAt: at, amount: '5.39', movements: [{ id: 13, kind: 'RECOGNITION', createdAt: at, amount: '5.39' }] },
+    ] },
+    { estimateId: 9, estimateNumber: '191050', orderNumber: 'ORD-1024', status: 'SETTLED', amount: '0.00', charges: [
+      { effectiveAt: at, amount: '0.00', movements: [
+        { id: 11, kind: 'RECOGNITION', createdAt: at, amount: '8.12' },
+        { id: 12, kind: 'REFUND', createdAt: '2026-12-08T17:00:00Z', amount: '-8.12' },
+      ] },
+    ] },
+  ] };
 const shares = { material: '100.00', installation: '7.00', impactPlus: '57.00', yadriel: '25.00',
   anthony: '25.00', dealer: '29.40', subdealer: '0.00' };
 const charge = { ...shares, stripeChargeId: 'ch_example', estimateId: 9, effectiveAt: at, status: 'PROVISIONAL',
@@ -33,7 +50,9 @@ const admin = { expensesAvailable: true, expenses: [expense], cutoffAt: cutoff, 
   unverifiedPayments: [{ paymentId: 87, estimateId: 52, stripeReference: 'pi_unverified_fixture' }],
   plans: [currentPlan], captures: [charge], balances: [dealer], summary, payouts: [payout],
   entries: [{ ...shares, id: 11, revision: 2, stripeChargeId: charge.stripeChargeId, kind: 'ADJUSTMENT',
-    createdAt: at, capture: { estimateId: 9, effectiveAt: at }, evidence: charge.evidence }], hasMore: true };
+    createdAt: at, capture: { estimateId: 9, effectiveAt: at }, evidence: charge.evidence },
+    { id: 10, revision: 1, stripeChargeId: charge.stripeChargeId, kind: 'REVIEW', createdAt: at, evidence: {},
+      impactPlus: '0.00', yadriel: '0.00', anthony: '0.00', dealer: '0.00', subdealer: '0.00' }], hasMore: true };
 const draft = { id: 5, revision: 2, yadrielUserId: 93, anthonyUserId: 92, materialImpactBps: 6000,
   authenticYadrielBps: 2500, installationImpactBps: 10000 };
 const editor = { drafts: [draft], initialRules, latestPublishedPlanId: 1, firstConfirmedPlanId: 1, accounts: [
@@ -66,6 +85,7 @@ function fixture(locale) {
       useRef(initial) { const i = cursor++; return state[i] ??= { current: initial }; },
     },
     'react/jsx-runtime': { ...runtime, jsx: remember(runtime.jsx), jsxs: remember(runtime.jsxs) },
+    'lucide-react': require('lucide-react'),
     'next/link': ({ prefetch, ...props }) => React.createElement('a', props),
     'next/navigation': { notFound() { throw Error('not found'); }, useRouter: () => ({ refresh() { refreshes++; } }) },
     '@/contexts/PortalLanguageContext': { usePortalLanguage: () => ({ locale }) },
@@ -143,6 +163,65 @@ function fixture(locale) {
   };
 }
 
+async function checkOrderDetails() {
+  const css = path.resolve(__dirname, '../src/app/globals.css');
+  const styles = await require('postcss')([require('@tailwindcss/postcss')()]).process(
+    fs.readFileSync(css, 'utf8').replace('@import "tailwindcss";',
+      '@import "tailwindcss" source(none);\n@source "../components/company-profits";\n@source "../components/ui";'), { from: css });
+  const puppeteer = require('../../backend/node_modules/puppeteer');
+  const browser = await puppeteer.launch({ headless: 'shell', pipe: true, args: ['--disable-background-networking'] });
+  try {
+    const page = await browser.newPage();
+    await page.setRequestInterception(true);
+    page.on('request', request => request.abort());
+    for (const locale of ['en', 'es']) {
+      const f = fixture(locale), es = locale === 'es';
+      f.session('dealer', true);
+      const html = f.render(await f.page('own'));
+      for (const width of [375, 1280]) {
+        await page.setViewport({ width, height: 900 });
+        await page.setContent('<!doctype html><html lang="' + locale + '"><body>' + html + '</body></html>');
+        await page.addStyleTag({ content: styles.css });
+        const rows = await page.$$eval('main > section > ul > li', items => items.map(item => item.innerText));
+        assert.equal(rows.length, 4);
+        assert.equal(await page.$('main details[open]'), null);
+        assert(rows[0].includes(es ? 'Estimado #191069' : 'Estimate #191069'));
+        assert(rows[1].includes('ORD-1032'));
+        for (const row of rows.slice(0, 2)) {
+          assert(row.includes(es ? 'Pendiente' : 'Pending'));
+          assert(row.includes('—') && !row.includes('$0.00'));
+        }
+        assert.match(rows[2], /ORD-1025[\s\S]*\$29\.40/);
+        assert.match(rows[3], /ORD-1024[\s\S]*\$0\.00/);
+        const buttons = await page.$$('main > section summary');
+        assert.equal(buttons.length, 2);
+        await buttons[0].click();
+        const details = 'main > section details[open]';
+        const charges = await page.$$eval(details + ' > ul > li', items => items.map(item => item.innerText));
+        assert.equal(charges.length, 2);
+        assert(charges.every(label => label.includes(es ? 'Cobro' : 'Charge')));
+        for (const label of ['$24.01', '$24.61', '-$0.60', es ? 'Ajuste' : 'Adjustment']) assert(charges[0].includes(label), label);
+        assert(charges[1].includes('$5.39'));
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        if (process.argv.includes('--screenshots')) {
+          const dir = path.resolve(__dirname, '../coverage');
+          fs.mkdirSync(dir, { recursive: true });
+          await page.screenshot({ path: path.join(dir, 'my-earnings-' + locale + '-' + width + '.png'), fullPage: true });
+        }
+        await buttons[0].focus();
+        await page.keyboard.press('Enter');
+        assert.equal(await page.$(details), null);
+        await buttons[1].click();
+        const reversal = await page.$eval(details, el => el.innerText);
+        assert(reversal.includes(es ? 'Reembolso' : 'Refund') && reversal.includes('-$8.12'));
+      }
+    }
+    console.log('PASS My Earnings EN/ES, phone and desktop, pending orders, two charges, adjustments and refunds');
+  } finally {
+    await browser.close();
+  }
+}
+
 (async () => {
   for (const locale of ['en', 'es']) {
     const es = locale === 'es', f = fixture(locale);
@@ -168,8 +247,16 @@ function fixture(locale) {
     f.session('dealer', true);
     const own = f.render(await f.page('own'));
     assert.deepEqual(f.requests, [['access'], ['me', 1]]);
-    for (const label of [es ? 'Mis ganancias' : 'My earnings', es ? 'Reembolso' : 'Refund', '19.40', 'receipt-10']) assert(own.includes(label));
-    assert.doesNotMatch(own, /ch_example|Yadriel|Anthony|Impact Plus|83\.00|#77|<form/);
+    for (const label of [es ? 'Mis ganancias' : 'My earnings', es ? 'Reembolso' : 'Refund', es ? 'Ajuste' : 'Adjustment',
+      es ? 'Pendiente' : 'Pending', '19.40', 'receipt-10', '?page=2']) assert(own.includes(label), label);
+    for (const source of ['ORD-1032', 'ORD-1025', 'ORD-1024', '191069']) assert.equal(own.split(source).length, 2, source);
+    assert.doesNotMatch(own, /ch_example|Yadriel|Anthony|Impact Plus|83\.00|#77|<form|Review|Revisión|Provisional/);
+    const empty = fixture(locale);
+    const noActivity = empty.render(React.createElement(empty.MyEarnings, { page: 1, data: {
+      orders: [], balances: [], payouts: [], expenses: [], hasMore: false, summary: null,
+    } }));
+    assert(noActivity.includes(es ? 'Tus ganancias aparecerán aquí' : 'Your earnings will appear here'));
+    assert.doesNotMatch(noActivity, /<details|<table/);
     const revoked = fixture(locale);
     revoked.session('dealer', true);
     revoked.fail({ status: 403 });
@@ -181,6 +268,9 @@ function fixture(locale) {
     const page = await f.page('admin', '2'), html = f.render(page);
     assert.deepEqual(f.requests, [['access'], ['me', 1], ['admin', 2], ['editor']]);
     assertNoDraftWorkflow(html);
+    const review = html.match(/<tr\b[^>]*>.*?<\/tr>/gs).find(row => row.includes('ch_example · r1'));
+    assert(review?.includes(es ? 'Revisión' : 'Review'));
+    assert.equal(review.match(/\$0\.00/g).length, 5);
     assert(html.includes(cutoff));
     assert(html.includes(es ? 'La conciliación de recibos se volverá a intentar.' : 'Receipt reconciliation will be retried.'));
     assert(!html.includes('datetime-local'));
@@ -247,7 +337,7 @@ function fixture(locale) {
     blocked.change('scope', 'IMPACT_PLUS'); blocked.render(blockedForm); assert(!blocked.controls.get(previewLabel).disabled);
     const person = fixture(locale);
     const personalExpense = { id: 23, date: expense.date, concept: expense.concept, beneficiary: 'YADRIEL', amount: '7.51' };
-    const statement = person.render(React.createElement(person.MyEarnings, { page: 1, data: { entries: [], payouts: [], hasMore: false,
+    const statement = person.render(React.createElement(person.MyEarnings, { page: 1, data: { orders: [], payouts: [], hasMore: false,
       summary: { earned: '5.00', expenses: '7.51', paid: '0.00', payable: '0.00', carryforward: '2.51' },
       expensesAvailable: true, expenses: [personalExpense], balances: [{ beneficiary: 'YADRIEL', userId: 92, expenses: '7.51',
         earned: '5.00', paid: '0.00', balance: '0.00', carryforward: '2.51' }] } }));
@@ -330,4 +420,5 @@ function fixture(locale) {
     assert.deepEqual(v.submitted, []);
     console.log('PASS ' + locale + ' confirmed v1, account IDs and rules are read-only despite an existing draft');
   }
+  if (process.argv.includes('--browser')) await checkOrderDetails();
 })().catch(error => { console.error(error); process.exitCode = 1; });

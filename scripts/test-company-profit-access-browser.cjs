@@ -31,8 +31,19 @@ exports.checkEarningsAccess = async function checkEarningsAccess(page, origin, u
     assert.equal(response.status(), 200, user.username);
     const labels = await page.$$eval('main dl dt', items => items.map(item => item.textContent));
     assert.deepEqual(labels, es ? ['Ganado', 'Gastos', 'Pagado a ti', 'Por recibir'] : ['Earned', 'Expenses', 'Paid to you', 'To receive']);
-    assert.equal(await page.$eval('main details', el => el.open), false);
-    if (zero) assert.deepEqual(await page.$$eval('main dl dd', items => items.map(item => item.textContent)), Array(4).fill('$0.00'));
+    assert.equal(await page.$('main section details[open]'), null);
+    if (zero) {
+      assert.deepEqual(await page.$$eval('main dl dd', items => items.map(item => item.textContent)), Array(4).fill('$0.00'));
+      assert.equal(await page.$('main section details'), null);
+    } else {
+      const rows = await page.$$('main > section summary');
+      assert.equal(rows.length, 1);
+      const earned = await page.$eval('main dl dd', el => el.textContent);
+      assert.equal(await rows[0].$eval('strong', el => el.textContent), earned);
+      assert((await rows[0].evaluate(el => el.textContent)).includes('SPLIT-BROWSER'));
+      await rows[0].click();
+      assert.equal((await page.$$('main section details[open] > ul > li')).length, 2);
+    }
   } else {
     // Next can stream a notFound page after the HTTP headers have been sent.
     assert([404, 200].includes(response.status()), user.username + ' direct URL status ' + response.status());
