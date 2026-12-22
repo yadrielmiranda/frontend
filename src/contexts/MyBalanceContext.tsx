@@ -1,8 +1,8 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
-import { getMyBalance, type MyBalance } from "@/app/api/my-balance.api";
+import { getMyBalance, saveBalanceVisibility, type MyBalance } from "@/app/api/my-balance.api";
 import { useAuth } from "@/contexts/AuthContext";
 
 type BalanceState = {
@@ -10,10 +10,13 @@ type BalanceState = {
   loading: boolean;
   error: boolean;
   refresh: () => void;
+  visibility: "saving" | "retryHide" | "retryShow" | null;
+  setHidden: (hidden: boolean) => Promise<void>;
 };
 
 const MyBalanceContext = createContext<BalanceState>({
   balance: null, loading: false, error: false, refresh: () => {},
+  visibility: null, setHidden: async () => {},
 });
 
 export const useMyBalance = () => useContext(MyBalanceContext);
@@ -29,6 +32,26 @@ export function MyBalanceProvider({ enabled, children }: { enabled: boolean; chi
   } | null>(null);
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision(value => value + 1), []);
+  const [change, setChange] = useState<{ account: string; status: BalanceState["visibility"] } | null>(null);
+  const visibility = change?.account === account ? change.status : null;
+  const savedVersion = useRef(0);
+  async function setHidden(hidden: boolean) {
+    if (!account || visibility === "saving") return;
+    const request = { account, status: "saving" } as const;
+    setChange(request);
+    try {
+      const saved = await saveBalanceVisibility(hidden);
+      if (saved.hidden !== hidden) throw new Error("Balance visibility was not saved.");
+      savedVersion.current++;
+      setResult(current => current?.account === account && current.balance?.visible
+        ? { ...current, balance: { ...current.balance, hidden } } : current);
+      setChange(current => current === request ? null : current);
+    } catch (error) {
+      // Never reveal the amount on a failed save, even if the next refresh reports it as visible.
+      setChange(current => current === request ? { account, status: hidden ? "retryHide" : "retryShow" } : current);
+      throw error;
+    }
+  }
   const latestNotice = notifications[0]?.id;
   const balancePage = pathname === "/my-balance";
   const checkout = pathname.startsWith("/checkout/");
@@ -36,22 +59,29 @@ export function MyBalanceProvider({ enabled, children }: { enabled: boolean; chi
   useEffect(() => {
     if (!account) {
       setResult(null);
+      setChange(null);
       return;
     }
     let active = true;
     // Coalesce session startup, redirects and notifications received together.
     const timer = window.setTimeout(() => {
+      const version = savedVersion.current;
       getMyBalance().then(balance => {
-        if (active) setResult({ account, balance, balancePage, revision });
+        if (!active) return;
+        // A read started before the last save must not undo the user's choice.
+        if (version !== savedVersion.current) return refresh();
+        setResult({ account, balance, balancePage, revision });
       }).catch(() => {
-        if (active) setResult({ account, balance: null, balancePage, revision });
+        if (!active) return;
+        if (version !== savedVersion.current) return refresh();
+        setResult({ account, balance: null, balancePage, revision });
       });
     }, 80);
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [account, latestNotice, balancePage, checkout, revision]);
+  }, [account, latestNotice, balancePage, checkout, revision, refresh]);
 
   useEffect(() => {
     if (!account) return;
@@ -74,6 +104,8 @@ export function MyBalanceProvider({ enabled, children }: { enabled: boolean; chi
       loading: isLoading || (!!account && current?.revision !== revision),
       error: current?.balance === null,
       refresh,
+      visibility,
+      setHidden,
     }}>
       {children}
     </MyBalanceContext.Provider>

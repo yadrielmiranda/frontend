@@ -123,6 +123,9 @@ async function verify(page, css) {
     earnings: null,
   };
   const full = { ...initial, total: '142.59', credit, referrals };
+  const hiddenByAccount = new Map();
+  const preferencePath = '/api/my-balance/visibility';
+  let sessionId = 1, failSave = false;
   let balance = initial,
     holdRequest;
   page.setDefaultTimeout(6000);
@@ -146,13 +149,20 @@ async function verify(page, css) {
     if (/^\/country-flags\/(ES|US)\.svg$/.test(u.pathname))
       return req.respond({ contentType: 'image/svg+xml', body: fs.readFileSync(path.join(root, 'public', u.pathname)) });
     calls.push(req.method() + ' ' + u.pathname + u.search);
+    if (u.pathname === preferencePath && !u.search && req.method() === 'PATCH') {
+      const { hidden } = JSON.parse(req.postData());
+      if (failSave) return json({}, 500);
+      hiddenByAccount.set(sessionId, hidden);
+      return json({ hidden });
+    }
     if (u.pathname === '/api/my-balance' && !u.search && req.method() === 'GET') {
+      const data = balance?.visible ? { ...balance, hidden: hiddenByAccount.get(sessionId) ?? false } : balance;
       if (holdRequest) {
-        holdRequest(() => json(full));
+        holdRequest(() => json(data));
         holdRequest = undefined;
         return;
       }
-      return json(balance, balance ? 200 : 500);
+      return json(data, balance ? 200 : 500);
     }
     if (u.pathname === '/api/company-profits/me/access') return json({ canViewMyEarnings: false });
     if (u.pathname === '/api/notifications/8/read' && req.method() === 'PATCH') return json({});
@@ -176,13 +186,18 @@ async function verify(page, css) {
     return req.abort();
   });
   const badge = '[data-my-balance]';
+  const visibility = '[data-balance-visibility]';
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const expectText = (selector, text) =>
     page.waitForFunction((s, t) => document.querySelector(s)?.innerText.includes(t), {}, selector, text);
-  const noOverflow = async () => assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const noOverflow = async () => {
+    const { width, viewport } = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, viewport: innerWidth }));
+    assert(width <= viewport, 'Content width ' + width + ' exceeds viewport ' + viewport);
+  };
   const view = (width) => page.setViewport({ width, height: 780 });
-  const account = (id, name) =>
-    page.evaluate(
+  const account = (id, name) => {
+    sessionId = id;
+    return page.evaluate(
       (id, name) => {
         session.user = { ...session.user, id, role: { name } };
         session.notifications = [];
@@ -191,9 +206,44 @@ async function verify(page, css) {
       id,
       name,
     );
-  await page.goto('https://portal.test/public/demo');
-  await page.addStyleTag({ content: css });
-  await page.addScriptTag({ path: file('bundle.js') });
+  };
+  const mount = async () => {
+    sessionId = 1;
+    await page.goto('https://portal.test/public/demo');
+    await page.addStyleTag({ content: css });
+    await page.addScriptTag({ path: file('bundle.js') });
+  };
+  const save = async (selector, hidden) => {
+    await page.waitForSelector(selector + ':not(:disabled)', { visible: true });
+    const [reply] = await Promise.all([
+      page.waitForResponse(r => new URL(r.url()).pathname === preferencePath && r.request().method() === 'PATCH'),
+      page.click(selector),
+    ]);
+    assert.deepEqual(JSON.parse(reply.request().postData()), { hidden });
+    assert.equal(reply.status(), failSave ? 500 : 200);
+    await page.waitForSelector(visibility + ':not(:disabled)', { visible: true });
+    await expectText(badge, hidden || failSave ? '****' : '$142.59');
+  };
+  const toggle = async (action, hidden) => {
+    const url = page.url();
+    await save(visibility + '[aria-label="' + action + '"]', hidden);
+    assert.equal(page.url(), url);
+    assert.equal(await page.$('[role=dialog]'), null);
+    await noOverflow();
+  };
+  const openMasked = async (show, activity) => {
+    await expectText(badge, '****');
+    await page.waitForSelector(visibility + '[aria-label="' + show + '"]', { visible: true });
+    await page.click(badge);
+    await expectText('[role=dialog]', activity);
+    // Include title, ARIA labels and visually hidden content in the privacy check.
+    for (const selector of [badge, visibility, '[role=dialog]']) {
+      const html = await page.$eval(selector, (node) => node.outerHTML);
+      assert.doesNotMatch(html, /142\.59|42\.59|60\.00|40\.00|30\.00/);
+    }
+    await noOverflow();
+  };
+  await mount();
   await wait(220);
   assert.deepEqual(calls, []);
   await page.evaluate(() => goto('/estimates'));
@@ -201,6 +251,7 @@ async function verify(page, css) {
   await page.click('button[aria-label^="Account menu"]');
   await expectText('[role=menu] a[href="/my-balance"]', 'My Balance');
   assert.equal(await page.$(badge), null);
+  assert.equal(await page.$(visibility), null);
   await page.click('[role=menu] a[href="/my-balance"]');
   await expectText('main', '$0.00');
   assert.equal(await page.$('#account-credit'), null);
@@ -221,10 +272,22 @@ async function verify(page, css) {
     render();
   });
   await expectText(badge, '$142.59');
+  const captureHeader = async name => {
+    if (process.argv.includes('--screenshots')) await page.screenshot({
+      path: path.join(root, 'coverage', 'balance-' + name + '.png'), clip: { x: 0, y: 0, width: page.viewport().width, height: 92 },
+    });
+  };
   for (const width of [320, 390, 420, 768, 1280, 1536]) {
     await view(width);
+    await captureHeader('shown-' + width);
     await noOverflow();
   }
+  await toggle('Hide balance', true);
+  await captureHeader('hidden');
+  await openMasked('Show balance', 'View activity');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('[role=dialog]', { hidden: true });
+  await toggle('Show balance', false);
   await page.click(badge);
   await expectText('[role=dialog]', 'View activity');
   const detail = await page.$eval('[role=dialog]', (el) => el.innerText);
@@ -244,6 +307,17 @@ async function verify(page, css) {
   await expectText('[role=dialog]', 'Ver movimientos');
   await noOverflow();
   await page.keyboard.press('Escape');
+  await page.waitForSelector('[role=dialog]', { hidden: true });
+  await toggle('Ocultar saldo', true);
+  await openMasked('Mostrar saldo', 'Ver movimientos');
+  await page.click('[role=dialog] a[href="/my-balance"]');
+  await expectText('main', '$142.59');
+  await expectText('#account-credit', '$42.59');
+  await expectText(badge, '****');
+  await page.evaluate(() => goto('/orders'));
+  await page.waitForSelector('[role=dialog]', { hidden: true });
+  await toggle('Mostrar saldo', false);
+  await toggle('Ocultar saldo', true);
   await page.click('button[aria-label="Notificaciones"]');
   await expectText('[role=menu]', 'Ver historial de crédito');
   await page.click('[role=menuitem] p');
@@ -265,10 +339,12 @@ async function verify(page, css) {
   await release();
   await wait(150);
   assert.equal(await page.$(badge), null);
+  assert.equal(await page.$(visibility), null);
   assert.equal(await page.$('#account-credit'), null);
   balance = { ...initial, total: '53.00', referrals: null, earnings: { payable: '53.00', carryforward: '0.00' } };
   await account(3, 'admin');
   await expectText(badge, '$53.00');
+  await page.waitForSelector(visibility + '[aria-label="Ocultar saldo"]', { visible: true });
   await expectText('main', 'Ganancias por cobrar');
   assert.equal(await page.$('main a[href="/referrals"]'), null);
   await view(1536);
@@ -286,6 +362,7 @@ async function verify(page, css) {
   await expectText('main', '$9,999,999,999,999,999.99');
   for (const width of [320, 360, 640, 1280, 1536]) {
     await view(width);
+    await captureHeader('long-' + width);
     await noOverflow();
   }
   await view(320);
@@ -301,15 +378,61 @@ async function verify(page, css) {
   await page.click('main header button');
   await expectText('main', '$0.00');
   assert.equal(await page.$(badge), null);
+  assert.equal(await page.$(visibility), null);
   await account(4, 'technician');
   await page.waitForFunction(() => location.pathname === '/technician');
   const before = calls.length;
   await wait(150);
   assert.equal(calls.length, before);
   assert.equal(await page.$('[data-app-header]'), null);
+  // A fresh document with no local preference restores account 1's choice from the API.
+  balance = full;
+  await page.evaluate(() => localStorage.clear());
+  await mount();
+  await page.evaluate(() => goto('/orders'));
+  await openMasked('Show balance', 'View activity');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('[role=dialog]', { hidden: true });
+  await toggle('Show balance', false);
+  await mount();
+  await page.evaluate(() => goto('/orders'));
+  await expectText(badge, '$142.59');
+  // Another device changed the preference. Returning to this tab must read it without writing it back.
+  const savesBeforeFocus = calls.filter(call => call === 'PATCH ' + preferencePath).length;
+  for (const hidden of [true, false]) {
+    hiddenByAccount.set(1, hidden);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expectText(badge, hidden ? '****' : '$142.59');
+  }
+  assert.equal(calls.filter(call => call === 'PATCH ' + preferencePath).length, savesBeforeFocus);
+  // A response issued just before hiding must not put the visible amount back on screen.
+  const reading = new Promise(resolve => { holdRequest = resolve; });
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const stale = await reading;
+  await toggle('Hide balance', true);
+  await stale();
+  await wait(250);
+  await expectText(badge, '****');
+  await toggle('Show balance', false);
+  // Neither a failed hide nor a failed reveal should expose the balance.
+  failSave = true;
+  await toggle('Hide balance', true);
+  assert.equal(hiddenByAccount.get(1), false);
+  await page.waitForSelector(visibility + '[aria-label="Retry hiding balance"]', { visible: true });
+  await expectText(badge, '****');
+  failSave = false;
+  await toggle('Retry hiding balance', true);
+  assert.equal(hiddenByAccount.get(1), true);
+  await page.evaluate(() => { window.locale = 'es'; render(); });
+  failSave = true;
+  await toggle('Mostrar saldo', false);
+  assert.equal(hiddenByAccount.get(1), true);
+  failSave = false;
+  await toggle('Mostrar saldo', false);
+  assert.equal(hiddenByAccount.get(1), false);
   assert.deepEqual(errors, []);
   console.log(
-    'PASS My Balance in EN/ES, zero, notice refresh, breakdown, navigation, history, permissions, error/retry and phone/desktop widths',
+    'PASS My Balance in EN/ES, server visibility, reload, cross-session updates, save retry, zero, notice refresh, breakdown, navigation, history, permissions, error/retry and phone/desktop widths',
   );
 }
 
