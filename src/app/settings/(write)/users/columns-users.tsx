@@ -13,6 +13,7 @@ import {
   Star,
   Power,
   PowerOff,
+  Wallet,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -26,6 +27,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { DeleteConfirmationDialog } from "@/components/delete-conf-dialog";
+import { useAuth } from "@/contexts/AuthContext";
+import { usePortalLanguage } from "@/contexts/PortalLanguageContext";
+import { isAdminRole } from "@/lib/rbac";
 
 import type { User } from "@/lib/types";
 import { deleteUser, setUserActive } from "@/app/api/users.api";
@@ -162,10 +166,12 @@ export const columns: ColumnDef<User>[] = [
   },
   {
     id: "actions",
-    cell: ({ row }) => {
+    cell: function UserActions({ row }) {
       const u = row.original;
       const isDeleted = !!u.deletedAt;
       const router = useRouter();
+      const { user, isAuthenticated } = useAuth();
+      const { locale } = usePortalLanguage();
 
       const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
       const [showActiveConfirm, setShowActiveConfirm] = useState(false);
@@ -180,8 +186,8 @@ export const columns: ColumnDef<User>[] = [
           await setUserActive(u.id, nextIsActive);
           toast.success(u.isActive ? "User deactivated." : "User activated.");
           router.refresh();
-        } catch (err: any) {
-          toast.error(err?.message || "Update failed");
+        } catch (err) {
+          toast.error((err as { message?: string })?.message || "Update failed");
         } finally {
           setShowActiveConfirm(false);
         }
@@ -192,8 +198,8 @@ export const columns: ColumnDef<User>[] = [
           await deleteUser(u.id);
           toast.success("User deleted successfully.");
           router.refresh();
-        } catch (err: any) {
-          toast.error(err?.message || "Delete failed");
+        } catch (err) {
+          toast.error((err as { message?: string })?.message || "Delete failed");
         } finally {
           setShowDeleteConfirm(false);
         }
@@ -225,6 +231,15 @@ export const columns: ColumnDef<User>[] = [
                       <span>Edit Role & Markup</span>
                     </Link>
                   </DropdownMenuItem>
+
+                  {isAuthenticated && isAdminRole(user?.role?.name) && u.role.name !== "technician" && (
+                    <DropdownMenuItem asChild>
+                      <Link href={`/settings/user-balances/${u.id}`} prefetch={false} lang={locale}>
+                        <Wallet className="mr-2 h-4 w-4" />
+                        <span>{locale === "es" ? "Ver saldo" : "View balance"}</span>
+                      </Link>
+                    </DropdownMenuItem>
+                  )}
 
                   <DropdownMenuItem
                     onSelect={() => {

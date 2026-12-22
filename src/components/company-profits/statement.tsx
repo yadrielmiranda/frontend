@@ -85,7 +85,7 @@ export function DataTable({ headings, rows, empty }: {
   if (!rows.length) return <p className="text-sm text-muted-foreground">{empty}</p>;
   return <Table><TableHeader><TableRow>{headings.map(h => <TableHead key={h}>{h}</TableHead>)}</TableRow></TableHeader>
     <TableBody>{rows.map(row => <TableRow key={row.key}>
-      {row.cells.map((cell, i) => <TableCell key={headings[i]} className="align-top tabular-nums">{cell}</TableCell>)}
+      {row.cells.map((cell, i) => <TableCell key={headings[i]} data-label={headings[i]} className="align-top tabular-nums">{cell}</TableCell>)}
     </TableRow>)}</TableBody></Table>;
 }
 export function BalanceTable({ rows, locale, accountLink }: { rows: ProfitBalance[]; locale: Locale; accountLink?: (account: ProfitAccount) => string }) {
@@ -135,6 +135,23 @@ export function Pagination({ page, hasMore, locale, pageLink = page => "?page=" 
     {hasMore && <Button asChild variant="outline"><Link href={pageLink(page + 1)}>{es ? "Siguiente" : "Next"}</Link></Button>}
   </nav>;
 }
+export function EarningsHistory({ data, locale }: { data: Pick<PersonalStatement, "entries">; locale: Locale }) {
+  const es = locale === "es";
+  return (
+    <Section title={es ? "Historial de ganancias" : "Earnings history"}>
+      {data.entries.some(e => e.status === "PROVISIONAL") && <p className="text-sm text-muted-foreground">
+        {es ? "Los movimientos provisionales muestran solo el importe conciliado hasta esa fecha." :
+          "Provisional entries show the amount reconciled as of that date."}</p>}
+      <DataTable headings={es ? ["Registrado (ET)", "Cobrado (ET)", "Orden / estimado", "Cuenta", "Movimiento", "Estado", "Importe"] :
+        ["Recorded (ET)", "Collected (ET)", "Order / estimate", "Account", "Entry", "Status", "Amount"]}
+        empty={es ? "No hay movimientos en esta página." : "No entries on this page."}
+        rows={data.entries.map(e => ({ key: e.id + e.beneficiary, cells: [dateTime(e.createdAt, locale),
+          dateTime(e.effectiveAt, locale), e.orderNumber || e.estimateNumber || "#" + e.estimateId, accountName(e, locale),
+          term(e.kind, locale), e.servicesUnderReview ? term("DEALER_SERVICES_REVIEW", locale) : e.status ? term(e.status, locale) : "—", dollars(e.amount, locale)] }))} />
+    </Section>
+  );
+}
+
 export function MyEarnings({ data, page }: { data: PersonalStatement; page: number }) {
   const { locale } = usePortalLanguage();
   const es = locale === "es";
@@ -147,17 +164,7 @@ export function MyEarnings({ data, page }: { data: PersonalStatement; page: numb
     </p>}
     <StatementDetails title={es ? "Mis movimientos" : "My activity"}>
     {data.balances.length > 1 && <BalanceTable rows={data.balances} locale={locale} />}
-    <Section title={es ? "Historial de ganancias" : "Earnings history"}>
-      {data.entries.some(e => e.status === "PROVISIONAL") && <p className="text-sm text-muted-foreground">
-        {es ? "Los movimientos provisionales muestran solo el importe conciliado hasta esa fecha." :
-          "Provisional entries show the amount reconciled as of that date."}</p>}
-      <DataTable headings={es ? ["Registrado (ET)", "Cobrado (ET)", "Orden / estimado", "Cuenta", "Movimiento", "Estado", "Importe"] :
-        ["Recorded (ET)", "Collected (ET)", "Order / estimate", "Account", "Entry", "Status", "Amount"]}
-        empty={es ? "No hay movimientos en esta página." : "No entries on this page."}
-        rows={data.entries.map(e => ({ key: e.id + e.beneficiary, cells: [dateTime(e.createdAt, locale),
-          dateTime(e.effectiveAt, locale), e.orderNumber || e.estimateNumber || "#" + e.estimateId, accountName(e, locale),
-          term(e.kind, locale), e.servicesUnderReview ? term("DEALER_SERVICES_REVIEW", locale) : term(e.status, locale), dollars(e.amount, locale)] }))} />
-    </Section>
+    <EarningsHistory data={data} locale={locale} />
     {data.expensesAvailable && <AccountExpenseTable rows={data.expenses ?? []} locale={locale} />}
     <PayoutTable rows={data.payouts} locale={locale} />
     <Pagination page={page} hasMore={data.hasMore} locale={locale} />

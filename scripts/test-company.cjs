@@ -92,12 +92,16 @@ test('Sitemap reads the active Atlas revision and keeps Company and private port
 });
 const { COMPANY_LANGUAGE_COOKIE, COMPANY_PUBLIC_ROUTES, isCompanyPublicRoute, preferredCompanyLanguage } =
   load(path.join(sourceRoot, 'lib/company-public-routes.ts'));
-test('Profit sharing navigation follows account access and portal language', () => {
+test('Profit sharing and balance navigation follow account access and portal language', () => {
   const { isLocalizedPortalPage } = load(path.join(sourceRoot, 'lib/portal-language-routes.ts'));
   const ownPath = '/my-earnings', adminPath = '/settings/company-profits';
   assert(isLocalizedPortalPage('/my-balance') && !isCompanyPublicRoute('/my-balance'));
   assert(isLocalizedPortalPage(ownPath) && isLocalizedPortalPage(adminPath));
   assert(!isCompanyPublicRoute(ownPath) && !isCompanyPublicRoute(adminPath));
+  const balancesPath = '/settings/user-balances';
+  for (const route of [balancesPath, balancesPath + '/32']) {
+    assert(isLocalizedPortalPage(route) && !isCompanyPublicRoute(route));
+  }
   for (const locale of ['en', 'es']) {
     const auth = { isAuthenticated: true, user: { id: 1, username: 'fixture', role: { name: 'dealer' } } };
     const balanceState = { balance: null };
@@ -107,6 +111,7 @@ test('Profit sharing navigation follows account access and portal language', () 
       '@/contexts/AuthContext': { useAuth: () => auth }, '@/contexts/LoginDialogContext': { useLoginDialog: () => ({}) },
       '@/contexts/MyBalanceContext': { useMyBalance: () => balanceState },
       '@/app/api/auth/me/auth.api': {}, '@/app/api/company-profits.api': {}, '@/lib/auth-session': {},
+      '@/app/api/users.api': {}, '@/components/delete-conf-dialog': { DeleteConfirmationDialog: () => null }, sonner: {},
       '@/components/pwa/portal-install-button': { PortalInstallMenuItem: () => null },
       '@/contexts/CompanyBrandingContext': { useCompanyBranding: () => ({ companyName: 'Fixture' }) },
       '@/contexts/PortalLanguageContext': { usePortalLanguage: () => ({ locale }) },
@@ -116,6 +121,8 @@ test('Profit sharing navigation follows account access and portal language', () 
     const { UserDropdown } = components(path.join(sourceRoot, 'components/user-dropdown.tsx'));
     const { SettingsHub } = components(path.join(sourceRoot, 'app/settings/settings-hub.tsx'));
     const { SettingsMenuItems } = components(path.join(sourceRoot, 'components/settings-menu-items.tsx'));
+    const { columns } = components(path.join(sourceRoot, 'app/settings/(write)/users/columns-users.tsx'));
+    const actions = columns.find(column => column.id === 'actions').cell;
     // Before the account menu obtains a decision from the API it cannot expose
     // a private link, even for a dealer. The interactive fixture opens the real menu.
     const balanceLink = () => links(UserDropdown, { locale }).some(item => item.attributes.href === '/my-balance');
@@ -130,11 +137,28 @@ test('Profit sharing navigation follows account access and portal language', () 
     auth.user.role.name = 'dealer';
     auth.isAuthenticated = false;
     assert(!links(UserDropdown, { locale }).some(item => item.attributes.href === ownPath));
-    for (const role of ['admin', 'operator', 'dealer']) {
+    const userBalanceLink = (name, isActive = true) => {
+      const original = { id: 32, role: { name }, isActive };
+      return links(actions, { row: { original } }).find(item => item.attributes.href === balancesPath + '/32');
+    };
+    auth.user.role.name = 'admin';
+    assert.equal(userBalanceLink('client'), undefined);
+    auth.isAuthenticated = true;
+    assert(userBalanceLink('dealer', false));
+    for (const role of ['admin', 'operator', 'dealer', 'client', 'technician']) {
+      auth.user.role.name = role;
       for (const list of [links(SettingsMenuItems, { role, locale }), links(SettingsHub, { isAdmin: role === 'admin' })]) {
         const admin = list.find(item => item.attributes.href === adminPath);
         if (role === 'admin') assert(admin?.text.includes(locale === 'es' ? 'Reparto de ganancias de la empresa' : 'Company profit sharing'));
         else assert.equal(admin, undefined);
+        const balances = list.find(item => item.attributes.href === balancesPath);
+        if (role === 'admin') assert(balances?.text.startsWith(locale === 'es' ? 'Saldos de usuarios' : 'User Balances'));
+        else assert.equal(balances, undefined);
+      }
+      for (const name of ['client', 'dealer', 'operator', 'admin', 'technician']) {
+        const balance = userBalanceLink(name);
+        if (role === 'admin' && name !== 'technician') assert.equal(balance?.text, locale === 'es' ? 'Ver saldo' : 'View balance');
+        else assert.equal(balance, undefined);
       }
     }
   }

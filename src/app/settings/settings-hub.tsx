@@ -27,6 +27,7 @@ import {
   BadgeDollarSign,
   MapPinned,
   Warehouse,
+  Wallet,
   Mails,
 } from "lucide-react";
 import { useCompanyBranding } from "@/contexts/CompanyBrandingContext";
@@ -344,6 +345,17 @@ export function SettingsHub({ isAdmin }: SettingsHubProps) {
       icon: Users,
       color: "bg-indigo-50 text-indigo-600",
       show: isAdmin,
+    },
+    {
+      title: locale === "es" ? "Saldos de usuarios" : "User Balances",
+      description: locale === "es"
+        ? "Consulta el crédito, las recompensas por referidos y las ganancias de cada usuario."
+        : "Review each user’s credit, referral rewards and earnings.",
+      href: "/settings/user-balances",
+      icon: Wallet,
+      color: "bg-emerald-50 text-emerald-600",
+      show: isAdmin,
+      lang: locale,
     },
     {
       title: "Company",

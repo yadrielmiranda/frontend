@@ -35,6 +35,7 @@ import {
   BadgeDollarSign,
   MapPinned,
   Warehouse,
+  Wallet,
   Mails,
 } from "lucide-react";
 
@@ -87,6 +88,7 @@ const spanishLabels = {
   "Registration Analytics": "Estadísticas de registro",
   "Warehouse & Delivery": "Almacén y entregas",
   "Users": "Usuarios",
+  "User Balances": "Saldos de usuarios",
   "Company": "Empresa",
   "Terms and Conditions": "Términos y condiciones",
 };
@@ -443,6 +445,15 @@ export function SettingsMenuItems({
           <Link href="/settings/users">
             <Users className={iconClass} />
             {t("Users")}
+          </Link>
+        </DropdownMenuItem>
+      )}
+
+      {isAdmin && (
+        <DropdownMenuItem asChild className={itemClass}>
+          <Link href="/settings/user-balances" prefetch={false}>
+            <Wallet className={iconClass} />
+            {t("User Balances")}
           </Link>
         </DropdownMenuItem>
       )}

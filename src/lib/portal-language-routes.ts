@@ -6,6 +6,7 @@ export function isLocalizedPortalPage(pathname: string): boolean {
   const path = pathname.replace(/\/+$/, "") || "/";
   return ["/", "/login", "/login/register", "/estimates", "/estimates/new", "/my-balance", "/my-earnings", "/settings/company-profits", "/settings/bulk-notifications"].includes(path)
     || /^\/login\/dealer-registration\/[^/]+$/.test(path)
+    || /^\/settings\/user-balances(?:\/\d+)?$/.test(path)
     || /^\/estimates\/\d+(?:\/edit)?$/.test(path)
     || /^\/(orders|installations)(?:\/\d+)?$/.test(path);
 }

@@ -19,7 +19,7 @@ const entryLabels: Record<CreditEntry["kind"], Record<CompanyLocale, string>> = 
   REVIEW: { en: "Under review", es: "En revisión" },
 };
 
-function CreditEntries({ entries, locale }: {
+export function CreditEntries({ entries, locale }: {
   entries: CreditEntry[];
   locale: CompanyLocale;
 }) {
