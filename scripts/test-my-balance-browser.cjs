@@ -165,7 +165,7 @@ async function verify(page, css) {
       return json(data, balance ? 200 : 500);
     }
     if (u.pathname === '/api/company-profits/me/access') return json({ canViewMyEarnings: false });
-    if (u.pathname === '/api/notifications/8/read' && req.method() === 'PATCH') return json({});
+    if (/^\/api\/notifications\/(8|9)\/read$/.test(u.pathname) && req.method() === 'PATCH') return json({});
     if (u.pathname === '/api/payments/account-credit')
       return json({
         account: {
@@ -430,9 +430,39 @@ async function verify(page, css) {
   failSave = false;
   await toggle('Mostrar saldo', false);
   assert.equal(hiddenByAccount.get(1), false);
+  await account(5, 'admin');
+  for (const [lang, label, action, width] of [
+    ['en', 'Notifications', 'Review order', 1280],
+    ['es', 'Notificaciones', 'Revisar orden', 360],
+  ]) {
+    await view(width);
+    await page.evaluate(lang => {
+      window.locale = lang;
+      session.notifications = [{
+        id: 9, actionUrl: '/estimates/104/edit', dedupeKey: 'estimate:104:order-review:credit:admin',
+        message: 'Estimate #191013 is pending order review. The required payment was completed using account credit.',
+        actionLabel: 'Review order', createdAt: new Date().toISOString(), isRead: false,
+      }];
+      session.unreadCount = 1;
+      goto('/estimates');
+    }, lang);
+    const bell = 'button[aria-label="' + label + '"]';
+    await expectText(badge, '$142.59');
+    await page.waitForSelector(bell, { visible: true });
+    await page.click(bell);
+    await expectText('[role=menu][data-state=open]', action);
+    const reviewText = await page.$eval('[role=menuitem] p', p => p.innerText);
+    assert.match(reviewText, /#191013/);
+    assert.match(reviewText, lang === 'es' ? /crédito de la cuenta/ : /account credit/);
+    await noOverflow();
+    await page.click('[role=menuitem] p');
+    await page.waitForFunction(() => location.pathname === '/estimates/104/edit');
+    await page.waitForFunction(() => !document.querySelector('[role=menu]'));
+  }
+  assert.equal(calls.filter(call => call === 'PATCH /api/notifications/9/read').length, 2);
   assert.deepEqual(errors, []);
   console.log(
-    'PASS My Balance in EN/ES, server visibility, reload, cross-session updates, save retry, zero, notice refresh, breakdown, navigation, history, permissions, error/retry and phone/desktop widths',
+    'PASS My Balance in EN/ES, server visibility, reload, cross-session updates, save retry, zero, notice refresh, breakdown, navigation, history, permissions, error/retry, admin credit review and phone/desktop widths',
   );
 }
 

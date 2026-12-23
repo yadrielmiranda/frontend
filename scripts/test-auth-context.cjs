@@ -200,6 +200,29 @@ test('credit toasts use the current language and retain the original notificatio
   } finally { f.dispose(); }
 });
 
+test('credit order review uses the visible estimate number and stays off public pages', async () => {
+  const f = fixture(true);
+  try {
+    await f.mount(response(account(7, 'admin')));
+    const review = {
+      id: 46, recipientId: 7, isRead: false, actionUrl: '/estimates/104/edit',
+      actionLabel: 'Review order', dedupeKey: 'estimate:104:order-review:credit:admin',
+      message: 'Estimate #191013 is pending order review. The required payment was completed using account credit.',
+    };
+    f.socketEvents.new_notification(review);
+    f.document.documentElement.lang = 'es';
+    f.socketEvents.new_notification({ ...review, id: 47 });
+    await flush();
+    assert.deepEqual(f.toasts, [review.message,
+      'El estimado #191013 está pendiente de revisión para crear la orden. El pago requerido se completó con crédito de la cuenta.']);
+    f.window.location.pathname = '/public/estimates/shared';
+    f.socketEvents.new_notification({ ...review, id: 48 });
+    await flush();
+    assert.equal(f.toasts.length, 2);
+    assert.deepEqual(f.value.notifications[0], { ...review, id: 48 });
+  } finally { f.dispose(); }
+});
+
 test('technician contact email stays separate from the login identity', using(async f => {
   await f.mount(response({ ...account(7, 'technician'), contactEmail: 'shared@example.test' }));
   assert.equal(f.value.user.contactEmail, 'shared@example.test');
