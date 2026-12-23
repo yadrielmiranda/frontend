@@ -16,6 +16,7 @@ const entryLabels: Record<CreditEntry["kind"], Record<CompanyLocale, string>> = 
   REFUND: { en: "Credit refunded", es: "Crédito reembolsado" },
   REFUND_PENDING: { en: "Refund pending", es: "Reembolso pendiente" },
   REFUND_FAILED: { en: "Refund failed", es: "Falló el reembolso" },
+  REFUND_RELEASED: { en: "Refund reservation released", es: "Reserva de reembolso liberada" },
   REVIEW: { en: "Under review", es: "En revisión" },
 };
 

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { formatMoney } from "@/lib/formatters";
 import { CreditHistory } from "./account-credit";
 import { CreditDecision, type CreditAction } from "./credit-decision";
+import { CreditRefundReviews } from "./credit-refund-reviews";
 
 const refundLabels: Record<ProjectCredit["results"][number]["status"], Record<CompanyLocale, string>> = {
   RESERVED: { en: "Reserved for refund", es: "Reservado para reembolso" },
@@ -14,6 +15,7 @@ const refundLabels: Record<ProjectCredit["results"][number]["status"], Record<Co
   SUCCEEDED: { en: "Refunded", es: "Reembolsado" },
   FAILED: { en: "Refund failed", es: "Falló el reembolso" },
   REVIEW: { en: "Under review", es: "En revisión" },
+  RELEASED: { en: "Refund reservation released", es: "Reserva de reembolso liberada" },
 };
 
 export function ProjectCreditPanel({ estimateId, locale, disabled, onChanged }: {
@@ -28,6 +30,14 @@ export function ProjectCreditPanel({ estimateId, locale, disabled, onChanged }: 
   const [notice, setNotice] = useState<"stale" | "unknown" | "transfer" | "refund" | null>(null);
   const [revision, reload] = useState(0);
   const [action, setAction] = useState<CreditAction | null>(null);
+  const [reviewing, setReviewing] = useState(false);
+  const hasProject = !!data?.project;
+
+  useEffect(() => {
+    if (hasProject && window.location.hash === "#refund-review") {
+      document.getElementById("refund-review")?.scrollIntoView();
+    }
+  }, [hasProject]);
 
   useEffect(() => {
     let canceled = false;
@@ -43,17 +53,25 @@ export function ProjectCreditPanel({ estimateId, locale, disabled, onChanged }: 
     onChanged();
   }
 
+  function failedAction(stale: boolean) {
+    setNotice(stale ? "stale" : "unknown");
+    setAction(null);
+    refresh();
+  }
+
   const project = data?.project;
   const account = data?.account;
   if (!project && !failed && !notice) return null;
-  const blocked = disabled || project?.review || Number(project?.pending) > 0;
+  const reviews = project?.reviews ?? [];
+  const results = project?.results.filter(item => item.status !== "REVIEW" || !reviews.length) ?? [];
+  const blocked = disabled || reviewing || reviews.length > 0 || project?.review || Number(project?.pending) > 0;
   const overpaid = Number(project?.excess) > 0;
   const canRefund = overpaid && project?.sources.some(s => s.lotId == null && Number(s.available) > 0);
   const canRefundCredit = Number(account?.available) > 0 && project?.sources.some(s => s.lotId != null && Number(s.available) > 0);
-  return <section className="space-y-3 rounded-xl border bg-white p-5 text-sm shadow-sm print:hidden">
+  return <section id="refund-review" className="scroll-mt-28 space-y-3 rounded-xl border bg-white p-5 text-sm shadow-sm print:hidden">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="text-base font-semibold">{es ? "Reembolsos y crédito" : "Refunds and credit"}</h3>
-      <Button size="sm" variant="outline" type="button" disabled={disabled || (!failed && !data)}
+      <Button size="sm" variant="outline" type="button" disabled={disabled || reviewing || (!failed && !data)}
         onClick={() => { setNotice(null); refresh(); }}>{es ? "Actualizar" : "Refresh"}</Button>
     </div>
     {failed && <p role="alert" className="text-red-700">
@@ -71,15 +89,22 @@ export function ProjectCreditPanel({ estimateId, locale, disabled, onChanged }: 
         {Number(project.transferred) > 0 && <span>{es ? "Transferido a crédito" : "Transferred to account credit"} <strong>{formatMoney(project.transferred)}</strong></span>}
         {Number(project.pending) > 0 && <span className="text-amber-800">{es ? "Pendiente de reembolso" : "Pending refund"} <strong>{formatMoney(project.pending)}</strong></span>}
       </div>
-      {project.review && <p className="text-amber-800">
+      {project.review && !reviews.length && <p className="text-amber-800">
         {es ? "El saldo está en revisión. Consulta el historial de pagos antes de continuar." : "This balance is under review. Check payment history before continuing."}
       </p>}
+      <CreditRefundReviews reviews={reviews} estimateId={estimateId} disabled={disabled} busy={reviewing} locale={locale}
+        setBusy={setReviewing} onError={failedAction}
+        onChecked={result => {
+          setNotice(null);
+          setData(result);
+          onChanged();
+        }} />
       {overpaid && !canRefund && !project.canTransfer && !blocked && <p className="text-amber-800">
         {es ? "No hay pagos de materiales disponibles para devolver o acreditar este saldo. Consulta el historial de pagos."
           : "There are no eligible material payments for this overpayment. Check payment history."}
       </p>}
-      {project.results.length > 0 && <ul className="divide-y rounded-lg border px-3">
-        {project.results.map((item, index) => <li key={`${item.receiptId}-${index}`} className="flex flex-wrap justify-between gap-2 py-2">
+      {results.length > 0 && <ul className="divide-y rounded-lg border px-3">
+        {results.map((item, index) => <li key={`${item.receiptId}-${index}`} className="flex flex-wrap justify-between gap-2 py-2">
           <span>{es ? "Recibo" : "Receipt"} #{item.receiptId} · {formatMoney(item.amount)}</span>
           <strong className={item.status === "FAILED" ? "text-red-700" : "font-medium"}>{refundLabels[item.status][locale]}</strong>
         </li>)}
@@ -108,11 +133,7 @@ export function ProjectCreditPanel({ estimateId, locale, disabled, onChanged }: 
           setData(result);
           onChanged();
         }}
-        onError={stale => {
-          setNotice(stale ? "stale" : "unknown");
-          setAction(null);
-          refresh();
-        }} />}
+        onError={failedAction} />}
     </>}
   </section>;
 }

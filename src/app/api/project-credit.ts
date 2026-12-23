@@ -2,7 +2,7 @@ import { apiFetch } from "./_base";
 
 export type CreditEntry = {
   id: string;
-  kind: "TRANSFER" | "APPLIED" | "RESERVED" | "RELEASED" | "REFUND" | "REFUND_PENDING" | "REFUND_FAILED" | "REVIEW";
+  kind: "TRANSFER" | "APPLIED" | "RESERVED" | "RELEASED" | "REFUND" | "REFUND_PENDING" | "REFUND_FAILED" | "REFUND_RELEASED" | "REVIEW";
   amount: string;
   estimateNumber: string;
   orderNumber: string | null;
@@ -20,6 +20,14 @@ export type RefundSource = {
   installment: number | null;
 };
 
+export type CreditRefundReview = {
+  id: string;
+  receiptId: number;
+  amount: string;
+  createdAt: string;
+  fromCredit: boolean;
+};
+
 export type ProjectCredit = {
   canTransfer: boolean;
   billingAccountName: string | null;
@@ -29,10 +37,11 @@ export type ProjectCredit = {
   review: boolean;
   sources: RefundSource[];
   version: string;
+  reviews?: CreditRefundReview[];
   results: Array<{
     receiptId: number;
     amount: string;
-    status: "RESERVED" | "PENDING" | "SUCCEEDED" | "FAILED" | "REVIEW";
+    status: "RESERVED" | "PENDING" | "SUCCEEDED" | "FAILED" | "REVIEW" | "RELEASED";
   }>;
 };
 
@@ -62,4 +71,18 @@ export function transferProjectCredit(estimateId: number, body: Decision) {
 
 export function refundCredit(estimateId: number, body: CreditRefund) {
   return apiFetch<CreditSummary>(`${projectPath(estimateId)}/refund`, { method: "POST", body });
+}
+
+export type CreditReviewResult = {
+  summary: CreditSummary;
+  outcome: "NOT_FOUND" | "PENDING" | "SUCCEEDED" | "FAILED" | "CONFLICT" | "RELEASED";
+  verification?: string;
+};
+export type CreditReviewDecision = { verification: string; reason: string; confirmed: true };
+
+export function reviewCreditRefund(estimateId: number, requestId: string, decision?: CreditReviewDecision) {
+  const action = decision ? "resolve" : "check";
+  return apiFetch<CreditReviewResult>(`${projectPath(estimateId)}/refunds/${encodeURIComponent(requestId)}/${action}`, {
+    method: "POST", body: decision ?? {},
+  });
 }

@@ -38,6 +38,8 @@ async function bundle() {
     "import { createRoot } from 'react-dom/client';",
     "import { EstimatePaymentCard } from '@/components/estimates/estimate-payment-card';",
     "import { MyBalanceClient } from '@/app/my-balance/my-balance-client';",
+    "import { localizeCreditNotification, isCreditNotification } from '@/lib/credit-notification';",
+    "Object.assign(window, { localizeCreditNotification, isCreditNotification });",
     "const props = { estimateId: 32, estimateOwnerId: 2, currentUserId: 1, ownerRole: 'dealer', isAdmin: true,",
     "  canRecordManualPayment: true, materialPayments: [], installationJob: null, dealerMode: 'EXTERNAL',",
     "  materialAmount: 0, estimateStatus: 'Ordered', order: { id: 32 },",
@@ -100,7 +102,7 @@ async function verify(page, styles) {
         ...(applied && { accountCreditApplied: '42.59', amountBeforeCredit: '100.00' }),
       }) });
     }
-    if (post && status === 200) data = result;
+    if (post && status === 200) data = result.summary ?? result;
     return request.respond({ status: post ? status : 200, contentType: 'application/json',
       body: JSON.stringify(post ? result : data) });
   });
@@ -240,11 +242,142 @@ async function verify(page, styles) {
     assert.equal(calls.filter(call => !call.body).length, 2);
     console.log('PASS stale version reload, no retry and pending/review lock');
 
+    const review = { id: lotId, receiptId: 11, amount: '12.59', createdAt: paidAt, fromCredit: true };
+    const other = { id: '5bd682bd-7eee-443b-91ca-e9fd27f608af', receiptId: 12, amount: '30.00', createdAt: paidAt, fromCredit: false };
+    const held = { project: { ...project, review: true, pending: '42.59', reviews: [review, other],
+      results: [review, other].map(({ receiptId, amount }) => ({ receiptId, amount, status: 'REVIEW' })) }, account };
+    const verification = '1800000000000.' + 'a'.repeat(64);
+    const checked = { summary: held, outcome: 'NOT_FOUND', verification };
+    const followup = (receipt, outcome, summary) => ({ outcome, summary: {
+      ...summary, project: { ...summary.project, results: [{ receiptId: receipt.receiptId, amount: receipt.amount, status: outcome }] },
+    } });
+    const reviewPath = id => apiPath + '/refunds/' + id;
+    const doubleClick = label => page.evaluate(text => {
+      const button = [...document.querySelectorAll('button')].find(b => b.innerText.trim() === text);
+      button.click(); button.click();
+    }, label);
+    const releaseDisabled = () => page.evaluate(() => [...document.querySelectorAll('[role="dialog"] button')]
+      .find(b => /Liberar reserva|Release reservation/.test(b.innerText)).disabled);
+    await fresh({ data: held, locale: 'es', hash: '#refund-review', result: checked });
+    await visible('Consultar Stripe');
+    assert.ok(await page.$eval('#refund-review', el => el.getBoundingClientRect().top < innerHeight));
+    assert.doesNotMatch(await content(), /Resolver revisión/);
+    assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')]
+      .find(b => b.innerText === 'Reembolsar saldo a favor').disabled), true);
+    assert.equal(await page.evaluate(() => {
+      const notice = { message: 'Refund of $42.59 for Estimate #191229 requires review.',
+        actionLabel: 'Review refund', actionUrl: '/orders/32#refund-review' };
+      const es = window.localizeCreditNotification(notice, 'es');
+      return window.isCreditNotification(notice) && es.actionLabel === 'Revisar reembolso' &&
+        es.message.includes('$42.59') && es.message.includes('#191229');
+    }), true);
+    await doubleClick('Consultar Stripe');
+    await visible('Resolver revisión');
+    assert.deepEqual(await submitted(), { path: reviewPath(review.id) + '/check', body: {} });
+    await click('Resolver revisión');
+    await visible('No se enviará ningún reembolso');
+    assert.match(await content(), /volverán al crédito disponible/);
+    await checkWidth();
+    await page.type('textarea', '  ab  ');
+    await page.click('[role="dialog"] input[type="checkbox"]');
+    assert.equal(await releaseDisabled(), true);
+    await page.click('[role="dialog"] input[type="checkbox"]');
+    await page.click('textarea', { clickCount: 3 });
+    assert.equal(await page.$eval('textarea', el => el.maxLength), 120);
+    await page.type('textarea', '  Verificado en Stripe  ');
+    assert.equal(await releaseDisabled(), true);
+    await page.click('[role="dialog"] input[type="checkbox"]');
+    result = followup(review, 'RELEASED', {
+      project: { ...held.project, pending: '30.00', reviews: [other] },
+      account: { ...transferred.account, entries: [{ ...transferred.account.entries[0], kind: 'REFUND_RELEASED', amount: '12.59' }] },
+    });
+    await doubleClick('Liberar reserva');
+    await visible('Reserva liberada sin reembolso');
+    assert.deepEqual(calls.filter(c => c.path.endsWith('/resolve')), [
+      { path: reviewPath(review.id) + '/resolve', body: { verification, reason: 'Verificado en Stripe', confirmed: true } },
+    ]);
+    await page.click('#refund-review summary');
+    await visible('Reserva de reembolso liberada');
+    assert.equal(await page.$$eval('#refund-review li button', items => items.length), 1);
+    await checkWidth();
+    console.log('PASS Spanish refund review, notification, verified unused credit release, mobile and duplicate guard');
+
+    await page.setViewport({ width: 1280, height: 820 });
+    const direct = { ...held, project: { ...held.project, pending: '30.00', reviews: [other] } };
+    await fresh({ data: held, result: checked });
+    await click('Check with Stripe');
+    await visible('Resolve review');
+    await click('Refresh');
+    await visible('Check with Stripe');
+    assert.doesNotMatch(await content(), /Resolve review/);
+    await page.evaluate(() => document.querySelectorAll('#refund-review li button')[1].click());
+    await click('Resolve review');
+    await visible('available again as a project overpayment');
+    await page.type('textarea', 'Stripe checked');
+    await page.click('[role="dialog"] input[type="checkbox"]');
+    result = followup(other, 'SUCCEEDED', { ...held, project: { ...held.project, reviews: [review], pending: '12.59' } });
+    await click('Release reservation');
+    await visible('Stripe confirmed the refund');
+    assert.doesNotMatch(await content(), /Reservation released|Resolve review/);
+    assert.deepEqual(calls.filter(c => c.body).map(c => c.path), [
+      reviewPath(review.id) + '/check', reviewPath(other.id) + '/check', reviewPath(other.id) + '/resolve',
+    ]);
+    assert.equal(await page.$$eval('#refund-review li button', items => items.length), 1);
+    console.log('PASS refresh invalidates confirmation, independent receipts, refund detected on final Stripe check');
+
+    for (const [response, label] of [
+      [{ ...checked, outcome: 'CONFLICT' }, 'cannot be released'],
+      [{ ...checked, verification: undefined }, 'cannot be released'],
+      [{ ...checked, summary: direct }, 'cannot be released'],
+      [followup(review, 'PENDING', direct), 'Stripe is processing the refund'],
+      [followup(review, 'FAILED', direct), 'refund failed or was canceled'],
+    ]) {
+      await fresh({ data: held, result: response });
+      await click('Check with Stripe');
+      await visible(label);
+      assert.doesNotMatch(await content(), /Resolve review/);
+      assert.deepEqual(await submitted(), { path: reviewPath(review.id) + '/check', body: {} });
+    }
+    await fresh({ data: held, result: checked });
+    await click('Check with Stripe');
+    await click('Resolve review');
+    await page.type('textarea', 'Verified');
+    await page.click('[role="dialog"] input[type="checkbox"]');
+    result = { message: 'Stale' };
+    status = 409;
+    await click('Release reservation');
+    await visible('The balance changed');
+    await visible('Check with Stripe');
+    assert.doesNotMatch(await content(), /Resolve review/);
+    assert.equal(calls.filter(c => !c.body).length, 2);
+    assert.equal(calls.filter(c => c.path.endsWith('/resolve')).length, 1);
+    console.log('PASS ambiguous, mismatched, pending, failed and stale results cannot release a reservation');
+
+    await fresh({ data: direct, result: { ...checked, summary: direct } });
+    await click('Check with Stripe');
+    await click('Resolve review');
+    await page.type('textarea', 'Checked in Stripe');
+    await page.click('[role="dialog"] input[type="checkbox"]');
+    result = followup(other, 'RELEASED', { project: { ...project, excess: '30.00' }, account });
+    await click('Release reservation');
+    await visible('Reservation released without a refund');
+    assert.match(await content(), /Project overpayment\s+\$30\.00/);
+    assert.doesNotMatch(await content(), /Resolve review|Check with Stripe/);
+    assert.deepEqual(calls.filter(c => c.body).map(c => c.path), [reviewPath(other.id) + '/check', reviewPath(other.id) + '/resolve']);
+    await fresh({ data: held, result: { message: 'Unavailable' }, status: 503 });
+    await click('Check with Stripe');
+    await visible('Could not confirm the result');
+    await visible('Check with Stripe');
+    assert.doesNotMatch(await content(), /Resolve review/);
+    assert.deepEqual(calls.map(c => c.path), [apiPath, reviewPath(review.id) + '/check', apiPath]);
+    console.log('PASS direct overpayment restored without refund, unavailable Stripe check reloads without retry');
+
+    await page.setViewport({ width: 360, height: 760 });
     for (const overrides of [{ currentUserId: 2, canRecordManualPayment: true, dealerMode: 'INTERNAL' },
       { currentUserId: 2, canRecordManualPayment: false }, { currentUserId: 3, canRecordManualPayment: false }]) {
-      await fresh({ overrides: { ...overrides, isAdmin: false } });
+      await fresh({ data: held, overrides: { ...overrides, isAdmin: false } });
       await visible('Payment Status');
-      assert.doesNotMatch(await content(), /Save as account credit|Refund overpayment/);
+      assert.doesNotMatch(await content(), /Save as account credit|Refund overpayment|Check with Stripe|Resolve review/);
       assert.deepEqual(calls, []);
     }
     const balance = { visible: true, total: '112.59',
