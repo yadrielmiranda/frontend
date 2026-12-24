@@ -154,6 +154,19 @@ async function test(name, run) { await run(); checks++; console.log(`PASS ${name
       }
     }
   });
+  await test('separate plans credit only installation installments in both payment status and terms', () => {
+    const schedule = { total: '20000', paid: '250', balance: '19750', rows: [], depositPaid: '250.00', depositAppliesToInstallation: true };
+    for (const locale of ['en', 'es']) {
+      for (const termsOnly of [true, false]) {
+        const copy = text(PaymentScheduleView({ schedule, locale, termsOnly }));
+        assert.match(copy, locale === 'es' ? /primera cuota de instalación/ : /first installation installment/);
+        assert.match(copy, locale === 'es' ? /solo a las siguientes cuotas de instalación/ : /only to later installation installments/);
+        assert.doesNotMatch(copy, /primera cuota de la orden|first order installment/);
+        const canceled = text(PaymentScheduleView({ schedule: { ...schedule, installationCanceled: true }, locale, termsOnly }));
+        assert.doesNotMatch(canceled, /depósito|deposit/i);
+      }
+    }
+  });
   await test('the same $931.05 material schedule shows its stage, status and unchanged dollar amounts in English and Spanish', () => {
     const schedule = { provisional: false, total: '931.05', paid: '0', balance: '931.05', rows: [{
       sequence: 1, milestone: 'ORDER', title: 'Place order · 100% material', description: 'Required to place the order with the manufacturer.',

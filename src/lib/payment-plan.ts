@@ -33,6 +33,7 @@ export type PaymentScheduleRow = {
 export type PaymentSchedule = {
   estimateCanceled?: boolean;
   installationCanceled?: boolean;
+  depositAppliesToInstallation?: boolean;
   materialRevisionPending?: boolean;
   refundReviewPending?: boolean;
   refunded?: string;

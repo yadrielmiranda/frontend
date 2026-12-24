@@ -17,6 +17,18 @@ function rowStatus(row: PaymentScheduleRow, locale: CompanyLocale) {
   }
 }
 
+function depositNote(schedule: PaymentSchedule, spanish: boolean) {
+  if (schedule.installationCanceled) return null;
+  if (schedule.depositAppliesToInstallation) {
+    return spanish
+      ? "El depósito se abona a la primera cuota de instalación. El crédito restante se aplica solo a las siguientes cuotas de instalación. El depósito se cuenta una sola vez. "
+      : "The deposit is credited toward the first installation installment. Any remaining credit applies only to later installation installments. The deposit is counted once. ";
+  }
+  return spanish
+    ? "Si ya pagaste un depósito de instalación, se abona a la primera cuota de la orden. Cualquier crédito sobrante se aplica a las cuotas siguientes. El depósito se cuenta una sola vez. "
+    : "Any installation deposit already paid is credited toward the first order installment. Unused credit carries forward. It is counted once. ";
+}
+
 export function PaymentScheduleView({
   schedule,
   separateDelivery = false,
@@ -126,9 +138,7 @@ export function PaymentScheduleView({
         </p>
       )}
       <p className="mt-3 text-xs text-muted-foreground">
-        {!schedule.installationCanceled && (spanish
-          ? "Si ya pagaste un depósito de instalación, se abona a la primera cuota de la orden. Cualquier crédito sobrante se aplica a las cuotas siguientes. El depósito se cuenta una sola vez. "
-          : "Any installation deposit already paid is credited toward the first order installment. Unused credit carries forward. It is counted once. ")}
+        {depositNote(schedule, spanish)}
         {spanish
           ? "Este plan excluye la entrega y los cargos adicionales que se cobran por separado."
           : "Delivery and separate extra charges are excluded from this schedule."}
