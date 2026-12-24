@@ -379,6 +379,37 @@ for (const locale of ["en", "es"]) {
     }, { ...api, getInstallationServices: async () => [] }, { ...panel, ...options });
   }
 
+  test(locale + " recalculation and submission identify the piece, unit and service for invalid measurements", async () => {
+    const initialJob = { ...paidInstallation({ status: "QUOTE_DRAFT" }), quotes: [{ ...quote, status: "DRAFT" }] };
+    const errors = [];
+    const fail = message => async () => { throw Object.assign(new Error(message), { status: 400 }); };
+    const recalculate = 'Piece "F1", unit 1 (label "Old"). Width for service "Clipped Aluminum Tube Mullion" must be greater than zero.';
+    const submit = 'Added piece #123, unit 2. Rectangular area for service "Glass 4x8" must be greater than zero.';
+    const render = quoteRenderer("admin", initialJob, {
+      recalculateInstallationQuote: fail(recalculate), submitInstallationQuote: fail(submit),
+    }, { onError: message => errors.push(message) });
+    for (const label of es ? ["Recalcular cotización", "Enviar cotización"] : ["Recalculate quote", "Submit quote"]) {
+      const button = action(render(), label);
+      assert.equal(button.props.disabled, false);
+      await button.props.onClick();
+    }
+    assert.deepEqual(errors, es ? [
+      'Pieza "F1", unidad 1 (etiqueta "Old"). El ancho para el servicio "Clipped Aluminum Tube Mullion" debe ser mayor que cero.',
+      'Pieza agregada #123, unidad 2. El área rectangular para el servicio "Glass 4x8" debe ser mayor que cero.',
+    ] : [recalculate, submit]);
+  });
+
+  test(locale + " localizes only the new piece measurement errors", () => {
+    const { installationActionError } = load(path.join(root, "lib/installation-action-language.ts"));
+    for (const [dimension, translated] of [["Length", "La longitud"], ["Height", "La altura"], ["Area", "El área"]]) {
+      const raw = `Piece #123, unit 3. ${dimension} for service "Full Frame" must be greater than zero.`;
+      assert.equal(installationActionError(locale, raw), es
+        ? `Pieza #123, unidad 3. ${translated} para el servicio "Full Frame" debe ser mayor que cero.` : raw);
+    }
+    const original = 'Width for service "Full Frame" must be greater than zero.';
+    assert.equal(installationActionError(locale, original), original);
+  });
+
   test(locale + " passes the approved version and the balance after the deposit to legacy order manual payments", () => {
     const initialJob = paidInstallation({ order: true, plan: false, status: "INSTALLATION_PAYMENT_PENDING" });
     const approved = { ...quote, status: "APPROVED", total: "1250.00", needsRecalculation: false };

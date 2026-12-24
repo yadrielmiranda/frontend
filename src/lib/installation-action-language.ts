@@ -135,12 +135,30 @@ const workflowErrors = new Map<string, string>([
   ["Only an installation in progress can be marked Installed.", "Solo puedes marcar como terminada una instalación en curso."],
 ]);
 
+const serviceMeasurements = new Map([
+  ["Width", "El ancho"],
+  ["Height", "La altura"],
+  ["Length", "La longitud"],
+  ["Area", "El área"],
+  ["Rectangular area", "El área rectangular"],
+]);
+
+function pieceMeasurementError(message: string) {
+  const match = /^(Piece|Added piece) (".+?"|#\d+), unit (\d+)(?: \(label (".+?")\))?\. ([A-Za-z ]+) for service (".+") must be greater than zero\.$/.exec(message);
+  if (!match) return;
+  const [, kind, mark, unit, label, dimension, service] = match;
+  const measurement = serviceMeasurements.get(dimension);
+  if (!measurement) return;
+  const piece = kind === "Added piece" ? "Pieza agregada" : "Pieza";
+  return `${piece} ${mark}, unidad ${unit}${label ? ` (etiqueta ${label})` : ""}. ${measurement} para el servicio ${service} debe ser mayor que cero.`;
+}
+
 export function installationActionError(locale: CompanyLocale, error: unknown): string {
   const stage = installationStageConflict(error);
   if (stage) return stage[locale];
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   if (locale === "en") return message || "Could not update the installation.";
-  const known = workflowErrors.get(message);
+  const known = workflowErrors.get(message) ?? pieceMeasurementError(message);
   if (known) return known;
   if (/^Cancel the active \w+ checkout before canceling installation\.$/.test(message)) {
     return cancellationMessages.OPEN_CHECKOUT.es;
