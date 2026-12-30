@@ -728,6 +728,41 @@ for (const locale of ["en", "es"]) {
     }
   });
 
+  test(locale + " estimate shows piece counts and reserves comparisons for View changes", () => {
+    const { EstimateRevisionDialog } = load(path.join(root, "components/estimates/estimate-revision-dialog.tsx"), { "./estimate-revision-summary": ui });
+    const { EstimateRevisionSummary } = load(path.join(root, "components/estimates/estimate-revision-summary.tsx"));
+    const revision = {
+      id: 8, quoteId: quote.id, version: 2, status: "PENDING_CUSTOMER_APPROVAL",
+      originalTotals: { units: 5, totalPayable: "1700" }, revisedTotals: { units: 5, totalPayable: "1800" },
+      items: ["UPDATE", "UPDATE", "REPLACE", "ADD", "REMOVE", "UNCHANGED"].map((action, i) => ({
+        id: i + 1, sourceUnitIndex: i === 1 ? 2 : 1, action, reason: "REMEASUREMENT", reasonNote: "Field note",
+        originalSnapshot: { mark: i === 1 ? "F0" : "F" + i, width: 54 },
+        proposedPieceInput: { mark: "F" + i, width: 53 },
+      })),
+    };
+    const nodes = descendants(EstimateRevisionDialog({ job: pending, revision, locale }));
+    const [preview, full] = nodes.filter(n => n.type === "EstimateRevisionSummary");
+    const page = descendants(EstimateRevisionSummary(preview.props));
+    assert.ok(action(page, es ? "Ver cambios" : "View changes"));
+    assert.ok(page.includes(es ? "Cambios en las piezas (5)" : "Piece changes (5)"));
+    assert.ok(page.includes(es ? "2 actualizadas · 1 reemplazada · 1 agregada · 1 eliminada" : "2 updated · 1 replaced · 1 added · 1 removed"));
+    assert.doesNotMatch(text(page), /F\d|Field note|\$/);
+    assert.ok(descendants(nodes.find(n => n.type === "DialogContent")).includes(full));
+    const details = descendants(EstimateRevisionSummary(full.props));
+    assert.equal(details.filter(n => n === "F0").length, 2);
+    for (const mark of ["F2", "F3", "F4"]) assert.ok(details.includes(mark));
+    assert.ok(!details.includes("F5"));
+    assert.match(text(details), /54 .*53 .*Field note/);
+    assert.ok(details.includes("$1,700.00") && details.includes("$1,800.00"));
+
+    const unchanged = descendants(EstimateRevisionSummary({
+      ...preview.props, revision: { ...revision, items: revision.items.filter(item => item.action === "UNCHANGED") },
+    }));
+    assert.ok(unchanged.includes(es ? "Sin cambios en las piezas." : "No piece changes."));
+    assert.ok(action(unchanged, es ? "Ver cambios" : "View changes"));
+    assert.ok(!unchanged.includes("F5"));
+  });
+
   test(locale + " canceled revision history distinguishes unapplied proposals from approved changes", () => {
     const { EstimateRevisionDialog } = load(path.join(root, "components/estimates/estimate-revision-dialog.tsx"), { "./estimate-revision-summary": ui });
     const { EstimateRevisionSummary } = load(path.join(root, "components/estimates/estimate-revision-summary.tsx"));

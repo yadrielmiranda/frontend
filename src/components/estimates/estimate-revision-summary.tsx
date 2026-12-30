@@ -106,6 +106,21 @@ function proposedName(item: EstimateRevisionItem) {
     .join(" · ");
 }
 
+function pieceChangeCounts(items: EstimateRevisionItem[], locale: CompanyLocale) {
+  const labels = [
+    ["UPDATE", "updated", "actualizada"],
+    ["REPLACE", "replaced", "reemplazada"],
+    ["ADD", "added", "agregada"],
+    ["REMOVE", "removed", "eliminada"],
+  ] as const;
+  return labels.flatMap(([action, en, es]) => {
+    const count = items.filter((item) => item.action === action).length;
+    if (!count) return [];
+    const label = locale === "es" ? (count === 1 ? es : `${es}s`) : en;
+    return [`${count} ${label}`];
+  }).join(" · ");
+}
+
 export function EstimateRevisionSummary({
   revision,
   locale = "en",
@@ -326,7 +341,18 @@ export function EstimateRevisionSummary({
         </div>
       )}
 
-      {!compact && (
+      {compact ? (
+        <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
+          {changedItems.length === 0 ? (
+            spanish ? "Sin cambios en las piezas." : "No piece changes."
+          ) : (
+            <>
+              <strong>{`${spanish ? "Cambios en las piezas" : "Piece changes"} (${changedItems.length})`}</strong>
+              <span className="text-muted-foreground">{pieceChangeCounts(changedItems, locale)}</span>
+            </>
+          )}
+        </p>
+      ) : (
         <div className="space-y-2">
           <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">
             {spanish ? "Cambios en las piezas" : "Piece changes"}

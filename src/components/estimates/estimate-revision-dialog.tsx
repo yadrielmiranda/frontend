@@ -47,6 +47,7 @@ export function EstimateRevisionDialog({
         revision={revision}
         installationCanceled={canceled}
         locale={locale}
+        compact
         showFinancials={false}
         action={
           <DialogTrigger asChild>
