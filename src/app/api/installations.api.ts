@@ -1,6 +1,8 @@
 import { apiFetch } from "./_base";
 import type { CalculatedPiece } from "./estimates.api";
 import type {
+  AddedPieceMarkup,
+  AddedPieceMarkupPreview,
   CreatePieceData,
   EstimateRevisionChangeReason,
   EstimateRevisionItemAction,
@@ -410,15 +412,24 @@ export const decideInstallationQuoteAsAdmin = (
     body: { decision, reviewToken, comment },
   });
 
+export const previewAddedPieceMarkups = (
+  jobId: number, reviewToken: string, addedPieceMarkups: AddedPieceMarkup[],
+) =>
+  apiFetch<AddedPieceMarkupPreview>(`/api/installations/${jobId}/revision-pieces/preview-markups`, {
+    method: "POST",
+    body: { reviewToken, addedPieceMarkups },
+  });
+
 export const decideInstallationQuoteAsCustomer = (
   jobId: number,
   decision: "APPROVED" | "REJECTED",
   reviewToken: string,
   comment?: string,
+  addedPieceMarkups?: AddedPieceMarkup[],
 ) =>
   apiFetch<InstallationJob>(`/api/installations/${jobId}/customer-decision`, {
     method: "POST",
-    body: { decision, reviewToken, comment },
+    body: { decision, reviewToken, comment, ...(addedPieceMarkups?.length && { addedPieceMarkups }) },
   });
 
 export const changePermitResponsibility = (

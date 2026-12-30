@@ -749,6 +749,7 @@ export interface EstimateRevisionItem {
         rate?: string | number;
         price?: string | number;
         customerPrice?: string | number;
+        dealerMarkupDecimal?: string | number;
       })
     | null;
 }
@@ -906,6 +907,7 @@ export type PaidInstallationCancellationBlock =
 
 export interface InstallationJob {
   quoteReviewToken?: string | null;
+  canEditAddedPieceMarkups?: boolean;
   installationAmounts?: InstallationSummaryAmounts & {
     installationBase: string | null;
     installationDiscount: string;
@@ -987,6 +989,13 @@ export interface InstallationRevisionAmounts {
   projectTotal: string | null;
   discountApplied: boolean;
 }
+
+export type AddedPieceMarkup = { itemId: number; dealerMarkup: number };
+
+export type AddedPieceMarkupPreview = {
+  items: { itemId: number; customerPrice: string }[];
+  revisionComparison: InstallationRevisionComparison;
+};
 
 export interface InstallationRevisionComparison {
   revisionId: number;

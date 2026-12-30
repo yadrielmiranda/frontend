@@ -992,10 +992,10 @@ export function InstallationDetailClient({
     setAddedPieceEditor(null);
     setReplacement(null);
   }, [workLocked]);
-  const review = useQuoteReview(workLocked ? null : job, locale);
   const admin = !estimateCanceled && isAdminRole(userRole);
   const privileged = admin || (!estimateCanceled && isOperatorRole(userRole));
   const owner = !estimateCanceled && job.estimate.idUser === userId;
+  const review = useQuoteReview(workLocked ? null : job, locale, owner && userRole === "dealer");
   const latest = job.quotes[0];
   const canAdvanceInstallation = privileged && !workLocked &&
     !["DRAFT", "PENDING_ADMIN_APPROVAL", "PENDING_CUSTOMER_APPROVAL"].includes(latest?.status ?? "");
@@ -1236,8 +1236,9 @@ export function InstallationDetailClient({
       );
     }
     if (owner && latest?.status === "PENDING_CUSTOMER_APPROVAL") {
+      if (decision === "APPROVED" && review.markupEditor?.blocked) return;
       return run(
-        () => decideInstallationQuoteAsCustomer(job.id, decision, token, comment || undefined),
+        () => decideInstallationQuoteAsCustomer(job.id, decision, token, comment || undefined, ...review.approvalMarkups(decision)),
         decision === "APPROVED"
           ? t("Installation quote approved.", "Cotización de instalación aprobada.")
           : t("Installation quote rejected.", "Cotización de instalación rechazada."),
@@ -1696,7 +1697,8 @@ export function InstallationDetailClient({
           )}
 
           {latestRevision && (
-            <EstimateRevisionSummary revision={latestRevision} comparison={job.revisionComparison} locale={locale} installationCanceled={installationCanceled} />
+            <EstimateRevisionSummary revision={latestRevision} comparison={review.markupEditor?.comparison ?? job.revisionComparison}
+              locale={locale} installationCanceled={installationCanceled} markupEditor={review.markupEditor} busy={busy} />
           )}
 
           <Card
@@ -1974,6 +1976,7 @@ export function InstallationDetailClient({
               </CardHeader>
               <CardContent className="space-y-3">
                 {review.notice && <p role="alert" className="text-sm text-amber-800">{review.notice}</p>}
+                {review.markupEditor?.notice && <p role="status" className="text-sm text-blue-800">{review.markupEditor.notice}</p>}
                 <Textarea
                   disabled={busy || !review.token}
                   value={review.comment}
@@ -1989,7 +1992,7 @@ export function InstallationDetailClient({
                     {t("Reject", "Rechazar")}
                   </Button>
                   <Button
-                    disabled={busy || !review.token}
+                    disabled={busy || !review.token || review.markupEditor?.blocked}
                     onClick={() => decideQuote("APPROVED")}
                   >
                     {t("Approve", "Aprobar")}

@@ -3,6 +3,7 @@
 import { Eye } from "lucide-react";
 import type { CompanyLocale } from "@/components/company/company-content";
 import type { EstimateRevision, InstallationJob } from "@/lib/types";
+import type { AddedPieceMarkupEditor } from "@/lib/use-quote-review";
 import { isInstallationCanceled } from "@/lib/installation-flow";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,18 +23,22 @@ export function EstimateRevisionDialog({
   revision,
   job,
   locale = "en",
+  markupEditor,
+  busy,
 }: {
   revision: EstimateRevision;
   job: InstallationJob;
   locale?: CompanyLocale;
+  markupEditor?: AddedPieceMarkupEditor;
+  busy?: boolean;
 }) {
   const spanish = locale === "es";
   const canceled = isInstallationCanceled(job);
   const closeLabel = spanish ? "Cerrar" : "Close";
-  const comparison =
+  const comparison = markupEditor?.comparison ?? (
     job.revisionComparison?.revisionId === revision.id
       ? job.revisionComparison
-      : null;
+      : null);
   const originalQuote = job.quotes.find(
     (quote) => quote.id === comparison?.originalQuoteId,
   );
@@ -75,7 +80,8 @@ export function EstimateRevisionDialog({
                 : " Close this window to approve or reject the changes in your Estimate.")}
           </DialogDescription>
         </DialogHeader>
-        <EstimateRevisionSummary revision={revision} comparison={comparison} locale={locale} installationCanceled={canceled} />
+        <EstimateRevisionSummary revision={revision} comparison={comparison} locale={locale} installationCanceled={canceled}
+          markupEditor={markupEditor} busy={busy} />
         {originalQuote && revisedQuote && (
           <details className="min-w-0 rounded-lg border p-4">
             <summary className="cursor-pointer text-sm font-semibold">

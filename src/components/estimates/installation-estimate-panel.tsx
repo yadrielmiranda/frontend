@@ -243,7 +243,7 @@ export function InstallationEstimatePanel({
   const isOwner = currentUserId === estimateOwnerId;
   const canceled = job != null && isInstallationCanceled(job);
   const workLocked = canceled || stageStale || (job != null && isInstallationCompleted(job));
-  const review = useQuoteReview(workLocked ? null : job, locale);
+  const review = useQuoteReview(workLocked ? null : job, locale, isOwner && !order && !isPrivileged);
   const canEditBeforePayment =
     Boolean(job) &&
     !fulfillmentLocked &&
@@ -887,6 +887,7 @@ export function InstallationEstimatePanel({
   );
   const decide = async (decision: "APPROVED" | "REJECTED") => {
     if (busy || workLocked || !review.token) return;
+    if (decision === "APPROVED" && review.markupEditor?.blocked) return;
     setBusy(true);
     let decisionSaved = false;
     try {
@@ -896,6 +897,7 @@ export function InstallationEstimatePanel({
           decision,
           review.token,
           review.comment.trim() || undefined,
+          ...review.approvalMarkups(decision),
         ),
       );
       decisionSaved = true;
@@ -1013,6 +1015,8 @@ export function InstallationEstimatePanel({
               locale={locale}
               revision={latestRevision}
               job={job}
+              markupEditor={review.markupEditor}
+              busy={busy}
             />
           )}
 
@@ -1139,6 +1143,13 @@ export function InstallationEstimatePanel({
                 </p>
               </div>
               {review.notice && <p role="alert" className="text-sm text-amber-800">{review.notice}</p>}
+              {review.markupEditor && (
+                <p role="status" className="text-sm text-blue-800">
+                  {review.markupEditor.notice ?? (spanish
+                    ? "En «Ver cambios» puedes ajustar el recargo de las piezas nuevas antes de aprobar."
+                    : "You can adjust the markup on new pieces in View changes before approving.")}
+                </p>
+              )}
               <Textarea
                 disabled={busy || !review.token}
                 value={review.comment}
@@ -1156,7 +1167,7 @@ export function InstallationEstimatePanel({
                 </Button>
                 <Button
                   type="button"
-                  disabled={busy || !review.token}
+                  disabled={busy || !review.token || review.markupEditor?.blocked}
                   onClick={() => decide("APPROVED")}
                 >
                   {spanish ? "Aprobar" : "Approve"}

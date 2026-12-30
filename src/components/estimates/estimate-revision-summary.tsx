@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import type { CompanyLocale } from "@/components/company/company-content";
+import type { AddedPieceMarkupEditor } from "@/lib/use-quote-review";
+import { Input } from "@/components/ui/input";
 import type {
   EstimateRevision,
   EstimateRevisionItem,
@@ -129,6 +131,8 @@ export function EstimateRevisionSummary({
   installationCanceled = false,
   comparison,
   action,
+  markupEditor,
+  busy,
 }: {
   revision: EstimateRevision;
   locale?: CompanyLocale;
@@ -137,6 +141,8 @@ export function EstimateRevisionSummary({
   installationCanceled?: boolean;
   comparison?: InstallationRevisionComparison | null;
   action?: ReactNode;
+  markupEditor?: AddedPieceMarkupEditor;
+  busy?: boolean;
 }) {
   const spanish = locale === "es";
   const closed = installationCanceled && !revision.appliedAt && !revision.approvedAt &&
@@ -230,6 +236,7 @@ export function EstimateRevisionSummary({
           strong: true,
         },
       ];
+  const waitingForPrice = markupEditor?.blocked && !financialComparison?.accountCost;
   const difference =
     financialComparison?.difference == null
       ? null
@@ -256,6 +263,18 @@ export function EstimateRevisionSummary({
         </div>
       </div>
 
+      {markupEditor && (
+        <div role="status" className="text-sm text-slate-700">
+          {markupEditor.notice ?? (spanish
+            ? "Puedes ajustar el recargo de cada pieza nueva antes de aprobar."
+            : "You can adjust the markup on each new piece before approving.")}
+          {markupEditor.retry && (
+            <button type="button" className="ml-2 font-medium text-blue-700 underline" disabled={busy} onClick={markupEditor.retry}>
+              {spanish ? "Reintentar" : "Retry"}
+            </button>
+          )}
+        </div>
+      )}
       {showFinancials && (
         <div className="space-y-2">
           <div className="overflow-x-auto rounded-md border bg-white">
@@ -298,7 +317,7 @@ export function EstimateRevisionSummary({
                       {row.original}
                     </td>
                     <td className="whitespace-nowrap px-3 py-2 text-right font-semibold tabular-nums">
-                      {row.revised}
+                      {waitingForPrice ? "—" : row.revised}
                     </td>
                   </tr>
                 ))}
@@ -309,14 +328,18 @@ export function EstimateRevisionSummary({
             <p
               className={`text-right text-sm font-semibold ${difference > 0 ? "text-red-700" : difference < 0 ? "text-emerald-700" : "text-slate-700"}`}
             >
-              {difference > 0
-                ? (spanish ? "Aumento total" : "Total increase")
-                : difference < 0
-                  ? (spanish ? "Reducción total" : "Total decrease")
-                  : (spanish ? "Total sin cambios" : "Total unchanged")}
-              {" · "}
-              {difference > 0 ? "+" : difference < 0 ? "−" : ""}
-              {money(Math.abs(difference))}
+              {waitingForPrice ? "—" : (
+                <>
+                  {difference > 0
+                    ? (spanish ? "Aumento total" : "Total increase")
+                    : difference < 0
+                      ? (spanish ? "Reducción total" : "Total decrease")
+                      : (spanish ? "Total sin cambios" : "Total unchanged")}
+                  {" · "}
+                  {difference > 0 ? "+" : difference < 0 ? "−" : ""}
+                  {money(Math.abs(difference))}
+                </>
+              )}
             </p>
           )}
           {(financialComparison?.original.discountApplied ||
@@ -364,6 +387,8 @@ export function EstimateRevisionSummary({
             </p>
           ) : (
             changedItems.map((item) => {
+              const markup = item.action === "ADD" && item.originalPieceId === null
+                ? markupEditor?.field(item) : undefined;
               const originalName = [
                 item.originalSnapshot.productName,
                 item.originalSnapshot.systemName,
@@ -417,6 +442,26 @@ export function EstimateRevisionSummary({
                             pieceInput: item.proposedPieceInput ?? undefined,
                           }, locale)}
                         </p>
+                      )}
+                      {markup && (
+                        <div className="mt-3 flex flex-wrap items-end gap-x-4 gap-y-2 border-t border-blue-100 pt-3">
+                          <label className="space-y-1 text-xs font-medium">
+                            <span>{spanish ? "Recargo del distribuidor (%)" : "Dealer Markup (%)"}</span>
+                            <Input type="number" min="0" step="0.01" inputMode="decimal"
+                              className="h-9 w-28 bg-white" value={markup.value} disabled={busy}
+                              aria-invalid={markup.invalid}
+                              onChange={event => markup.change(event.target.value)} />
+                          </label>
+                          <div className="space-y-1">
+                            <p className="text-xs text-muted-foreground">{spanish ? "Precio al cliente por unidad" : "Customer unit price"}</p>
+                            <p className="flex h-9 items-center font-semibold tabular-nums" aria-live="polite">
+                              {markup.price == null ? "—" : money(markup.price)}
+                            </p>
+                          </div>
+                          {markup.invalid && (
+                            <p className="w-full text-xs text-red-700">{spanish ? "Ingresa un porcentaje válido con hasta dos decimales." : "Enter a valid percentage with up to two decimal places."}</p>
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>

@@ -35,6 +35,8 @@ function descendants(node) {
 }
 
 const flow = load(path.join(root, "lib/installation-flow.ts"));
+const { EstimateRevisionDialog } = load(path.join(root, "components/estimates/estimate-revision-dialog.tsx"), { "./estimate-revision-summary": ui });
+const { EstimateRevisionSummary } = load(path.join(root, "components/estimates/estimate-revision-summary.tsx"));
 function detailRenderer(props, api, {
   refresh, onError = assert.fail, renderMeasurement = false,
   file = "app/installations/[id]/installation-detail-client.tsx", component = "InstallationDetailClient",
@@ -60,10 +62,20 @@ function detailRenderer(props, api, {
       useRef(value) { return states[index++] ??= { current: value }; },
       useEffect(run, deps) {
         const key = index++, previous = effects[key];
-        if (!previous || deps.some((value, i) => !Object.is(value, previous[i]))) pending.push(run);
-        effects[key] = deps;
+        if (!previous || deps.some((value, i) => !Object.is(value, previous.deps[i]))) {
+          pending.push(() => {
+            previous?.cleanup?.();
+            effects[key] = { deps, cleanup: run() };
+          });
+        }
       },
-      useMemo: calculate => calculate(),
+      useMemo(calculate, deps) {
+        const key = index++, previous = states[key];
+        if (!previous || !deps || deps.some((value, i) => !Object.is(value, previous.deps[i]))) {
+          states[key] = { value: calculate(), deps };
+        }
+        return states[key].value;
+      },
       useCallback(callback, deps) {
         const key = index++, previous = states[key];
         if (!previous || deps.some((value, i) => !Object.is(value, previous.deps[i]))) states[key] = { callback, deps };
@@ -729,8 +741,6 @@ for (const locale of ["en", "es"]) {
   });
 
   test(locale + " estimate shows piece counts and reserves comparisons for View changes", () => {
-    const { EstimateRevisionDialog } = load(path.join(root, "components/estimates/estimate-revision-dialog.tsx"), { "./estimate-revision-summary": ui });
-    const { EstimateRevisionSummary } = load(path.join(root, "components/estimates/estimate-revision-summary.tsx"));
     const revision = {
       id: 8, quoteId: quote.id, version: 2, status: "PENDING_CUSTOMER_APPROVAL",
       originalTotals: { units: 5, totalPayable: "1700" }, revisedTotals: { units: 5, totalPayable: "1800" },
@@ -763,9 +773,175 @@ for (const locale of ["en", "es"]) {
     assert.ok(!unchanged.includes("F5"));
   });
 
+  function addedPieceReview(internal = false) {
+    const revision = {
+      id: 17, version: 2, quoteId: quote.id, status: "PENDING_CUSTOMER_APPROVAL", reason: "REMEASUREMENT",
+      originalTotals: { units: 4 }, revisedTotals: { units: 5 },
+      items: ["UPDATE", "REPLACE", "ADD", "ADD", "REMOVE", "UNCHANGED"].map((action, i) => ({
+        id: 10 + i, measurementId: 20 + i, originalPieceId: action === "ADD" ? null : 30 + i,
+        sourceUnitIndex: i === 3 ? 2 : 1, action, reason: "REMEASUREMENT", originalSnapshot: { mark: "F" + i },
+        proposedPieceInput: { mark: "M1", width: 53, dealerMarkup: 20 },
+        calculatedSnapshot: { price: "100.00", customerPrice: "120.00", dealerMarkupDecimal: "0.2000" },
+      })),
+    };
+    const original = { units: 4, projectTotal: "1000.00" };
+    return {
+      ...pending, canEditAddedPieceMarkups: true,
+      estimate: { ...pending.estimate, user: { role: { name: "dealer" }, dealerMode: internal ? "INTERNAL" : "EXTERNAL" } },
+      quotes: [{ ...pending.quotes[0], approvalReason: revision.reason }], revisions: [revision],
+      revisionComparison: { revisionId: revision.id, originalQuoteId: 26, revisedQuoteId: quote.id,
+        accountCost: !internal, original, revised: { units: 5, projectTotal: "1120.00" }, difference: "120.00" },
+    };
+  }
+
+  const markupFields = nodes => nodes.filter(n => n?.props?.type === "number");
+  function revisionDetails(nodes) {
+    const dialog = nodes.find(n => n.type === "EstimateRevisionDialog");
+    if (dialog) {
+      nodes = descendants(EstimateRevisionDialog(dialog.props));
+      const page = nodes.find(n => n.type === "EstimateRevisionSummary" && n.props.compact);
+      assert.equal(markupFields(descendants(EstimateRevisionSummary(page.props))).length, 0);
+    }
+    const full = nodes.find(n => n.type === "EstimateRevisionSummary" && !n.props.compact);
+    return descendants(EstimateRevisionSummary(full.props));
+  }
+
+  test(locale + " dealer edits only added units and approves the latest preview from either review screen", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    for (const view of ["estimate", "owner"]) {
+      const job = addedPieceReview(view === "owner"), calls = [], previews = [];
+      const api = load(path.join(root, "app/api/installations.api.ts"), {
+        "./_base": { apiFetch: async (url, options) => {
+          if (url.endsWith("/preview-markups")) return new Promise(resolve => previews.push({ url, options, resolve }));
+          calls.push({ url, options });
+          return { ...job, quoteReviewToken: null, quotes: [{ ...quote, status: "APPROVED" }] };
+        } },
+      });
+      const render = quoteRenderer(view, job, {
+        ...api,
+        getEstimateInstallation: async () => job,
+      });
+      render({ onQuoteApproved: async () => {} });
+      await new Promise(resolve => setImmediate(resolve));
+      const details = () => revisionDetails(render());
+      const edit = value => markupFields(details())[1].props.onChange({ target: { value } });
+      assert.deepEqual(markupFields(details()).map(n => Number(n.props.value)), [20, 20]);
+      assert.ok(details().includes(es ? "Recargo del distribuidor (%)" : "Dealer Markup (%)"));
+      assert.ok(details().includes("$120.00"));
+      for (const value of ["", "-1", "5.123"]) {
+        edit(value);
+        assert.ok(decisionButton(render()).props.disabled);
+        assert.ok(!decisionButton(render(), false).props.disabled);
+        assert.ok(markupFields(details())[1].props["aria-invalid"]);
+        t.mock.timers.tick(500);
+      }
+      assert.equal(previews.length, 0);
+
+      edit("0");
+      assert.ok(decisionButton(render()).props.disabled);
+      t.mock.timers.tick(500);
+      assert.equal(previews[0].url, "/api/installations/7/revision-pieces/preview-markups");
+      assert.deepEqual(previews[0].options, { method: "POST", body: {
+        reviewToken: "review-1", addedPieceMarkups: [{ itemId: 13, dealerMarkup: 0 }],
+      } });
+      edit("35");
+      assert.ok(decisionButton(render()).props.disabled);
+      t.mock.timers.tick(500);
+      const changes = [{ itemId: 13, dealerMarkup: 35 }];
+      assert.deepEqual(previews[1].options.body.addedPieceMarkups, changes);
+      const result = (customerPrice, projectTotal) => ({
+        items: [{ itemId: 13, customerPrice }],
+        revisionComparison: job.revisionComparison.accountCost ? job.revisionComparison : {
+          ...job.revisionComparison, revised: { units: 5, projectTotal }, difference: customerPrice,
+        },
+      });
+      previews[1].resolve(result("135.00", "1135.00"));
+      await new Promise(resolve => setImmediate(resolve));
+      assert.ok(details().includes("$135.00"));
+      previews[0].resolve(result("100.00", "1100.00"));
+      await new Promise(resolve => setImmediate(resolve));
+      const latest = details();
+      assert.ok(latest.includes("$135.00"));
+      const comparison = descendants(latest.find(n => n.type === "table"));
+      assert.ok(comparison.includes(job.revisionComparison.accountCost ? "$1,120.00" : "$1,135.00"));
+      const increase = latest.find(n => n.type === "p" && descendants(n).includes(es ? "Aumento total" : "Total increase"));
+      assert.ok(descendants(increase).includes(job.revisionComparison.accountCost ? "$120.00" : "$135.00"));
+      comment(render()).props.onChange({ target: { value: "Reviewed" } });
+      assert.ok(!decisionButton(render()).props.disabled);
+      await decisionButton(render()).props.onClick();
+      assert.deepEqual(calls, [{ url: "/api/installations/7/customer-decision", options: { method: "POST",
+        body: { decision: "APPROVED", reviewToken: "review-1", comment: "Reviewed", addedPieceMarkups: changes },
+      } }]);
+    }
+  });
+
+  test(locale + " new quote versions discard draft markups and rejection never submits them", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const job = addedPieceReview(), calls = [];
+    let finish;
+    const render = quoteRenderer("owner", job, {
+      previewAddedPieceMarkups: () => new Promise(resolve => { finish = resolve; }),
+      decideInstallationQuoteAsCustomer: async (...args) => { calls.push(args); return job; },
+    });
+    const field = () => markupFields(revisionDetails(render()))[0];
+    field().props.onChange({ target: { value: "35" } });
+    render();
+    t.mock.timers.tick(500);
+    const current = { ...job, quoteReviewToken: "review-2" };
+    render({ initialJob: current });
+    finish({ items: [{ itemId: 12, customerPrice: "135.00" }], revisionComparison: job.revisionComparison });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(Number(field().props.value), 20);
+    assert.ok(!revisionDetails(render()).includes("$135.00"));
+    field().props.onChange({ target: { value: "25" } });
+    render();
+    t.mock.timers.tick(500);
+    finish({ items: [{ itemId: 12, customerPrice: "125.00" }], revisionComparison: job.revisionComparison });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(revisionDetails(render()).includes("$125.00"));
+    assert.ok(!decisionButton(render(), false).props.disabled);
+    await decisionButton(render(), false).props.onClick();
+    assert.deepEqual(calls, [[7, "REJECTED", "review-2", undefined]]);
+    for (const hidden of [{ canEditAddedPieceMarkups: false }, { quoteReviewToken: null }]) {
+      const nodes = render({ initialJob: { ...current, ...hidden } });
+      assert.equal(markupFields(revisionDetails(nodes)).length, 0);
+    }
+    assert.equal(markupFields(revisionDetails(render({ initialJob: current, userId: 99 }))).length, 0);
+  });
+
+  test(locale + " a failed markup preview blocks approval until retry or restoring the offered markup", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const job = addedPieceReview(), calls = [];
+    let attempts = 0;
+    const render = quoteRenderer("owner", job, {
+      previewAddedPieceMarkups: async () => {
+        if (++attempts === 1) throw new Error("Preview unavailable");
+        return { items: [{ itemId: 12, customerPrice: "125.50" }], revisionComparison: job.revisionComparison };
+      },
+      decideInstallationQuoteAsCustomer: async (...args) => { calls.push(args); return job; },
+    });
+    const edit = value => markupFields(revisionDetails(render()))[0].props.onChange({ target: { value } });
+    edit("25.50");
+    render();
+    t.mock.timers.tick(500);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(decisionButton(render()).props.disabled);
+    await decisionButton(render()).props.onClick();
+    assert.equal(calls.length, 0);
+    const retry = revisionDetails(render()).find(n => n.type === "button" && n.props.children === (es ? "Reintentar" : "Retry"));
+    retry.props.onClick();
+    render();
+    t.mock.timers.tick(500);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(revisionDetails(render()).includes("$125.50"));
+    assert.ok(!decisionButton(render()).props.disabled);
+    edit("20.00");
+    assert.ok(!decisionButton(render()).props.disabled);
+    await decisionButton(render()).props.onClick();
+    assert.deepEqual(calls, [[7, "APPROVED", "review-1", undefined]]);
+  });
+
   test(locale + " canceled revision history distinguishes unapplied proposals from approved changes", () => {
-    const { EstimateRevisionDialog } = load(path.join(root, "components/estimates/estimate-revision-dialog.tsx"), { "./estimate-revision-summary": ui });
-    const { EstimateRevisionSummary } = load(path.join(root, "components/estimates/estimate-revision-summary.tsx"));
     for (const status of ["PENDING_CUSTOMER_APPROVAL", "SUPERSEDED", "APPROVED", "REJECTED"]) {
       const revision = { id: 8, quoteId: 28, version: 2, status, items: [], originalTotals: { units: 1 }, revisedTotals: { units: 2 } };
       const nodes = descendants(EstimateRevisionDialog({ job: { ...pending, status: "CANCELED" }, revision, locale }));
