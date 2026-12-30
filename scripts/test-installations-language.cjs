@@ -613,6 +613,54 @@ for (const locale of ["en", "es"]) {
     }
   });
 
+  test(locale + " keeps the dealer's revision and decision form distinct through refresh, comment and submission", async () => {
+    for (const decision of ["APPROVED", "REJECTED"]) {
+      const job = {
+        ...pending, estimate: { ...pending.estimate, user: { role: { name: "dealer" } } },
+        revisions: [{ id: 17, version: 2, quoteId: quote.id, status: "PENDING_CUSTOMER_APPROVAL", items: [] }],
+      };
+      const calls = [];
+      let approved = 0;
+      const render = quoteRenderer("estimate", job, {
+        getEstimateInstallation: async () => ({ ...job }),
+        decideInstallationQuoteAsCustomer: async (...args) => {
+          calls.push(args);
+          return { ...job, quoteReviewToken: null,
+            quotes: [{ ...quote, status: decision }], revisions: [{ ...job.revisions[0], status: decision }] };
+        },
+      });
+      function reviewKeys(nodes) {
+        const children = nodes.find(n => n?.type === "CardContent").props.children;
+        const revisions = children.filter(n => n?.type === "EstimateRevisionDialog");
+        const forms = children.filter(n => n?.type === "div" && decisionButton(descendants(n)));
+        assert.equal(revisions.length, 1);
+        assert.equal(forms.length, 1);
+        // The mock JSX tree does not reconcile siblings. React can retain old
+        // summaries on every render if these two siblings share a key.
+        assert.notEqual(revisions[0].key, forms[0].key);
+        return [revisions[0].key, forms[0].key];
+      }
+      const keys = reviewKeys(render({ onQuoteApproved: async () => { approved++; } }));
+      await new Promise(resolve => setImmediate(resolve));
+      const refreshed = render();
+      assert.deepEqual(reviewKeys(refreshed), keys);
+      comment(refreshed).props.onChange({ target: { value: "Reviewed" } });
+      const ready = render();
+      assert.deepEqual(reviewKeys(ready), keys);
+      assert.ok(!decisionButton(ready).props.disabled && !decisionButton(ready, false).props.disabled);
+      const saving = decisionButton(ready, decision === "APPROVED").props.onClick();
+      const busy = render();
+      assert.deepEqual(reviewKeys(busy), keys);
+      assert.ok(decisionButton(busy).props.disabled && decisionButton(busy, false).props.disabled);
+      await saving;
+      assert.deepEqual(calls, [[job.id, decision, job.quoteReviewToken, "Reviewed"]]);
+      assert.equal(approved, decision === "APPROVED" ? 1 : 0);
+      const saved = render();
+      assert.ok(!decisionButton(saved) && !decisionButton(saved, false));
+      assert.equal(saved.filter(n => n?.type === "EstimateRevisionDialog").length, 1);
+    }
+  });
+
   test(locale + " every quote decision is bound to the visible revision and never retries a stale response", async () => {
     for (const view of ["admin", "owner", "estimate", "order"]) {
       const revisionDialog = nodes => nodes.find(n => n?.type === "EstimateRevisionDialog");

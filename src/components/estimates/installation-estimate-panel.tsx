@@ -1009,7 +1009,7 @@ export function InstallationEstimatePanel({
           (latestRevision.status !== "SUPERSEDED" ||
             (canceled && latestRevision.submittedAt && !latestRevision.approvedAt && !latestRevision.appliedAt)) && (
             <EstimateRevisionDialog
-              key={review.token ?? latestRevision.id}
+              key={`revision-${review.token ?? latestRevision.id}`}
               locale={locale}
               revision={latestRevision}
               job={job}
@@ -1125,7 +1125,7 @@ export function InstallationEstimatePanel({
           !order &&
           !workLocked &&
           latest?.status === "PENDING_CUSTOMER_APPROVAL" && (
-            <div key={review.token} className="space-y-3 rounded-lg border border-blue-200 p-4">
+            <div key={`decision-${review.token ?? latest.id}`} className="space-y-3 rounded-lg border border-blue-200 p-4">
               <div>
                 <strong className="text-sm">
                   {latest.approvalReason === "PERMIT_REVISION"
